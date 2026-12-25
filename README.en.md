@@ -1,9 +1,10 @@
-<p align="center"><img src="docs/img/logo.svg" width="72" alt=""></p>
+<p align="center"><a href="https://lunarachema.github.io/aerish-waf/en/"><img src="https://lunarachema.github.io/aerish-waf/img/favicon.svg" width="72" alt="Logo Aerish WAF"></a></p>
 <h1 align="center">Aerish WAF</h1>
 <p align="center">A self-hosted web application firewall with a Console in Indonesian and English.</p>
+<p align="center"><b><a href="https://lunarachema.github.io/aerish-waf/en/">Visit the Aerish WAF site →</a></b></p>
 <p align="center"><a href="README.md">Bahasa Indonesia</a></p>
 
-![Overview page with sample data](docs/img/ringkasan.png)
+[![Overview page with sample data](https://lunarachema.github.io/aerish-waf/en/img/ringkasan.webp)](https://lunarachema.github.io/aerish-waf/en/)
 
 Aerish WAF is a reverse proxy in front of your sites. It inspects every request, stops attacks such as SQL injection,
 XSS and path traversal, and passes the rest to your application, which needs no changes.

@@ -1,9 +1,10 @@
-<p align="center"><img src="docs/img/logo.svg" width="72" alt=""></p>
+<p align="center"><a href="https://lunarachema.github.io/aerish-waf/"><img src="https://lunarachema.github.io/aerish-waf/img/favicon.svg" width="72" alt="Logo Aerish WAF"></a></p>
 <h1 align="center">Aerish WAF</h1>
 <p align="center">Penjaga situs web yang dipasang di server Anda sendiri, dengan panel berbahasa Indonesia dan Inggris.</p>
+<p align="center"><b><a href="https://lunarachema.github.io/aerish-waf/">Kunjungi situs Aerish WAF →</a></b></p>
 <p align="center"><a href="README.en.md">English</a> · <a href="docs/kebutuhan.md">Yang perlu disiapkan</a> · <a href="docs/perbandingan.md">Perbandingan</a> · <a href="deployment/server/README.md">Panduan lengkap</a></p>
 
-![Halaman Ringkasan dengan data contoh](docs/img/ringkasan.png)
+[![Halaman Ringkasan dengan data contoh](https://lunarachema.github.io/aerish-waf/img/ringkasan.webp)](https://lunarachema.github.io/aerish-waf/)
 
 Aerish WAF berdiri di depan situs Anda. Setiap permintaan diperiksa dulu: serangan seperti injeksi SQL, XSS,
 dan pencurian berkas dihentikan, sisanya diteruskan ke aplikasi. Aplikasi Anda tidak perlu diubah.
@@ -53,7 +54,7 @@ serangan dicatat tanpa diblokir. Ganti ke **Blokir** setelah beberapa hari catat
 
 Selama masa pengembangan semua fitur gratis, tanpa batas jumlah situs dan tanpa kunci lisensi.
 
-![Halaman Kejadian dengan data contoh](docs/img/kejadian.png)
+![Halaman Kejadian dengan data contoh](https://lunarachema.github.io/aerish-waf/img/kejadian.png)
 
 ## Seberapa baik
 
