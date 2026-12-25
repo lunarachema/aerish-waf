@@ -63,6 +63,7 @@ Diuji 25 Desember 2026 dengan skrip di [`tests/`](tests), tingkat Standar, mode 
 | --- | --- | --- |
 | `tests/engine/run.sh`, mesin langsung | 26 dari 26 | 17 dari 17 |
 | `tests/waf/effectiveness.sh`, pemasangan Docker | 39 dari 39 | 16 dari 16 |
+| [Di depan OWASP Juice Shop](docs/uji-juice-shop.md), tiga koleksi lewat internet | 74 dari 74 | 39 dari 39 |
 
 Kolom kata sandi diperiksa jauh lebih longgar dari kolom lain, tetapi kata sandi berupa potongan serangan utuh, seperti
 `' OR 1=1--` dan `;--<script>`, tetap ditolak.

@@ -57,6 +57,7 @@ Run on 25 December 2026 with the scripts in [`tests/`](tests), Standard level, B
 | --- | --- | --- |
 | `tests/engine/run.sh`, engine alone | 26 of 26 | 17 of 17 |
 | `tests/waf/effectiveness.sh`, Docker install | 39 of 39 | 16 of 16 |
+| [In front of OWASP Juice Shop](docs/uji-juice-shop.md) (in Indonesian), three suites over the internet | 74 of 74 | 39 of 39 |
 
 A password that is a complete attack string (`' OR 1=1--`, `;--<script>`) is refused as well.
 These are our own tests with common attacks, not a guarantee.
