@@ -1,0 +1,13 @@
+# Only what the image needs, so no .env or data folder can get into the build.
+*
+!dev/coraza/go.mod
+!dev/coraza/go.sum
+!dev/coraza/*.go
+!dev/coraza/crs
+!kubernetes/controller/go.mod
+!kubernetes/controller/go.sum
+!kubernetes/controller/*.go
+!local/waf/*.conf
+!local/console/data/ip-country-ipv4.csv.gz
+!local/console/data/ip-country-ipv6.csv.gz
+**/*_test.go

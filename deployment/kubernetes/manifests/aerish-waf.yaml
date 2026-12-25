@@ -1,0 +1,1262 @@
+# Aerish WAF for Kubernetes, without Helm. Made by build-manifest.sh from the chart: change the
+# chart, not this file.
+#   kubectl apply -f aerish-waf.yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: aerish-waf
+---
+# Source: aerish-waf/templates/console.yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  namespace: aerish-waf
+  name: aerish-waf-console
+  labels:
+    app.kubernetes.io/name: aerish-waf
+    app.kubernetes.io/instance: aerish-waf
+    app.kubernetes.io/component: console
+    app.kubernetes.io/version: "local"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: aerish-waf
+      app.kubernetes.io/instance: aerish-waf
+      app.kubernetes.io/component: console
+  policyTypes: [Ingress]
+  ingress:
+    - ports: [{ port: http }]
+      from: [{ podSelector: {} }]
+
+---
+# Source: aerish-waf/templates/gateway.yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  namespace: aerish-waf
+  name: aerish-waf-gateway
+  labels:
+    app.kubernetes.io/name: aerish-waf
+    app.kubernetes.io/instance: aerish-waf
+    app.kubernetes.io/component: gateway
+    app.kubernetes.io/version: "local"
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: aerish-waf
+      app.kubernetes.io/instance: aerish-waf
+      app.kubernetes.io/component: gateway
+  policyTypes: [Ingress]
+  ingress:
+    - ports: [{ port: http }, { port: https }]
+    - ports: [{ port: control }, { port: controller }]
+      from:
+        - podSelector: {}
+
+---
+# Source: aerish-waf/templates/gateway.yaml
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  namespace: aerish-waf
+  name: aerish-waf-gateway
+  labels:
+    app.kubernetes.io/name: aerish-waf
+    app.kubernetes.io/instance: aerish-waf
+    app.kubernetes.io/component: gateway
+    app.kubernetes.io/version: "local"
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: aerish-waf
+      app.kubernetes.io/instance: aerish-waf
+      app.kubernetes.io/component: gateway
+
+---
+# Source: aerish-waf/templates/rbac.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  namespace: aerish-waf
+  name: aerish-waf-gateway
+  labels:
+    app.kubernetes.io/name: aerish-waf
+    app.kubernetes.io/instance: aerish-waf
+    app.kubernetes.io/component: gateway
+    app.kubernetes.io/version: "local"
+
+---
+# Source: aerish-waf/templates/rbac.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  namespace: aerish-waf
+  name: aerish-waf-console
+  labels:
+    app.kubernetes.io/name: aerish-waf
+    app.kubernetes.io/instance: aerish-waf
+    app.kubernetes.io/component: console
+    app.kubernetes.io/version: "local"
+
+---
+# Source: aerish-waf/templates/gateway.yaml
+# Filled by the first gateway pod: the key between the gateway and the Console.
+apiVersion: v1
+kind: Secret
+metadata:
+  namespace: aerish-waf
+  name: aerish-waf-keys
+  labels:
+    app.kubernetes.io/name: aerish-waf
+    app.kubernetes.io/instance: aerish-waf
+    app.kubernetes.io/component: gateway
+    app.kubernetes.io/version: "local"
+type: Opaque
+
+---
+# Source: aerish-waf/templates/gateway.yaml
+# Kept up to date by the gateway: the Console's sites and certificates, for pods that start
+# while the Console is away.
+apiVersion: v1
+kind: Secret
+metadata:
+  namespace: aerish-waf
+  name: aerish-waf-console-copy
+  labels:
+    app.kubernetes.io/name: aerish-waf
+    app.kubernetes.io/instance: aerish-waf
+    app.kubernetes.io/component: gateway
+    app.kubernetes.io/version: "local"
+type: Opaque
+
+---
+# Source: aerish-waf/templates/console.yaml
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  namespace: aerish-waf
+  name: aerish-waf-console
+  labels:
+    app.kubernetes.io/name: aerish-waf
+    app.kubernetes.io/instance: aerish-waf
+    app.kubernetes.io/component: console
+    app.kubernetes.io/version: "local"
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources: { requests: { storage: 10Gi } }
+
+---
+# Source: aerish-waf/templates/crd.yaml
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: wafpolicies.waf.aerish.com
+  labels:
+    app.kubernetes.io/name: aerish-waf
+    app.kubernetes.io/instance: aerish-waf
+    app.kubernetes.io/component: crd
+    app.kubernetes.io/version: "local"
+spec:
+  group: waf.aerish.com
+  scope: Namespaced
+  names:
+    kind: WafPolicy
+    listKind: WafPolicyList
+    plural: wafpolicies
+    singular: wafpolicy
+    shortNames: [wafp]
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - { name: Mode, type: string, jsonPath: .spec.settings.mode }
+        - { name: Level, type: string, jsonPath: .spec.settings.policy }
+        - { name: Accepted, type: string, jsonPath: '.status.conditions[?(@.type=="Accepted")].status' }
+        - { name: Age, type: date, jsonPath: .metadata.creationTimestamp }
+      schema:
+        openAPIV3Schema:
+          type: object
+          description: Protection settings, sign-in and CORS for one or more Ingresses, HTTPRoutes, GRPCRoutes or Gateways in the same namespace.
+          required: [spec]
+          properties:
+            apiVersion: { type: string }
+            kind: { type: string }
+            metadata: { type: object }
+            spec:
+              type: object
+              required: [targetRefs]
+              properties:
+                targetRefs:
+                  type: array
+                  minItems: 1
+                  maxItems: 64
+                  description: What this policy is for, in its own namespace.
+                  items:
+                    type: object
+                    required: [kind, name]
+                    properties:
+                      group:
+                        type: string
+                        description: >-
+                          Can be left out. networking.k8s.io for an Ingress, gateway.networking.k8s.io
+                          for the others; with another one the target is not found.
+                        enum: ["", networking.k8s.io, gateway.networking.k8s.io]
+                      kind: { type: string, enum: [Ingress, HTTPRoute, GRPCRoute, Gateway] }
+                      name: { type: string, minLength: 1, maxLength: 253 }
+                auth:
+                  type: object
+                  description: >-
+                    Who may open the paths of the targets. It counts for every path, except the
+                    answers for a certificate below /.well-known/acme-challenge/, and takes the place
+                    of the auth annotations. When something it needs is missing, nobody gets in.
+                  anyOf:
+                    - required: [basic]
+                    - required: [external]
+                  properties:
+                    satisfy:
+                      type: string
+                      enum: [all, any]
+                      description: >-
+                        With both basic and external: all (the default) needs both, any needs one of
+                        the two. Address lists are always needed as well.
+                    basic:
+                      type: object
+                      description: User name and password, asked for by the browser.
+                      required: [secretName]
+                      properties:
+                        secretName:
+                          type: string
+                          minLength: 1
+                          maxLength: 253
+                          pattern: '^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$'
+                          description: >-
+                            A Secret in the namespace of this policy. A change counts within a minute.
+                            Passwords can be hashed with bcrypt (htpasswd -B), SHA-256, SHA-512, apr1, SHA or SSHA.
+                        secretType:
+                          type: string
+                          enum: [auth-file, auth-map]
+                          description: >-
+                            auth-file (the default): the key auth holds an htpasswd file. auth-map: every
+                            key is a user name and its value the hash.
+                        realm:
+                          type: string
+                          maxLength: 200
+                          pattern: '^[ !#-\[\]-~]*$'
+                          description: What some browsers show in the sign-in window.
+                    external:
+                      type: object
+                      description: >-
+                        A service that is asked before every request: 2xx lets the visitor in, 401 and 403
+                        do not. When it does not answer, nobody gets in.
+                      required: [url]
+                      properties:
+                        url:
+                          type: string
+                          minLength: 1
+                          maxLength: 2048
+                          pattern: '^https?://.+'
+                          description: The address to ask. $host stands for the host of the site.
+                        signin:
+                          type: string
+                          maxLength: 2048
+                          description: >-
+                            Where a visitor who is not signed in is sent. $scheme, $host, $request_uri and
+                            $escaped_request_uri are filled in. Without it the answer is 401.
+                        signinRedirectParam:
+                          type: string
+                          pattern: '^[A-Za-z0-9._~-]*$'
+                          description: The parameter of signin that gets the address the visitor wanted; rd when missing.
+                        method:
+                          type: string
+                          enum: [GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS]
+                          description: GET when missing.
+                        requestHeaders:
+                          type: array
+                          maxItems: 64
+                          items: { type: string, minLength: 1 }
+                          description: Headers of the visitor that the service gets. Empty = all.
+                        responseHeaders:
+                          type: array
+                          maxItems: 64
+                          items: { type: string, minLength: 1 }
+                          description: Headers of its answer that the application gets, for example X-Auth-Request-Email.
+                        alwaysSetCookie:
+                          type: boolean
+                          description: Send cookies of the service to the visitor with every answer, errors included.
+                        timeoutSeconds: { type: integer, minimum: 1, maximum: 60, description: 5 when missing. }
+                        tlsVerify:
+                          type: boolean
+                          description: Check the certificate of an https address (the default). Turn it off only for a service with a certificate of its own making.
+                cors:
+                  type: object
+                  description: >-
+                    Which other sites may call the paths of the targets from a browser. Takes the place of
+                    the cors annotations and of the CORS headers of the application.
+                  required: [allowOrigins]
+                  properties:
+                    allowOrigins:
+                      type: array
+                      minItems: 1
+                      maxItems: 64
+                      items: { type: string, minLength: 1 }
+                      description: Such as https://app.example.com or https://*.example.com. * is every site, and then never with cookies.
+                    allowMethods:
+                      type: array
+                      maxItems: 64
+                      items: { type: string, minLength: 1 }
+                      description: GET, PUT, POST, DELETE, PATCH and OPTIONS when missing.
+                    allowHeaders:
+                      type: array
+                      maxItems: 64
+                      items: { type: string, minLength: 1 }
+                      description: Headers the other site may send. The usual ones when missing.
+                    exposeHeaders:
+                      type: array
+                      maxItems: 64
+                      items: { type: string, minLength: 1 }
+                      description: Headers of the answer the other site may read.
+                    allowCredentials:
+                      type: boolean
+                      description: Also with cookies and passwords. Not together with the origin *.
+                    maxAge: { type: integer, minimum: 0, maximum: 31536000, description: How many seconds a browser may remember the answer; 1728000 when missing. }
+                settings:
+                  description: >-
+                    The fields of a site in the Console. A field that is not given follows the
+                    annotations of the Ingress, then the defaults of the installation.
+                  properties:
+                    access_rules:
+                      properties:
+                        allow_ips:
+                          items:
+                            type: string
+                          type: array
+                        block_ips:
+                          items:
+                            type: string
+                          type: array
+                        trusted_ips:
+                          items:
+                            type: string
+                          type: array
+                      type: object
+                    api_security:
+                      properties:
+                        allowed_methods:
+                          items:
+                            type: string
+                          type: array
+                        enabled:
+                          type: boolean
+                        json_only:
+                          type: boolean
+                        openapi:
+                          properties:
+                            check:
+                              enum:
+                              - "off"
+                              - monitor
+                              - block
+                              type: string
+                            enabled:
+                              type: boolean
+                            only_listed:
+                              type: boolean
+                            rules:
+                              items:
+                                properties:
+                                  body:
+                                    properties:
+                                      required:
+                                        type: boolean
+                                      types:
+                                        additionalProperties:
+                                          x-kubernetes-preserve-unknown-fields: true
+                                        type: object
+                                    type: object
+                                  method:
+                                    type: string
+                                  open_query:
+                                    type: boolean
+                                  params:
+                                    items:
+                                      properties:
+                                        group:
+                                          type: integer
+                                        in:
+                                          type: string
+                                        name:
+                                          type: string
+                                        required:
+                                          type: boolean
+                                        schema:
+                                          x-kubernetes-preserve-unknown-fields: true
+                                        style:
+                                          type: string
+                                      type: object
+                                    type: array
+                                  pathRegex:
+                                    type: string
+                                type: object
+                              type: array
+                            schemas:
+                              additionalProperties:
+                                x-kubernetes-preserve-unknown-fields: true
+                              type: object
+                            spec_name:
+                              type: string
+                          type: object
+                        require_auth:
+                          properties:
+                            enabled:
+                              type: boolean
+                            header:
+                              type: string
+                          type: object
+                      type: object
+                    body_limit:
+                      properties:
+                        max_body_size:
+                          type: string
+                      type: object
+                    bot_block:
+                      properties:
+                        block_empty_ua:
+                          type: boolean
+                        enabled:
+                          type: boolean
+                      type: object
+                    bypass_rules:
+                      items:
+                        properties:
+                          expires_at:
+                            type: string
+                          match:
+                            type: string
+                          path:
+                            type: string
+                          reason:
+                            type: string
+                          source_ips:
+                            items:
+                              type: string
+                            type: array
+                        type: object
+                      type: array
+                    challenge:
+                      properties:
+                        enabled:
+                          type: boolean
+                      type: object
+                    conn_limit:
+                      type: integer
+                    crs_allowed_methods:
+                      items:
+                        type: string
+                      type: array
+                    custom_rules:
+                      items:
+                        properties:
+                          description:
+                            type: string
+                          field:
+                            type: string
+                          name:
+                            type: string
+                          op:
+                            type: string
+                          value:
+                            type: string
+                        type: object
+                      type: array
+                    dlp:
+                      properties:
+                        detectors:
+                          properties:
+                            credit_card:
+                              type: boolean
+                            custom:
+                              items:
+                                properties:
+                                  ci:
+                                    type: boolean
+                                  name:
+                                    type: string
+                                  pattern:
+                                    type: string
+                                type: object
+                              type: array
+                            email:
+                              type: boolean
+                            nik:
+                              type: boolean
+                            phone_id:
+                              type: boolean
+                          type: object
+                        enabled:
+                          type: boolean
+                        max_kb:
+                          type: integer
+                        mode:
+                          enum:
+                          - block
+                          - monitor
+                          - redact
+                          type: string
+                      type: object
+                    dynamic_protection:
+                      properties:
+                        enabled:
+                          type: boolean
+                      type: object
+                    geo_block:
+                      properties:
+                        countries:
+                          items:
+                            type: string
+                          type: array
+                        mode:
+                          enum:
+                          - "off"
+                          - block
+                          - allow
+                          type: string
+                        unknown:
+                          enum:
+                          - allow
+                          - block
+                          type: string
+                      type: object
+                    mode:
+                      enum:
+                      - "off"
+                      - monitor
+                      - block
+                      type: string
+                    mtls:
+                      properties:
+                        ca_pem:
+                          type: string
+                        enabled:
+                          type: boolean
+                        mode:
+                          enum:
+                          - optional
+                          - require
+                          type: string
+                      type: object
+                    path_rules:
+                      items:
+                        properties:
+                          action:
+                            enum:
+                            - block
+                            - allow_only_ips
+                            type: string
+                          ips:
+                            items:
+                              type: string
+                            type: array
+                          match:
+                            type: string
+                          methods:
+                            items:
+                              type: string
+                            type: array
+                          path:
+                            type: string
+                        type: object
+                      type: array
+                    policy:
+                      enum:
+                      - basic
+                      - standard
+                      - strict
+                      type: string
+                    protection:
+                      properties:
+                        disclosure:
+                          type: boolean
+                        fileinclusion:
+                          type: boolean
+                        injection:
+                          type: boolean
+                        protocol:
+                          type: boolean
+                        rce:
+                          type: boolean
+                        scanner:
+                          type: boolean
+                        session:
+                          type: boolean
+                        sqli:
+                          type: boolean
+                        ssrf:
+                          type: boolean
+                        xss:
+                          type: boolean
+                      type: object
+                    rate_limit:
+                      properties:
+                        burst:
+                          type: integer
+                        enabled:
+                          type: boolean
+                        key:
+                          type: string
+                        name:
+                          type: string
+                        rate:
+                          type: integer
+                      type: object
+                    rate_rules:
+                      items:
+                        properties:
+                          action:
+                            enum:
+                            - block
+                            - monitor
+                            type: string
+                          enabled:
+                            type: boolean
+                          id:
+                            type: string
+                          key:
+                            type: string
+                          key_name:
+                            type: string
+                          methods:
+                            items:
+                              type: string
+                            type: array
+                          name:
+                            type: string
+                          path:
+                            type: string
+                          path_match:
+                            type: string
+                          period:
+                            type: integer
+                          requests:
+                            type: integer
+                        type: object
+                      type: array
+                    redirect:
+                      type: boolean
+                    rule_exceptions:
+                      items:
+                        properties:
+                          enabled:
+                            type: boolean
+                          expires_at:
+                            type: string
+                          method:
+                            type: string
+                          param:
+                            type: string
+                          path:
+                            type: string
+                          path_match:
+                            type: string
+                          reason:
+                            type: string
+                          rule_id:
+                            type: integer
+                          scoped:
+                            type: boolean
+                          source_ip:
+                            type: string
+                        type: object
+                      type: array
+                    security_headers:
+                      properties:
+                        coop:
+                          type: string
+                        corp:
+                          type: string
+                        csp:
+                          type: string
+                        hsts:
+                          properties:
+                            enabled:
+                              type: boolean
+                            include_subdomains:
+                              type: boolean
+                            max_age:
+                              type: integer
+                            preload:
+                              type: boolean
+                          type: object
+                        permissions_policy:
+                          type: string
+                        referrer_policy:
+                          type: string
+                        x_frame_options:
+                          type: string
+                      type: object
+                    semantic:
+                      properties:
+                        enabled:
+                          type: boolean
+                      type: object
+                    tls_min:
+                      enum:
+                      - "1.1"
+                      - "1.2"
+                      - "1.3"
+                      type: string
+                    upload_check:
+                      properties:
+                        allow:
+                          items:
+                            type: string
+                          type: array
+                        block_archives:
+                          type: boolean
+                        mode:
+                          enum:
+                          - "off"
+                          - monitor
+                          - block
+                          type: string
+                      type: object
+                    vpn_block:
+                      properties:
+                        enabled:
+                          type: boolean
+                        extra_cidrs:
+                          items:
+                            type: string
+                          type: array
+                        level:
+                          enum:
+                          - standard
+                          - strict
+                          type: string
+                      type: object
+                  type: object
+            status:
+              type: object
+              properties:
+                conditions:
+                  type: array
+                  x-kubernetes-list-type: map
+                  x-kubernetes-list-map-keys: [type]
+                  items:
+                    type: object
+                    required: [type, status, reason, message, lastTransitionTime]
+                    properties:
+                      type: { type: string }
+                      status: { type: string }
+                      reason: { type: string }
+                      message: { type: string }
+                      observedGeneration: { type: integer, format: int64 }
+                      lastTransitionTime: { type: string, format: date-time }
+
+---
+# Source: aerish-waf/templates/rbac.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: aerish-waf-aerish-waf-gateway
+  labels:
+    app.kubernetes.io/name: aerish-waf
+    app.kubernetes.io/instance: aerish-waf
+    app.kubernetes.io/component: gateway
+    app.kubernetes.io/version: "local"
+rules:
+- apiGroups: [networking.k8s.io]
+  resources: [ingressclasses]
+  verbs: [get, list, watch]
+- apiGroups: [gateway.networking.k8s.io]
+  resources: [gatewayclasses]
+  verbs: [get, list, watch]
+- apiGroups: [gateway.networking.k8s.io]
+  resources: [gatewayclasses/status]
+  verbs: [update]
+# Listeners can choose namespaces by their labels.
+- apiGroups: [""]
+  resources: [namespaces]
+  verbs: [get, list, watch]
+# Which version of the Gateway API is installed.
+- apiGroups: [apiextensions.k8s.io]
+  resources: [customresourcedefinitions]
+  resourceNames: [gateways.gateway.networking.k8s.io]
+  verbs: [get]
+- apiGroups: [networking.k8s.io]
+  resources: [ingresses]
+  verbs: [get, list, watch]
+- apiGroups: [networking.k8s.io]
+  resources: [ingresses/status]
+  verbs: [update]
+- apiGroups: [""]
+  resources: [services]
+  verbs: [get, list, watch]
+# The API cannot limit this to some Secrets. The controller keeps only those of the type
+# kubernetes.io/tls, and reads one with passwords when an Ingress, a route or a WafPolicy
+# of its own namespace names it for a sign-in.
+- apiGroups: [""]
+  resources: [secrets]
+  verbs: [get, list, watch]
+- apiGroups: [discovery.k8s.io]
+  resources: [endpointslices]
+  verbs: [get, list, watch]
+- apiGroups: [waf.aerish.com]
+  resources: [wafpolicies]
+  verbs: [get, list, watch]
+- apiGroups: [waf.aerish.com]
+  resources: [wafpolicies/status]
+  verbs: [update]
+- apiGroups: [events.k8s.io, ""]
+  resources: [events]
+  verbs: [create, patch]
+- apiGroups: [gateway.networking.k8s.io]
+  resources: [gateways, httproutes, grpcroutes, referencegrants, backendtlspolicies]
+  verbs: [get, list, watch]
+- apiGroups: [gateway.networking.k8s.io]
+  resources: [gateways/status, httproutes/status, grpcroutes/status, backendtlspolicies/status]
+  verbs: [update]
+# The certificates of authorities that a BackendTLSPolicy names.
+- apiGroups: [""]
+  resources: [configmaps]
+  verbs: [get]
+
+---
+# Source: aerish-waf/templates/rbac.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: aerish-waf-aerish-waf-console
+  labels:
+    app.kubernetes.io/name: aerish-waf
+    app.kubernetes.io/instance: aerish-waf
+    app.kubernetes.io/component: console
+    app.kubernetes.io/version: "local"
+rules:
+- { apiGroups: [""], resources: [namespaces], verbs: [list] }
+- { apiGroups: [gateway.networking.k8s.io], resources: [gatewayclasses], verbs: [list] }
+- apiGroups: [""]
+  resources: [services]
+  verbs: [list]
+- apiGroups: [networking.k8s.io]
+  resources: [ingresses]
+  verbs: [get, list, create, update, delete]
+- apiGroups: [waf.aerish.com]
+  resources: [wafpolicies]
+  verbs: [get, list, create, update, delete]
+# Only shown. Also without gatewayApi.enabled, or the page would ask for a newer chart.
+- apiGroups: [gateway.networking.k8s.io]
+  resources: [gateways, httproutes, grpcroutes]
+  verbs: [list]
+
+---
+# Source: aerish-waf/templates/rbac.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: aerish-waf-aerish-waf-gateway
+  labels:
+    app.kubernetes.io/name: aerish-waf
+    app.kubernetes.io/instance: aerish-waf
+    app.kubernetes.io/component: gateway
+    app.kubernetes.io/version: "local"
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: aerish-waf-aerish-waf-gateway }
+subjects:
+- { kind: ServiceAccount, name: aerish-waf-gateway, namespace: aerish-waf }
+
+---
+# Source: aerish-waf/templates/rbac.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: aerish-waf-aerish-waf-console
+  labels:
+    app.kubernetes.io/name: aerish-waf
+    app.kubernetes.io/instance: aerish-waf
+    app.kubernetes.io/component: console
+    app.kubernetes.io/version: "local"
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: aerish-waf-aerish-waf-console }
+subjects:
+- { kind: ServiceAccount, name: aerish-waf-console, namespace: aerish-waf }
+
+---
+# Source: aerish-waf/templates/rbac.yaml
+# What the gateway needs in its own namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  namespace: aerish-waf
+  name: aerish-waf-gateway
+  labels:
+    app.kubernetes.io/name: aerish-waf
+    app.kubernetes.io/instance: aerish-waf
+    app.kubernetes.io/component: gateway
+    app.kubernetes.io/version: "local"
+rules:
+- { apiGroups: [coordination.k8s.io], resources: [leases], verbs: [create] }
+- { apiGroups: [coordination.k8s.io], resources: [leases], resourceNames: [aerish-waf-leader], verbs: [get, update, patch] }
+- { apiGroups: [""], resources: [secrets], resourceNames: [aerish-waf-keys, aerish-waf-console-copy], verbs: [get, update] }
+- { apiGroups: [""], resources: [services], resourceNames: [aerish-waf-gateway], verbs: [get] }
+- { apiGroups: [""], resources: [pods], verbs: [list] }
+- { apiGroups: ["", events.k8s.io], resources: [events], verbs: [create, patch] }
+
+---
+# Source: aerish-waf/templates/rbac.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  namespace: aerish-waf
+  name: aerish-waf-gateway
+  labels:
+    app.kubernetes.io/name: aerish-waf
+    app.kubernetes.io/instance: aerish-waf
+    app.kubernetes.io/component: gateway
+    app.kubernetes.io/version: "local"
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: aerish-waf-gateway }
+subjects:
+- { kind: ServiceAccount, name: aerish-waf-gateway, namespace: aerish-waf }
+
+---
+# Source: aerish-waf/templates/console.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  namespace: aerish-waf
+  name: aerish-waf-console
+  labels:
+    app.kubernetes.io/name: aerish-waf
+    app.kubernetes.io/instance: aerish-waf
+    app.kubernetes.io/component: console
+    app.kubernetes.io/version: "local"
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: aerish-waf
+    app.kubernetes.io/instance: aerish-waf
+    app.kubernetes.io/component: console
+  ports:
+    - { name: http, port: 4000, targetPort: http, protocol: TCP }
+
+---
+# Source: aerish-waf/templates/gateway.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  namespace: aerish-waf
+  name: aerish-waf-gateway
+  labels:
+    app.kubernetes.io/name: aerish-waf
+    app.kubernetes.io/instance: aerish-waf
+    app.kubernetes.io/component: gateway
+    app.kubernetes.io/version: "local"
+spec:
+  type: LoadBalancer
+  externalTrafficPolicy: Local
+  selector:
+    app.kubernetes.io/name: aerish-waf
+    app.kubernetes.io/instance: aerish-waf
+    app.kubernetes.io/component: gateway
+  ports:
+    - { name: http, port: 80, targetPort: http, protocol: TCP }
+    - { name: https, port: 443, targetPort: https, protocol: TCP }
+
+---
+# Source: aerish-waf/templates/gateway.yaml
+# The address of every single gateway pod, for the Console and for monitoring.
+apiVersion: v1
+kind: Service
+metadata:
+  namespace: aerish-waf
+  name: aerish-waf-gateway-control
+  labels:
+    app.kubernetes.io/name: aerish-waf
+    app.kubernetes.io/instance: aerish-waf
+    app.kubernetes.io/component: gateway
+    app.kubernetes.io/version: "local"
+    aerish.com/service: control
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app.kubernetes.io/name: aerish-waf
+    app.kubernetes.io/instance: aerish-waf
+    app.kubernetes.io/component: gateway
+  ports:
+    - { name: control, port: 18081, targetPort: control, protocol: TCP }
+    - { name: controller, port: 18082, targetPort: controller, protocol: TCP }
+
+---
+# Source: aerish-waf/templates/console.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  namespace: aerish-waf
+  name: aerish-waf-console
+  labels:
+    app.kubernetes.io/name: aerish-waf
+    app.kubernetes.io/instance: aerish-waf
+    app.kubernetes.io/component: console
+    app.kubernetes.io/version: "local"
+spec:
+  replicas: 1                 # one program writes the files; the gateway does not need it to run
+  strategy: { type: Recreate }
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: aerish-waf
+      app.kubernetes.io/instance: aerish-waf
+      app.kubernetes.io/component: console
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: aerish-waf
+        app.kubernetes.io/instance: aerish-waf
+        app.kubernetes.io/component: console
+        app.kubernetes.io/version: "local"
+    spec:
+      serviceAccountName: aerish-waf-console
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: console
+          image: aerish/console:local
+          imagePullPolicy: IfNotPresent
+          env:
+            - { name: AERISH_VERSION, value: "local" }
+            - { name: WAF_ENGINE, value: coraza }
+            - { name: WAF_CONTROL_URL, value: "http://aerish-waf-gateway-control:18081" }
+            - { name: WAF_CONTROL_KEY, valueFrom: { secretKeyRef: { name: aerish-waf-keys, key: control-key } } }
+            - { name: WAF_REPLICAS, value: "2" }
+            - { name: GATEWAY_FILES, value: "true" }
+            - { name: GATEWAY_LOGS, value: "true" }
+            - { name: KUBERNETES_UI, value: write }
+            - { name: KUBERNETES_CLASS, value: "aerish" }
+            - { name: KUBERNETES_NAMESPACES, value: "" }
+            - { name: STORE, value: /data/console/sites.json }
+            - { name: SITES_DIR, value: /data/sites }
+            - { name: CERTS_DIR, value: /data/certs }
+            - { name: MODSEC_DIR, value: /data/modsec }
+            - { name: ACME_DIR, value: /data/acme }
+            - { name: LEGO_DATA, value: /data/console/lego }
+            - { name: SECURITY_LOG_DIR, value: /data/security-logs }
+            - { name: SECURITY_LOG_RETENTION_DAYS, value: "90" }
+            - { name: SECURITY_LOG_TOTAL_MB, value: "2048" }
+            - { name: HOME, value: /tmp }
+            - { name: CONSOLE_USER, value: "admin" }
+            # The Console explains and checks with the same values as the gateway.
+            - { name: TRUSTED_PROXIES, value: "127.0.0.0/8" }
+            - { name: HTTP_TRUSTED_PROXIES, value: "" }
+            - { name: THREAT_INTEL_ENFORCE, value: "false" }
+            - { name: CLIENT_MAX_BODY_SIZE, value: "50m" }
+            - { name: ALLOW_PRIVATE_ORIGINS, value: "true" }
+            - { name: WAF_PUBLIC_IP, value: "" }
+            - { name: WAF_PUBLIC_HOSTNAME, value: "" }
+            - { name: ACME_ENABLED, value: "false" }
+            - { name: ACME_EMAIL, value: "" }
+            - { name: ACME_DIRECTORY, value: "https://acme-v02.api.letsencrypt.org/directory" }
+            - { name: TZ, value: "Asia/Jakarta" }
+          ports:
+            - { name: http, containerPort: 4000 }
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            initialDelaySeconds: 30
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 4
+          resources:
+            limits:
+              memory: 512Mi
+            requests:
+              cpu: 50m
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: data, mountPath: /data }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: data, persistentVolumeClaim: { claimName: aerish-waf-console } }
+        - { name: tmp, emptyDir: {} }
+
+---
+# Source: aerish-waf/templates/gateway.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  namespace: aerish-waf
+  name: aerish-waf-gateway
+  labels:
+    app.kubernetes.io/name: aerish-waf
+    app.kubernetes.io/instance: aerish-waf
+    app.kubernetes.io/component: gateway
+    app.kubernetes.io/version: "local"
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+  minReadySeconds: 5
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: aerish-waf
+      app.kubernetes.io/instance: aerish-waf
+      app.kubernetes.io/component: gateway
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: aerish-waf
+        app.kubernetes.io/instance: aerish-waf
+        app.kubernetes.io/component: gateway
+        app.kubernetes.io/version: "local"
+      annotations:
+        kubectl.kubernetes.io/default-container: waf
+    spec:
+      serviceAccountName: aerish-waf-gateway
+      terminationGracePeriodSeconds: 45
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: waf
+          image: aerish/waf-gateway:local
+          imagePullPolicy: IfNotPresent
+          command: [/coraza-waf]
+          env:
+            - { name: WAF_NODE, valueFrom: { fieldRef: { fieldPath: metadata.name } } }
+            - { name: AERISH_VERSION, value: "local" }
+            - { name: SITES_JSON, value: /data/sites.json }
+            - { name: INGRESS_SITES_JSON, value: /data/ingress-sites.json }
+            - { name: CERTS_DIR, value: /etc/aerish/certs }
+            - { name: AERISH_RULES_DIR, value: /etc/aerish/rules }
+            - { name: ACME_WEBROOT, value: /data/acme }
+            - { name: ACME_UPSTREAM, value: "http://aerish-waf-console:4000" }
+            - { name: TRUSTED_PROXIES, value: "127.0.0.0/8" }
+            - { name: HTTP_TRUSTED_PROXIES, value: "" }
+            - { name: CLIENT_MAX_BODY_SIZE, value: "50m" }
+            - { name: THREAT_INTEL_ENFORCE, value: "false" }
+            - { name: SECURITY_LOG_DIR, value: /var/log/aerish }
+            - { name: SECURITY_LOG_STDOUT, value: "false" }
+            - { name: SECURITY_LOG_TOTAL_MB, value: "512" }
+            - { name: SECURITY_LOG_RETENTION_DAYS, value: "7" }
+          ports:
+            - { name: http, containerPort: 8080 }
+            - { name: https, containerPort: 8443 }
+            - { name: control, containerPort: 18081 }
+          # /healthz is 503 until the sites are loaded, and while the pod is shutting down.
+          readinessProbe:
+            httpGet: { path: /healthz, port: control }
+            periodSeconds: 3
+            timeoutSeconds: 3
+            failureThreshold: 2
+          livenessProbe:
+            tcpSocket: { port: control }
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            limits:
+              memory: 1Gi
+            requests:
+              cpu: 200m
+              memory: 384Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: data, mountPath: /data, readOnly: true }
+            - { name: certs, mountPath: /etc/aerish/certs, readOnly: true }
+            - { name: logs, mountPath: /var/log/aerish }
+            - { name: tmp, mountPath: /tmp }
+        - name: controller
+          image: aerish/waf-gateway:local
+          imagePullPolicy: IfNotPresent
+          command: [/ingress-controller]
+          env:
+            - { name: POD_NAME, valueFrom: { fieldRef: { fieldPath: metadata.name } } }
+            - { name: POD_NAMESPACE, valueFrom: { fieldRef: { fieldPath: metadata.namespace } } }
+            - { name: AERISH_VERSION, value: "local" }
+            - { name: INGRESS_CLASS, value: "aerish" }
+            - { name: CONTROLLER_NAME, value: "waf.aerish.com/ingress-controller" }
+            - { name: WATCH_NAMESPACES, value: "" }
+            - { name: WATCH_WITHOUT_CLASS, value: "false" }
+            - { name: CROSS_NAMESPACE_HOSTS, value: "true" }
+            - { name: ALLOW_EXTERNAL_NAME, value: "false" }
+            - { name: DEFAULT_TLS_SECRET, value: "" }
+            - { name: SITE_DEFAULTS, value: "{\"mode\":\"monitor\",\"policy\":\"standard\"}" }
+            - { name: GATEWAY_API, value: "true" }
+            - { name: GATEWAY_CONTROLLER_NAME, value: "waf.aerish.com/gateway-controller" }
+            - { name: GATEWAY_HTTP_PORT, value: "80" }
+            - { name: GATEWAY_HTTPS_PORT, value: "443" }
+            - { name: KEYS_SECRET, value: aerish-waf-keys }
+            - { name: LEASE_NAME, value: aerish-waf-leader }
+            - { name: CONSOLE_URL, value: "http://aerish-waf-console:4000" }
+            - { name: CONSOLE_CACHE_SECRET, value: aerish-waf-console-copy }
+            - { name: PUBLISH_SERVICE, value: aerish-waf-gateway }
+          ports:
+            - { name: controller, containerPort: 18082 }
+          readinessProbe:
+            httpGet: { path: /readyz, port: controller }
+            periodSeconds: 3
+          livenessProbe:
+            httpGet: { path: /healthz, port: controller }
+            initialDelaySeconds: 90   # it waits for the API server and for its key first
+            periodSeconds: 10
+            failureThreshold: 6
+          resources:
+            limits:
+              memory: 256Mi
+            requests:
+              cpu: 20m
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: data, mountPath: /data }
+            - { name: certs, mountPath: /etc/aerish/certs }
+      volumes:
+        - { name: data, emptyDir: {} }
+        - { name: certs, emptyDir: { medium: Memory, sizeLimit: 64Mi } }   # private keys never reach a disk
+        - { name: logs, emptyDir: { sizeLimit: 768Mi } }
+        - { name: tmp, emptyDir: { sizeLimit: 256Mi } }
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: aerish-waf
+              app.kubernetes.io/instance: aerish-waf
+              app.kubernetes.io/component: gateway
+
+---
+# Source: aerish-waf/templates/gateway.yaml
+apiVersion: networking.k8s.io/v1
+kind: IngressClass
+metadata:
+  name: aerish
+  labels:
+    app.kubernetes.io/name: aerish-waf
+    app.kubernetes.io/instance: aerish-waf
+    app.kubernetes.io/component: gateway
+    app.kubernetes.io/version: "local"
+spec:
+  controller: waf.aerish.com/ingress-controller

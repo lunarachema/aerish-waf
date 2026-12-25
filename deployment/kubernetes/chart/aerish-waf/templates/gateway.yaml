@@ -1,0 +1,366 @@
+{{- include "aerish.check" . }}
+{{- $name := include "aerish.fullname" . }}
+{{- $g := .Values.gateway }}
+{{- $image := printf "%s:%s" $g.image.repository (default .Chart.AppVersion $g.image.tag) }}
+{{- if .Values.ingressClass.create }}
+apiVersion: networking.k8s.io/v1
+kind: IngressClass
+metadata:
+  name: {{ .Values.ingressClass.name }}
+  labels: {{- include "aerish.labels" (list . "gateway") | nindent 4 }}
+  {{- if .Values.ingressClass.default }}
+  annotations:
+    ingressclass.kubernetes.io/is-default-class: "true"
+  {{- end }}
+spec:
+  controller: {{ .Values.ingressClass.controllerName }}
+---
+{{- end }}
+{{- $api := .Values.gatewayApi }}
+{{- $create := toString $api.createClass }}
+{{- if and $api.enabled (or (eq $create "true") (and (eq $create "auto") (.Capabilities.APIVersions.Has "gateway.networking.k8s.io/v1"))) }}
+apiVersion: gateway.networking.k8s.io/v1
+kind: GatewayClass
+metadata:
+  name: {{ $api.className }}
+  labels: {{- include "aerish.labels" (list . "gateway") | nindent 4 }}
+spec:
+  controllerName: {{ $api.controllerName }}
+---
+{{- end }}
+{{- if and $api.enabled $api.gateway.create }}
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: {{ default $name $api.gateway.name }}
+  labels: {{- include "aerish.labels" (list . "gateway") | nindent 4 }}
+  {{- with $api.gateway.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  gatewayClassName: {{ $api.className }}
+  listeners:
+    {{- if $api.gateway.listeners }}{{ toYaml $api.gateway.listeners | nindent 4 }}
+    {{- else }}
+    - name: http
+      port: {{ include "aerish.listenerPort" (list . "http") }}
+      protocol: HTTP
+      allowedRoutes: { namespaces: { from: All } }
+    {{- end }}
+---
+{{- end }}
+# Filled by the first gateway pod: the key between the gateway and the Console.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $name }}-keys
+  labels: {{- include "aerish.labels" (list . "gateway") | nindent 4 }}
+type: Opaque
+{{- if .Values.console.enabled }}
+---
+# Kept up to date by the gateway: the Console's sites and certificates, for pods that start
+# while the Console is away.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $name }}-console-copy
+  labels: {{- include "aerish.labels" (list . "gateway") | nindent 4 }}
+type: Opaque
+{{- else if $g.settings }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-settings
+  labels: {{- include "aerish.labels" (list . "gateway") | nindent 4 }}
+data:
+  engine-settings.json: {{ $g.settings | toJson | quote }}
+{{- end }}
+{{- if $g.service.enabled }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-gateway
+  labels:
+    {{- include "aerish.labels" (list . "gateway") | nindent 4 }}
+    {{- with $g.service.labels }}{{ toYaml . | nindent 4 }}{{ end }}
+  {{- with $g.service.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ $g.service.type }}
+  {{- if ne $g.service.type "ClusterIP" }}
+  externalTrafficPolicy: {{ $g.service.externalTrafficPolicy }}
+  {{- end }}
+  {{- with $g.service.ipFamilyPolicy }}
+  ipFamilyPolicy: {{ . }}
+  {{- end }}
+  {{- with $g.service.ipFamilies }}
+  ipFamilies: {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with $g.service.loadBalancerClass }}
+  loadBalancerClass: {{ . }}
+  {{- end }}
+  {{- with $g.service.loadBalancerSourceRanges }}
+  loadBalancerSourceRanges: {{- toYaml . | nindent 4 }}
+  {{- end }}
+  {{- with $g.service.externalIPs }}
+  externalIPs: {{- toYaml . | nindent 4 }}
+  {{- end }}
+  selector: {{- include "aerish.selector" (list . "gateway") | nindent 4 }}
+  ports:
+    - { name: http, port: {{ $g.service.httpPort }}, targetPort: http, protocol: TCP{{ with $g.service.httpNodePort }}, nodePort: {{ . }}{{ end }} }
+    - { name: https, port: {{ $g.service.httpsPort }}, targetPort: https, protocol: TCP{{ with $g.service.httpsNodePort }}, nodePort: {{ . }}{{ end }} }
+{{- end }}
+---
+# The address of every single gateway pod, for the Console and for monitoring.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-gateway-control
+  labels:
+    {{- include "aerish.labels" (list . "gateway") | nindent 4 }}
+    aerish.com/service: control
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector: {{- include "aerish.selector" (list . "gateway") | nindent 4 }}
+  ports:
+    - { name: control, port: 18081, targetPort: control, protocol: TCP }
+    - { name: controller, port: 18082, targetPort: controller, protocol: TCP }
+---
+apiVersion: apps/v1
+kind: {{ $g.kind }}
+metadata:
+  name: {{ $name }}-gateway
+  labels: {{- include "aerish.labels" (list . "gateway") | nindent 4 }}
+spec:
+  {{- if eq $g.kind "Deployment" }}
+  {{- if not $g.autoscaling.enabled }}
+  replicas: {{ $g.replicas }}
+  {{- end }}
+  strategy:
+    type: RollingUpdate
+    {{- if $g.hostPorts.enabled }}
+    rollingUpdate: { maxSurge: 0, maxUnavailable: 1 }
+    {{- else }}
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+    {{- end }}
+  {{- end }}
+  minReadySeconds: 5
+  selector:
+    matchLabels: {{- include "aerish.selector" (list . "gateway") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "aerish.labels" (list . "gateway") | nindent 8 }}
+        {{- with $g.podLabels }}{{ toYaml . | nindent 8 }}{{ end }}
+      annotations:
+        kubectl.kubernetes.io/default-container: waf
+        {{- if and (not .Values.console.enabled) $g.settings }}
+        checksum/settings: {{ $g.settings | toJson | sha256sum }}
+        {{- end }}
+        {{- with $g.podAnnotations }}{{ toYaml . | nindent 8 }}{{ end }}
+    spec:
+      serviceAccountName: {{ $name }}-gateway
+      terminationGracePeriodSeconds: {{ $g.terminationGracePeriodSeconds }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $g.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      securityContext: {{- include "aerish.podSecurity" . | nindent 8 }}
+      containers:
+        - name: waf
+          image: {{ $image }}
+          imagePullPolicy: {{ $g.image.pullPolicy }}
+          command: [/coraza-waf]
+          env:
+            - { name: WAF_NODE, valueFrom: { fieldRef: { fieldPath: metadata.name } } }
+            - { name: AERISH_VERSION, value: {{ .Chart.AppVersion | quote }} }
+            - { name: SITES_JSON, value: /data/sites.json }
+            - { name: INGRESS_SITES_JSON, value: /data/ingress-sites.json }
+            - { name: CERTS_DIR, value: /etc/aerish/certs }
+            - { name: AERISH_RULES_DIR, value: /etc/aerish/rules }
+            - { name: ACME_WEBROOT, value: /data/acme }
+            {{- if .Values.console.enabled }}
+            - { name: ACME_UPSTREAM, value: "http://{{ $name }}-console:{{ .Values.console.service.port }}" }
+            {{- end }}
+            - { name: TRUSTED_PROXIES, value: {{ $g.trustedProxies | quote }} }
+            - { name: HTTP_TRUSTED_PROXIES, value: {{ $g.httpTrustedProxies | quote }} }
+            - { name: CLIENT_MAX_BODY_SIZE, value: {{ $g.maxBodySize | quote }} }
+            - { name: THREAT_INTEL_ENFORCE, value: {{ $g.enforceThreatFeeds | quote }} }
+            - { name: SECURITY_LOG_DIR, value: /var/log/aerish }
+            - { name: SECURITY_LOG_STDOUT, value: {{ $g.securityLog.stdout | quote }} }
+            - { name: SECURITY_LOG_TOTAL_MB, value: {{ $g.securityLog.totalMB | int | quote }} }
+            - { name: SECURITY_LOG_RETENTION_DAYS, value: "7" }
+            {{- with $g.extraEnv }}{{ toYaml . | nindent 12 }}{{ end }}
+          ports:
+            - { name: http, containerPort: 8080{{ if $g.hostPorts.enabled }}, hostPort: {{ $g.hostPorts.http }}{{ end }} }
+            - { name: https, containerPort: 8443{{ if $g.hostPorts.enabled }}, hostPort: {{ $g.hostPorts.https }}{{ end }} }
+            - { name: control, containerPort: 18081 }
+          # /healthz is 503 until the sites are loaded, and while the pod is shutting down.
+          readinessProbe:
+            httpGet: { path: /healthz, port: control }
+            periodSeconds: 3
+            timeoutSeconds: 3
+            failureThreshold: 2
+          livenessProbe:
+            tcpSocket: { port: control }
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources: {{- toYaml $g.resources | nindent 12 }}
+          securityContext: {{- include "aerish.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - { name: data, mountPath: /data, readOnly: true }
+            - { name: certs, mountPath: /etc/aerish/certs, readOnly: true }
+            - { name: logs, mountPath: /var/log/aerish }
+            - { name: tmp, mountPath: /tmp }
+        - name: controller
+          image: {{ $image }}
+          imagePullPolicy: {{ $g.image.pullPolicy }}
+          command: [/ingress-controller]
+          env:
+            - { name: POD_NAME, valueFrom: { fieldRef: { fieldPath: metadata.name } } }
+            - { name: POD_NAMESPACE, valueFrom: { fieldRef: { fieldPath: metadata.namespace } } }
+            - { name: AERISH_VERSION, value: {{ .Chart.AppVersion | quote }} }
+            - { name: INGRESS_CLASS, value: {{ .Values.ingressClass.name | quote }} }
+            - { name: CONTROLLER_NAME, value: {{ .Values.ingressClass.controllerName | quote }} }
+            - { name: WATCH_NAMESPACES, value: {{ join "," .Values.controller.watchNamespaces | quote }} }
+            - { name: WATCH_WITHOUT_CLASS, value: {{ .Values.controller.watchWithoutClass | quote }} }
+            - { name: CROSS_NAMESPACE_HOSTS, value: {{ .Values.controller.crossNamespaceHosts | quote }} }
+            - { name: ALLOW_EXTERNAL_NAME, value: {{ .Values.controller.allowExternalName | quote }} }
+            - { name: DEFAULT_TLS_SECRET, value: {{ .Values.controller.defaultTlsSecret | quote }} }
+            - { name: SITE_DEFAULTS, value: {{ .Values.controller.siteDefaults | toJson | quote }} }
+            - { name: GATEWAY_API, value: {{ $api.enabled | quote }} }
+            {{- if $api.enabled }}
+            - { name: GATEWAY_CONTROLLER_NAME, value: {{ $api.controllerName | quote }} }
+            - { name: GATEWAY_HTTP_PORT, value: {{ include "aerish.listenerPort" (list . "http") | quote }} }
+            - { name: GATEWAY_HTTPS_PORT, value: {{ include "aerish.listenerPort" (list . "https") | quote }} }
+            {{- end }}
+            - { name: KEYS_SECRET, value: {{ $name }}-keys }
+            - { name: LEASE_NAME, value: {{ $name }}-leader }
+            {{- if .Values.console.enabled }}
+            - { name: CONSOLE_URL, value: "http://{{ $name }}-console:{{ .Values.console.service.port }}" }
+            - { name: CONSOLE_CACHE_SECRET, value: {{ $name }}-console-copy }
+            {{- else if $g.settings }}
+            - { name: ENGINE_SETTINGS_FILE, value: /etc/aerish/settings/engine-settings.json }
+            {{- end }}
+            {{- if .Values.controller.publishAddress }}
+            - { name: PUBLISH_ADDRESS, value: {{ .Values.controller.publishAddress | quote }} }
+            {{- else if or $g.hostPorts.enabled (not $g.service.enabled) }}
+            - { name: PUBLISH_NODES_OF, value: "app.kubernetes.io/instance={{ .Release.Name }},app.kubernetes.io/component=gateway" }
+            {{- else }}
+            - { name: PUBLISH_SERVICE, value: {{ $name }}-gateway }
+            {{- end }}
+          ports:
+            - { name: controller, containerPort: 18082 }
+          readinessProbe:
+            httpGet: { path: /readyz, port: controller }
+            periodSeconds: 3
+          livenessProbe:
+            httpGet: { path: /healthz, port: controller }
+            initialDelaySeconds: 90   # it waits for the API server and for its key first
+            periodSeconds: 10
+            failureThreshold: 6
+          resources: {{- toYaml .Values.controller.resources | nindent 12 }}
+          securityContext: {{- include "aerish.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - { name: data, mountPath: /data }
+            - { name: certs, mountPath: /etc/aerish/certs }
+            {{- if and (not .Values.console.enabled) $g.settings }}
+            - { name: settings, mountPath: /etc/aerish/settings, readOnly: true }
+            {{- end }}
+      volumes:
+        - { name: data, emptyDir: {} }
+        - { name: certs, emptyDir: { medium: Memory, sizeLimit: 64Mi } }   # private keys never reach a disk
+        - { name: logs, emptyDir: { sizeLimit: {{ add $g.securityLog.totalMB 256 }}Mi } }
+        - { name: tmp, emptyDir: { sizeLimit: 256Mi } }
+        {{- if and (not .Values.console.enabled) $g.settings }}
+        - { name: settings, configMap: { name: {{ $name }}-settings } }
+        {{- end }}
+      {{- with $g.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $g.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if $g.affinity }}
+      affinity: {{- toYaml $g.affinity | nindent 8 }}
+      {{- else if eq $g.kind "Deployment" }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: {{- include "aerish.selector" (list . "gateway") | nindent 14 }}
+      {{- end }}
+{{- if and (eq $g.kind "Deployment") $g.autoscaling.enabled }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ $name }}-gateway
+  labels: {{- include "aerish.labels" (list . "gateway") | nindent 4 }}
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: {{ $name }}-gateway }
+  minReplicas: {{ $g.autoscaling.minReplicas }}
+  maxReplicas: {{ $g.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource: { name: cpu, target: { type: Utilization, averageUtilization: {{ $g.autoscaling.targetCPUUtilizationPercentage }} } }
+{{- end }}
+{{- /* With one replica a budget of one would block every drain of a node. */}}
+{{- $least := ternary $g.autoscaling.minReplicas $g.replicas $g.autoscaling.enabled | int }}
+{{- if and $g.podDisruptionBudget.enabled (eq $g.kind "Deployment") (gt $least ($g.podDisruptionBudget.minAvailable | int)) }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}-gateway
+  labels: {{- include "aerish.labels" (list . "gateway") | nindent 4 }}
+spec:
+  minAvailable: {{ $g.podDisruptionBudget.minAvailable }}
+  selector:
+    matchLabels: {{- include "aerish.selector" (list . "gateway") | nindent 6 }}
+{{- end }}
+{{- if .Values.networkPolicy.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-gateway
+  labels: {{- include "aerish.labels" (list . "gateway") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "aerish.selector" (list . "gateway") | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - ports: [{ port: http }, { port: https }]
+    - ports: [{ port: control }, { port: controller }]
+      from:
+        - podSelector: {}
+        {{- with .Values.networkPolicy.metricsFrom }}{{ toYaml . | nindent 8 }}{{ end }}
+{{- end }}
+{{- if .Values.metrics.serviceMonitor.enabled }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ $name }}-gateway
+  labels:
+    {{- include "aerish.labels" (list . "gateway") | nindent 4 }}
+    {{- with .Values.metrics.serviceMonitor.labels }}{{ toYaml . | nindent 4 }}{{ end }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "aerish.selector" (list . "gateway") | nindent 6 }}
+      aerish.com/service: control
+  endpoints:
+    - { port: control, path: /metrics, interval: {{ .Values.metrics.serviceMonitor.interval }} }
+    - { port: controller, path: /metrics, interval: {{ .Values.metrics.serviceMonitor.interval }} }
+{{- end }}

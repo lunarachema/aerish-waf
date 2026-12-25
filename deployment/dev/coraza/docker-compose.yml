@@ -1,0 +1,55 @@
+# Aerish WAF - Coraza data plane, driven by the Console (dev/test). Self-contained +
+# isolated: does NOT touch the live nginx+ModSecurity stack. The Coraza proxy reads
+# the Console's site store (sites.json) and enforces per-site policy - the same
+# desired-state model as the nginx path (Console = control plane, this = data plane).
+#
+#   cd deployment/dev/coraza && docker compose up -d --build
+#   curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: demo.local' "http://localhost:8090/"                 # 200
+#   curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: demo.local' "http://localhost:8090/?id=1'+OR+'1'='1" # 403 (SQLi blocked)
+#   curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: nope.local'  "http://localhost:8090/"                # 404 (no site)
+#
+# Edit sites.sample.json while it runs → the proxy hot-reloads within RELOAD_SECONDS.
+#
+# DRIVE IT FROM THE REAL CONSOLE: instead of the sample bind-mount below, mount the
+# Console's data volume read-only so it reads the LIVE store:
+#   volumes:
+#     - aerish-console-data:/data:ro          # (declare it as external:)
+# and point SITES_JSON at /data/sites.json (the default).
+name: aerish-coraza-dev
+
+services:
+  coraza:
+    build: .
+    image: aerish/coraza-waf:dev
+    container_name: aerish-coraza-waf
+    depends_on:
+      - origin
+    environment:
+      SITES_JSON: "/data/sites.json"           # Console site store (source of truth)
+      PORT: "8080"
+      RELOAD_SECONDS: "${RELOAD_SECONDS:-5}"    # hot-reload poll interval
+      DEFAULT_POLICY: "${DEFAULT_POLICY:-standard}"  # fallback level when a site omits it
+      ENGINE_OVERRIDE: "${ENGINE_OVERRIDE:-}"   # force On|DetectionOnly|Off for ALL sites (else per-site mode)
+      # Event pipeline (optional): point at ClickHouse to ship waf_events to the same
+      # dashboard as the nginx path. Unset = disabled. e.g. http://default:pw@db:8123
+      CLICKHOUSE_URL: "${CLICKHOUSE_URL:-}"
+      CLICKHOUSE_DB: "${CLICKHOUSE_DB:-aerish}"
+    volumes:
+      # DEV: a sample store routing demo.local -> the whoami origin. Swap for the
+      # live Console volume (see header) to drive this from real onboarded sites.
+      - ./sites.sample.json:/data/sites.json:ro
+      # Aerish SecLang parity layers (managed rules + semantic + FP exclusions), the
+      # same files the nginx WAF loads - read by rules.go from AERISH_RULES_DIR.
+      - ../../local/waf:/etc/aerish/rules:ro
+    ports:
+      - "${CORAZA_PORT:-8090}:8080"
+    restart: unless-stopped
+
+  # Demo backend the Coraza proxy protects (same one the main demo uses).
+  origin:
+    image: traefik/whoami:latest
+    container_name: aerish-coraza-origin
+    command: ["--port", "8080", "--name", "aerish-coraza-origin"]
+    expose:
+      - "8080"
+    restart: unless-stopped

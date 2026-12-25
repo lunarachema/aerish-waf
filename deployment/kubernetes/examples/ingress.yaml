@@ -1,0 +1,27 @@
+# An application behind the WAF. Attacks are stopped, each visitor may send 20 requests per second.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: shop
+  namespace: shop
+  annotations:
+    waf.aerish.com/mode: block
+    waf.aerish.com/rate-limit: "20"
+    waf.aerish.com/body-size: 20m
+    # With cert-manager installed: it makes the Secret below and renews it.
+    # cert-manager.io/cluster-issuer: letsencrypt
+spec:
+  ingressClassName: aerish
+  tls:
+    - hosts: [shop.example.com]
+      secretName: shop-tls
+  rules:
+    - host: shop.example.com
+      http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend: { service: { name: shop-api, port: { number: 8080 } } }
+          - path: /
+            pathType: Prefix
+            backend: { service: { name: shop-web, port: { number: 80 } } }

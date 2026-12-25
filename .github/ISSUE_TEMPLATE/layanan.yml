@@ -1,0 +1,15 @@
+name: Tanya layanan / Support or managed service
+description: Dukungan berbayar atau WAF yang kami kelola untuk Anda
+labels: [layanan]
+body:
+  - type: markdown
+    attributes:
+      value: Halaman ini bisa dibaca semua orang. Jangan tulis nama domain, alamat server, kontak pribadi, atau rahasia lain. This page is public.
+  - type: dropdown
+    id: service
+    attributes: { label: Layanan yang dicari, options: [Dukungan / Support, Layanan terkelola / Managed service, Belum tahu / Not sure yet] }
+    validations: { required: true }
+  - type: textarea
+    id: need
+    attributes: { label: Kebutuhan Anda, description: "Misalnya jumlah situs, jumlah server, dan masalah yang ingin diselesaikan" }
+    validations: { required: true }

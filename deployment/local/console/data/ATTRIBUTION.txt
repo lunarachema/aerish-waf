@@ -1,0 +1,23 @@
+ip-country-ipv4.csv.gz, ip-country-ipv6.csv.gz
+==============================================
+
+Address -> ISO-3166 alpha-2 country, for country rules and for showing where visitors come from.
+
+Source dataset : @ip-location-db  "user-country" (IPv4 and IPv6, numeric form), 24 December 2026
+Upstream       : https://github.com/sapics/ip-location-db
+License        : ODC Public Domain Dedication and Licence (PDDL) 1.0, no attribution required
+                 https://opendatacommons.org/licenses/pddl/1-0/
+Made by them of: statistics of the Regional Internet Registries and the NRO (https://www.nro.net/),
+                 public BGP archives (Route Views, RIPE RIS) and geofeeds of network operators;
+                 see user-country/SOURCES.md there
+Changes        : converted as described below, no country was changed by hand
+
+SHA-256 of the files it was made from:
+  3f7639a0e5924547e2a04dc95778a0ed47f296897d2444790dc3f931d9ce66cf  user-country-ipv4-num.csv
+  027c8cfc0b15aac896c339c83c8714046318e6344e063046d0df378afebec88f  user-country-ipv6-num.csv
+
+Processing: tools/country-list/pack.js of the source repository
+  - each range as "<gap to the end of the range before>,<length - 1>,<CC>", gzip level 9
+  - 308,773 IPv4 ranges (518 KB) and 300,325 IPv6 ranges (582 KB)
+
+Read with Node's built-in fs + zlib only, see geoip.js and geo6.js.

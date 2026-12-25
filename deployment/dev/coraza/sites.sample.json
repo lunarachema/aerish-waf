@@ -1,0 +1,11 @@
+[
+  {
+    "domain": "demo.local",
+    "mode": "block",
+    "policy": "standard",
+    "origins": [
+      { "scheme": "http", "host": "origin", "port": "8080", "addr": "origin:8080" }
+    ],
+    "rule_exceptions": []
+  }
+]

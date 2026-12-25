@@ -1,0 +1,15 @@
+{
+  "Sign in": "Masuk",
+  "Every site you run, guarded from one place.": "Semua situs Anda, dijaga dari satu tempat.",
+  "Attacks are stopped before they reach your server, and the data stays on your own infrastructure.": "Serangan dihentikan sebelum sampai ke server Anda, dan datanya tetap di infrastruktur Anda sendiri.",
+  "Use the account your administrator gave you.": "Gunakan akun yang diberikan administrator Anda.",
+  "Username": "Nama pengguna",
+  "Password": "Kata sandi",
+  "Enter your code": "Masukkan kode Anda",
+  "Open the authenticator app on your phone and type the 6-digit code. You can also use a recovery code.": "Buka aplikasi autentikator di ponsel, lalu ketik kode 6 angka. Kode pemulihan juga bisa dipakai.",
+  "Code": "Kode",
+  "Sign in with a different account": "Masuk dengan akun lain",
+  "or": "atau",
+  "Sign in with your office account (SSO)": "Masuk dengan akun kantor (SSO)",
+  "Wrong username or password.": "Nama pengguna atau kata sandi salah."
+}

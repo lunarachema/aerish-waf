@@ -1,0 +1,623 @@
+{
+  "properties": {
+    "access_rules": {
+      "properties": {
+        "allow_ips": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "block_ips": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "trusted_ips": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "api_security": {
+      "properties": {
+        "allowed_methods": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "json_only": {
+          "type": "boolean"
+        },
+        "openapi": {
+          "properties": {
+            "check": {
+              "enum": [
+                "off",
+                "monitor",
+                "block"
+              ],
+              "type": "string"
+            },
+            "enabled": {
+              "type": "boolean"
+            },
+            "only_listed": {
+              "type": "boolean"
+            },
+            "rules": {
+              "items": {
+                "properties": {
+                  "body": {
+                    "properties": {
+                      "required": {
+                        "type": "boolean"
+                      },
+                      "types": {
+                        "additionalProperties": {
+                          "x-kubernetes-preserve-unknown-fields": true
+                        },
+                        "type": "object"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "method": {
+                    "type": "string"
+                  },
+                  "open_query": {
+                    "type": "boolean"
+                  },
+                  "params": {
+                    "items": {
+                      "properties": {
+                        "group": {
+                          "type": "integer"
+                        },
+                        "in": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "required": {
+                          "type": "boolean"
+                        },
+                        "schema": {
+                          "x-kubernetes-preserve-unknown-fields": true
+                        },
+                        "style": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "pathRegex": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "schemas": {
+              "additionalProperties": {
+                "x-kubernetes-preserve-unknown-fields": true
+              },
+              "type": "object"
+            },
+            "spec_name": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "require_auth": {
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "header": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "body_limit": {
+      "properties": {
+        "max_body_size": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "bot_block": {
+      "properties": {
+        "block_empty_ua": {
+          "type": "boolean"
+        },
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "bypass_rules": {
+      "items": {
+        "properties": {
+          "expires_at": {
+            "type": "string"
+          },
+          "match": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "source_ips": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "challenge": {
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "conn_limit": {
+      "type": "integer"
+    },
+    "crs_allowed_methods": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "custom_rules": {
+      "items": {
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "field": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "op": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "dlp": {
+      "properties": {
+        "detectors": {
+          "properties": {
+            "credit_card": {
+              "type": "boolean"
+            },
+            "custom": {
+              "items": {
+                "properties": {
+                  "ci": {
+                    "type": "boolean"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "pattern": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "email": {
+              "type": "boolean"
+            },
+            "nik": {
+              "type": "boolean"
+            },
+            "phone_id": {
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "max_kb": {
+          "type": "integer"
+        },
+        "mode": {
+          "enum": [
+            "block",
+            "monitor",
+            "redact"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "dynamic_protection": {
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "geo_block": {
+      "properties": {
+        "countries": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "mode": {
+          "enum": [
+            "off",
+            "block",
+            "allow"
+          ],
+          "type": "string"
+        },
+        "unknown": {
+          "enum": [
+            "allow",
+            "block"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "mode": {
+      "enum": [
+        "off",
+        "monitor",
+        "block"
+      ],
+      "type": "string"
+    },
+    "mtls": {
+      "properties": {
+        "ca_pem": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "mode": {
+          "enum": [
+            "optional",
+            "require"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "path_rules": {
+      "items": {
+        "properties": {
+          "action": {
+            "enum": [
+              "block",
+              "allow_only_ips"
+            ],
+            "type": "string"
+          },
+          "ips": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "match": {
+            "type": "string"
+          },
+          "methods": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "policy": {
+      "enum": [
+        "basic",
+        "standard",
+        "strict"
+      ],
+      "type": "string"
+    },
+    "protection": {
+      "properties": {
+        "disclosure": {
+          "type": "boolean"
+        },
+        "fileinclusion": {
+          "type": "boolean"
+        },
+        "injection": {
+          "type": "boolean"
+        },
+        "protocol": {
+          "type": "boolean"
+        },
+        "rce": {
+          "type": "boolean"
+        },
+        "scanner": {
+          "type": "boolean"
+        },
+        "session": {
+          "type": "boolean"
+        },
+        "sqli": {
+          "type": "boolean"
+        },
+        "ssrf": {
+          "type": "boolean"
+        },
+        "xss": {
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "rate_limit": {
+      "properties": {
+        "burst": {
+          "type": "integer"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "key": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "rate": {
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "rate_rules": {
+      "items": {
+        "properties": {
+          "action": {
+            "enum": [
+              "block",
+              "monitor"
+            ],
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "key_name": {
+            "type": "string"
+          },
+          "methods": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "path_match": {
+            "type": "string"
+          },
+          "period": {
+            "type": "integer"
+          },
+          "requests": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "redirect": {
+      "type": "boolean"
+    },
+    "rule_exceptions": {
+      "items": {
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "expires_at": {
+            "type": "string"
+          },
+          "method": {
+            "type": "string"
+          },
+          "param": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "path_match": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "rule_id": {
+            "type": "integer"
+          },
+          "scoped": {
+            "type": "boolean"
+          },
+          "source_ip": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "security_headers": {
+      "properties": {
+        "coop": {
+          "type": "string"
+        },
+        "corp": {
+          "type": "string"
+        },
+        "csp": {
+          "type": "string"
+        },
+        "hsts": {
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "include_subdomains": {
+              "type": "boolean"
+            },
+            "max_age": {
+              "type": "integer"
+            },
+            "preload": {
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
+        "permissions_policy": {
+          "type": "string"
+        },
+        "referrer_policy": {
+          "type": "string"
+        },
+        "x_frame_options": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "semantic": {
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "tls_min": {
+      "enum": [
+        "1.1",
+        "1.2",
+        "1.3"
+      ],
+      "type": "string"
+    },
+    "upload_check": {
+      "properties": {
+        "allow": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "block_archives": {
+          "type": "boolean"
+        },
+        "mode": {
+          "enum": [
+            "off",
+            "monitor",
+            "block"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "vpn_block": {
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "extra_cidrs": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "level": {
+          "enum": [
+            "standard",
+            "strict"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "type": "object"
+}

@@ -1,0 +1,8 @@
+# Everything from Git: no Console. Events go to "kubectl logs" as JSON lines.
+console: { enabled: false }
+controller:
+  siteDefaults: { mode: monitor, policy: standard }
+gateway:
+  securityLog: { stdout: true }
+  settings:
+    block_page: { org_name: PT Contoh, contact: it@example.com }

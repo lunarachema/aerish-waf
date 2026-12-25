@@ -1,0 +1,8 @@
+# Images from your own registry. Replace registry.example.com/team and the tag with what you sent
+# with publish-images.sh. A public registry needs no imagePullSecrets.
+imagePullSecrets:
+  - name: registry-login
+gateway:
+  image: { repository: registry.example.com/team/waf-gateway, tag: 0.1.0 }
+console:
+  image: { repository: registry.example.com/team/waf-console, tag: 0.1.0 }

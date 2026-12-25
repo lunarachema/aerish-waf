@@ -1,0 +1,171 @@
+# Aerish WAF on one server. Managed by ./aerish (install, upgrade, backup, status ...);
+# all choices are in .env, see .env.example. Own additions belong in
+# docker-compose.override.yml, which Compose reads by itself and an upgrade never touches.
+name: aerish
+
+x-common: &common
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+
+services:
+  # The WAF engine: the only service that visitors reach.
+  waf:
+    <<: *common
+    image: ${AERISH_REGISTRY:-aerish}/coraza-waf:${AERISH_VERSION:-local}
+    build: ../dev/coraza
+    environment:
+      AERISH_VERSION: "${AERISH_RELEASE:-${AERISH_VERSION:-local}}"
+      SITES_JSON: /data/sites.json
+      CERTS_DIR: /etc/aerish/certs
+      MODSEC_DIR: /etc/aerish/modsec
+      ACME_WEBROOT: /etc/aerish/acme
+      AERISH_RULES_DIR: /etc/aerish/rules
+      AERISH_RULES_HASH: "${AERISH_RULES_HASH:-}"  # set by ./aerish: new rules, new container
+      # Addresses of a load balancer or CDN in front of this server. Only from these is the
+      # visitor's address taken from X-Forwarded-For.
+      TRUSTED_PROXIES: "${TRUSTED_PROXIES:-127.0.0.0/8}"
+      # HTTP proxies in front of the sites; the word cloudflare stands for its addresses.
+      HTTP_TRUSTED_PROXIES: "${HTTP_TRUSTED_PROXIES:-}"
+      CLIENT_MAX_BODY_SIZE: "${CLIENT_MAX_BODY_SIZE:-50m}"
+      THREAT_INTEL_ENFORCE: "${THREAT_INTEL_ENFORCE:-false}"
+      RATE_LIMIT_REDIS_URL: "${RATE_LIMIT_REDIS_URL:-}"
+      SECURITY_LOG_DIR: /var/log/aerish
+      SECURITY_LOG_RETENTION_DAYS: "${SECURITY_LOG_RETENTION_DAYS:-90}"
+      SECURITY_LOG_MAX_MB: "${SECURITY_LOG_MAX_MB:-100}"
+      SECURITY_LOG_TOTAL_MB: "${SECURITY_LOG_TOTAL_MB:-2048}"
+      CLICKHOUSE_URL: "${WAF_CLICKHOUSE_URL:-}"
+      CLICKHOUSE_DB: ingest
+    volumes:
+      - ${DATA_DIR:-./data}/console:/data:ro
+      - ${DATA_DIR:-./data}/certs:/etc/aerish/certs:ro
+      - ${DATA_DIR:-./data}/modsec:/etc/aerish/modsec:ro
+      - ${DATA_DIR:-./data}/acme:/etc/aerish/acme:ro
+      - ${DATA_DIR:-./data}/security-logs:/var/log/aerish
+      - ${AERISH_RULES_PATH:-../local/waf}:/etc/aerish/rules:ro
+    ports:
+      - "${WAF_BIND:-0.0.0.0}:${WAF_HTTP_PORT:-80}:8080"
+      - "${WAF_BIND:-0.0.0.0}:${WAF_HTTPS_PORT:-443}:8443"
+    networks: [edge, control, analytics]
+    extra_hosts: ["host.docker.internal:host-gateway"]  # applications on this same server
+    read_only: true
+    tmpfs: ["/tmp:size=64m,mode=1777"]
+    cap_drop: ["ALL"]
+    pids_limit: 512
+    mem_limit: ${WAF_MEMORY:-1g}
+    ulimits: { nofile: { soft: 65536, hard: 65536 } }
+    stop_grace_period: 35s
+
+  console:
+    <<: *common
+    image: ${AERISH_REGISTRY:-aerish}/console:${AERISH_VERSION:-local}
+    build: ../local/console
+    init: true  # collects finished helper programs (openssl, lego)
+    environment:
+      AERISH_VERSION: "${AERISH_RELEASE:-${AERISH_VERSION:-local}}"
+      AERISH_CLI: ./aerish  # the pages may name this command
+      WAF_ENGINE: coraza
+      WAF_CONTROL_URL: http://waf:18081
+      SECURITY_LOG_DIR: /var/log/aerish
+      # The same values as the waf service: the Console explains and checks with them.
+      TRUSTED_PROXIES: "${TRUSTED_PROXIES:-127.0.0.0/8}"
+      THREAT_INTEL_ENFORCE: "${THREAT_INTEL_ENFORCE:-false}"
+      CLIENT_MAX_BODY_SIZE: "${CLIENT_MAX_BODY_SIZE:-50m}"
+      SECURITY_LOG_RETENTION_DAYS: "${SECURITY_LOG_RETENTION_DAYS:-90}"
+      CONSOLE_USER: "${CONSOLE_USER:-admin}"
+      CONSOLE_SECRET: "${CONSOLE_SECRET:?run ./aerish install first}"
+      CONSOLE_TRUSTED_PROXIES: "${CONSOLE_TRUSTED_PROXIES:-}"
+      COOKIE_SECURE: "${COOKIE_SECURE:-}"
+      SESSION_TTL_HOURS: "${SESSION_TTL_HOURS:-8}"
+      WAF_PUBLIC_IP: "${WAF_PUBLIC_IP:-}"
+      HTTP_TRUSTED_PROXIES: "${HTTP_TRUSTED_PROXIES:-}"  # only to explain it on the pages
+      WAF_PUBLIC_HOSTNAME: "${WAF_PUBLIC_HOSTNAME:-}"
+      ACME_ENABLED: "${ACME_ENABLED:-false}"
+      ACME_EMAIL: "${ACME_EMAIL:-}"
+      ACME_DIRECTORY: "${ACME_DIRECTORY:-https://acme-v02.api.letsencrypt.org/directory}"
+      ALLOW_PRIVATE_ORIGINS: "true"  # the applications behind a WAF usually have private addresses
+      ALLOWED_PRIVATE_ORIGINS: "${ALLOWED_PRIVATE_ORIGINS:-}"
+      AUDIT_RETENTION_DAYS: "${AUDIT_RETENTION_DAYS:-365}"
+      ORIGIN_HOST_ALLOWLIST: "${APP_CONTAINERS:-}"
+      AERISH_LICENSE_PUBKEY: "${AERISH_LICENSE_PUBKEY:-}"
+      DASHBOARD_UPSTREAM: http://dashboard:3000
+      WA_BRIDGE_URL: "${WA_BRIDGE_URL:-}"
+      WA_BRIDGE_TOKEN: "${WA_BRIDGE_TOKEN:-}"
+      TZ: "${TZ:-Asia/Jakarta}"
+    volumes:
+      - ${DATA_DIR:-./data}/console:/data
+      - ${DATA_DIR:-./data}/sites:/etc/aerish/sites
+      - ${DATA_DIR:-./data}/certs:/etc/aerish/certs
+      - ${DATA_DIR:-./data}/modsec:/etc/aerish/modsec
+      - ${DATA_DIR:-./data}/acme:/etc/aerish/acme
+      - ${DATA_DIR:-./data}/security-logs:/var/log/aerish:ro
+    ports:
+      - "${CONSOLE_BIND:-127.0.0.1}:${CONSOLE_PORT:-4000}:4000"
+    networks: [edge, control]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    pids_limit: 256
+    mem_limit: ${CONSOLE_MEMORY:-512m}
+
+  # ---- Traffic charts (COMPOSE_PROFILES=traffic) ----------------------------------
+  clickhouse:
+    <<: *common
+    profiles: ["traffic"]
+    image: clickhouse/clickhouse-server:25.8@sha256:0152dd511befe6a2c2ef53e930726179669b08116da78500b37c51c96ff5ee77
+    environment:
+      CLICKHOUSE_WAF_PASSWORD: "${CLICKHOUSE_WAF_PASSWORD:-}"
+      CLICKHOUSE_DASHBOARD_PASSWORD: "${CLICKHOUSE_DASHBOARD_PASSWORD:-}"
+      CLICKHOUSE_SKIP_USER_SETUP: "1"
+      CLICKHOUSE_ALWAYS_RUN_INITDB_SCRIPTS: "1"
+    volumes:
+      - ${AERISH_CLICKHOUSE_PATH:-../single-vm-edge/clickhouse}/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - ${AERISH_CLICKHOUSE_PATH:-../single-vm-edge/clickhouse}/config.d/single-vm.xml:/etc/clickhouse-server/config.d/single-vm.xml:ro
+      - ${AERISH_CLICKHOUSE_PATH:-../single-vm-edge/clickhouse}/users.d/aerish-users.xml:/etc/clickhouse-server/users.d/aerish-users.xml:ro
+      - ${DATA_DIR:-./data}/clickhouse:/var/lib/clickhouse
+    networks: [analytics]
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:8123/ping"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+    ulimits: { nofile: { soft: 262144, hard: 262144 } }
+    mem_limit: ${CLICKHOUSE_MEMORY:-1g}
+
+  dashboard:
+    <<: *common
+    profiles: ["traffic"]
+    image: ${AERISH_REGISTRY:-aerish}/dashboard:${AERISH_VERSION:-local}
+    build: ../local/dashboard
+    init: true
+    environment:
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_USER: dashboard
+      CLICKHOUSE_PASSWORD: "${CLICKHOUSE_DASHBOARD_PASSWORD:-}"
+      CLICKHOUSE_DB: aerish
+    networks: [control, analytics]
+    read_only: true
+    cap_drop: ["ALL"]
+    pids_limit: 64
+    mem_limit: 256m
+
+  # ---- WhatsApp messages (COMPOSE_PROFILES=whatsapp) --------------------------------
+  wa-bridge:
+    <<: *common
+    profiles: ["whatsapp"]
+    image: ${AERISH_REGISTRY:-aerish}/wa-bridge:${AERISH_VERSION:-local}
+    build: ../local/wa-bridge
+    environment:
+      WA_BRIDGE_TOKEN: "${WA_BRIDGE_TOKEN:-}"
+    volumes:
+      - ${DATA_DIR:-./data}/whatsapp:/data
+    networks: [control, edge]
+    pids_limit: 64
+    mem_limit: 256m
+
+networks:
+  edge:
+  control:
+  analytics:
+    internal: true

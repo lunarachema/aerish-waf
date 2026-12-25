@@ -1,0 +1,40 @@
+# A new version for a part of the visitors: a second Ingress with the same host, path and
+# path type, in the same namespace. It brings only its Service; sign-in, address lists,
+# rewrites and protection are those of the main Ingress.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: web
+  namespace: shop
+spec:
+  ingressClassName: aerish
+  rules:
+    - host: www.shop.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend: { service: { name: web, port: { number: 80 } } }
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: web-next
+  namespace: shop
+  annotations:
+    # The same names work with nginx.ingress.kubernetes.io/ in front.
+    waf.aerish.com/canary: "true"
+    # First the header, then the cookie, then chance. "always" goes to the canary, "never" to
+    # the main version, whatever comes after it.
+    waf.aerish.com/canary-by-header: X-Canary
+    waf.aerish.com/canary-by-cookie: canary
+    waf.aerish.com/canary-weight: "10"      # percent of the other requests, each decided anew
+spec:
+  ingressClassName: aerish
+  rules:
+    - host: www.shop.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend: { service: { name: web-next, port: { number: 80 } } }

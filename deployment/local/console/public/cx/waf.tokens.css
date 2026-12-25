@@ -1,0 +1,75 @@
+/* console-base-theme v0.1.0. Hasil build, jangan diubah manual. Salin nilainya ke app.css; variabel yang tidak ada di sini tetap. */
+
+:root {
+  --bg: #f5f6f8;
+  --surface: #ffffff;
+  --surface-2: #f7f8fa;
+  --surface-3: #eef0f3;
+  --line: #e3e6ea;
+  --line-strong: #848b95;
+  --ink: #191b1f;
+  --ink-2: #4b5058;
+  --ink-3: #666c75;
+  --brand: #2b4a8b;
+  --brand-soft: #e8edf8;
+  --brand-btn: #191b1f;
+  --brand-btn-hover: #34383f;
+  --on-brand: #ffffff;
+  --ok: #1b7447;
+  --ok-soft: #e6f4ec;
+  --warn: #8a5300;
+  --warn-soft: #fdf1dc;
+  --danger: #b42318;
+  --danger-soft: #fdecea;
+  --danger-btn: #b42318;
+  --danger-btn-hover: #912018;
+  --on-danger: #ffffff;
+  --side: #ffffff;
+  --side-ink: #191b1f;
+  --side-ink-2: #4b5058;
+  --side-active: #eef0f3;
+  --side-line: #e3e6ea;
+  --field: #ffffff;
+  --focus: #2b4a8b;
+  --scrim: rgb(17 24 39 / .42);
+  --shadow-2: 0 16px 40px rgb(17 24 39 / .18);
+  --r-s: 8px;
+  --r-m: 8px;
+  --r-l: 8px;
+  --side-w: 240px;
+  --top-h: 56px;
+}
+
+:root[data-theme="dark"] {
+  --bg: #101215;
+  --surface: #181b1f;
+  --surface-2: #1e2227;
+  --surface-3: #272c32;
+  --line: #2d3238;
+  --line-strong: #737c89;
+  --ink: #eceef1;
+  --ink-2: #bcc2cb;
+  --ink-3: #9aa1ac;
+  --brand: #a9c0f5;
+  --brand-soft: #25304a;
+  --brand-btn: #eceef1;
+  --brand-btn-hover: #ffffff;
+  --on-brand: #191b1f;
+  --ok: #6fd39b;
+  --ok-soft: #17301f;
+  --warn: #edbb5f;
+  --warn-soft: #362a12;
+  --danger: #f79c92;
+  --danger-soft: #3e201d;
+  --danger-btn: #c2412f;
+  --danger-btn-hover: #ad3829;
+  --on-danger: #ffffff;
+  --side: #181b1f;
+  --side-ink: #eceef1;
+  --side-ink-2: #bcc2cb;
+  --side-active: #272c32;
+  --side-line: #2d3238;
+  --field: #181b1f;
+  --focus: #a9c0f5;
+  --scrim: rgb(0 0 0 / .6);
+}

@@ -1,0 +1,33 @@
+{
+  "name": "console-base-theme",
+  "version": "0.1.0",
+  "target": "waf",
+  "files": {
+    "console.fonts.css": "684d4ef99e04c48572011865f99b623536e7d69fd338c54f3b1f34748c1d27d4",
+    "waf.tokens.css": "a940879c50ecf9477b92edcde7cc637a3e85e763df69639e81113aa8c39f6f66",
+    "cx-verify.mjs": "6e79617c7d517450ea3e45dc09a8ae29e70ec7b96f0d61b4cbb8c980b09df86b",
+    "js/dialog.js": "7b469415274d06fa6906d5bf265dc9ba53d8626d1114895960f6aac7382fcb41",
+    "js/dom.js": "e8b6dbe2d53e96d235550f774ed6cf0efec5c51e9fa3e68d6f3fa758c39c75bd",
+    "js/focus.js": "deca65bc9295a904bd052968a90ca87687e8f03c1ab7e1d0f6734b9bbb8f9374",
+    "js/global-search.js": "bec2efde84f1a7f5a1d639c233bc6f06781cfef19178073d8d86cfabcc026130",
+    "js/help-model.js": "094e2ef1b37cd17fc711fe1c22fad07b96865a7be11ae2083f9175f511973a31",
+    "js/help-panel.js": "f70a3b09539b4aba9ebe322169d6e97f7f5d1f6f451061aa822aa5559a5659f7",
+    "js/listbox.js": "6b91fe8b44c839848672e61932e4ab20fa9652690a085c3068e9403ffda4db79",
+    "js/menu.js": "b36fa0134b527bfc1bbe3f9cf7e59e310326558e3a6ee6ec1b980875cce33076",
+    "js/nav-model.js": "2fe49e304df2a9c192e332561f72a46bbad1db132a47e1e2376b48efc199a976",
+    "js/prefs.js": "d75af73ef03c53117a44857f17c754df90bff89f8b7eca17758b756bd65e4059",
+    "js/property-filter.js": "046f892a2fff3eb9cf845e6e14652141d42dbb8e8ae0ab3d723573d831f3077f",
+    "js/query-model.js": "68a393dd45712872dda720fd971b0549f412d4c25dda03f6b35b78ce6bfdd486",
+    "js/service-menu.js": "995620e5b23d502b492130ba9a88b767f70cd6550da8f7e0a5db4a491e523540",
+    "js/side-nav.js": "577f9d8fa5807fd85831bca37c6610b78231616cbba4978cd611c6c4910085e1",
+    "js/table.js": "44a508bde8949950e8ca05c29bd791c55fc3779d9ef82502cb783771fe7adb01",
+    "js/toast.js": "e3df2723124e0f6e841a799b9d9814fda5e2aab3d61b87e52599ad98cb985c37",
+    "js/tooltip.js": "0f7db1cfb162ea507008d86b701a1ec65462d3056f4b633378359a5d82debcc4",
+    "i18n/en.json": "0f260544106e92e9b32b63f5ed14390ff54b486391dcdf6843987d6d3f6698a1",
+    "i18n/id.json": "12890ef4a0003dd8c6d5bb61191f226bdd29f12950a95c3290489f1a78bf58c0",
+    "icons/LICENSE.txt": "b495047bd93a9b06913511076f504daba17d5bbeb3e0650f3bb53a4220329c57",
+    "icons/icons.svg": "8ea468598bbf6bcf2bbf1de05653d2607fdaca2f6345e14677b23aa3c0c6982b",
+    "fonts/Inter-Variable.woff2": "a962e0f26d0b0e25b32548380edcc0502aac1226be7e3cede47b9bd941a9accf",
+    "fonts/OFL.txt": "5b9321a4298cfeb6b34354164a1c3afc3db114569984c502b9b35d988fd58c57"
+  }
+}

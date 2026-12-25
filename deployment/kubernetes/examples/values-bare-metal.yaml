@@ -1,0 +1,6 @@
+# Own servers without a load balancer: one gateway on every node, on ports 80 and 443 of the node.
+# Point the domains to the nodes.
+gateway:
+  kind: DaemonSet
+  hostPorts: { enabled: true }
+  service: { type: ClusterIP }

@@ -1,0 +1,75 @@
+# The same application as in ingress.yaml, with the Gateway API. The cluster needs its
+# definitions (CRDs) once:
+#   kubectl apply --server-side -f https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.6.3/standard-install.yaml
+# The Helm chart makes the GatewayClass. Without Helm, or when the definitions came later:
+apiVersion: gateway.networking.k8s.io/v1
+kind: GatewayClass
+metadata:
+  name: aerish
+spec:
+  controllerName: waf.aerish.com/gateway-controller
+---
+# Usually one Gateway for the whole cluster, made by those who run it. All Gateways of this
+# class share the address of the WAF; other ports than 80 and 443 are not possible.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: public
+  namespace: shop
+spec:
+  gatewayClassName: aerish
+  listeners:
+    - name: http
+      port: 80
+      protocol: HTTP
+      hostname: shop.example.com
+    - name: https
+      port: 443
+      protocol: HTTPS
+      hostname: shop.example.com
+      tls:
+        certificateRefs: [{ name: shop-tls }]
+      # Routes of this namespace only. Others: { namespaces: { from: All } }
+---
+# Plain HTTP goes to HTTPS.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: shop-to-https
+  namespace: shop
+spec:
+  parentRefs: [{ name: public, sectionName: http }]
+  hostnames: [shop.example.com]
+  rules:
+    - filters:
+        - type: RequestRedirect
+          requestRedirect: { scheme: https, statusCode: 301 }
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: shop
+  namespace: shop
+  annotations:
+    waf.aerish.com/rate-limit: "20"
+spec:
+  parentRefs: [{ name: public, sectionName: https }]
+  hostnames: [shop.example.com]
+  rules:
+    # A new version of the API gets one request in ten.
+    - matches: [{ path: { type: PathPrefix, value: /api } }]
+      backendRefs:
+        - { name: shop-api, port: 8080, weight: 9 }
+        - { name: shop-api-next, port: 8080, weight: 1 }
+    - backendRefs: [{ name: shop-web, port: 80 }]
+---
+# The protection of every host on this Gateway. A policy for an HTTPRoute goes before it.
+apiVersion: waf.aerish.com/v1alpha1
+kind: WafPolicy
+metadata:
+  name: public
+  namespace: shop
+spec:
+  targetRefs: [{ kind: Gateway, name: public }]
+  settings:
+    mode: block

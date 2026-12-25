@@ -1,0 +1,133 @@
+{
+  "sideNav": {
+    "label": "Main menu",
+    "expand": "Expand menu",
+    "collapse": "Collapse menu",
+    "open": "Open menu",
+    "close": "Close menu",
+    "new": "New"
+  },
+  "shell": {
+    "skip": "Skip to main content",
+    "services": "Service menu",
+    "notifications": "Notifications",
+    "help": "Help",
+    "helpPage": "Help for this page",
+    "display": "Display",
+    "support": "Support",
+    "account": "Account menu",
+    "utility": "Utilities"
+  },
+  "display": {
+    "theme": "Theme",
+    "light": "Light",
+    "dark": "Dark",
+    "system": "Use device setting",
+    "density": "Table density",
+    "comfortable": "Comfortable",
+    "compact": "Compact",
+    "language": "Language"
+  },
+  "common": {
+    "close": "Close",
+    "cancel": "Cancel",
+    "typeToConfirm": "Type {name} to continue"
+  },
+  "search": {
+    "label": "Search pages",
+    "placeholder": "Search pages",
+    "results": "Search results",
+    "empty": "No matching page",
+    "close": "Close search"
+  },
+  "services": {
+    "title": "Service menu",
+    "search": "Search services or pages",
+    "placeholder": "Search services or pages",
+    "categories": "Service categories",
+    "favorites": "Favorites",
+    "recents": "Recently visited",
+    "alphabetical": "Sort A–Z",
+    "results": "{count} results",
+    "empty": "No matching service or page",
+    "close": "Close service menu",
+    "favorite": "Favorite: {name}",
+    "favoriteAdded": "{name} added to favorites",
+    "favoriteRemoved": "{name} removed from favorites",
+    "favoritesFull": "Favorites are limited to {max} pages",
+    "locale": "en"
+  },
+  "help": {
+    "title": "Documentation",
+    "search": "Search help",
+    "breadcrumb": "Document position",
+    "contents": "Contents",
+    "pin": "Pin this document",
+    "unpin": "Unpin",
+    "expand": "Enlarge",
+    "shrink": "Shrink",
+    "close": "Close documentation",
+    "resize": "Resize documentation panel",
+    "thisPage": "View the guide for this page",
+    "fallback": "This guide is only available in Indonesian.",
+    "errorTitle": "The guide could not be loaded",
+    "errorBody": "Check your connection and try again. Your page is not affected.",
+    "retry": "Try again",
+    "results": "Help search results",
+    "resultCount": "{count} help results",
+    "empty": "No matching guide",
+    "newTab": "(opens in a new tab)",
+    "center": "Help center"
+  },
+  "filter": {
+    "label": "Filter list",
+    "placeholder": "Choose a property or type a keyword",
+    "properties": "Properties",
+    "value": "Enter a value",
+    "typeValue": "Type a value, then press Enter",
+    "between": "Type two values, such as 2026-11-01..2026-11-30, then press Enter",
+    "keywordHint": "Press Enter to search for \"{value}\"",
+    "invalid": "The value has the wrong format",
+    "remove": "Remove filter {name}",
+    "clearAll": "Clear all",
+    "operators": {
+      "eq": "equals",
+      "contains": "contains",
+      "gte": "at least",
+      "lte": "at most",
+      "between": "between"
+    },
+    "booleans": {
+      "true": "Yes",
+      "false": "No"
+    }
+  },
+  "table": {
+    "refresh": "Refresh",
+    "settings": "Column settings",
+    "selectAll": "Select all on this page",
+    "select": "Select {name}",
+    "selected": "{count} selected",
+    "total": "Total {count}",
+    "operations": "Operations",
+    "more": "More",
+    "copy": "Copy ID {id}",
+    "copied": "ID copied",
+    "pageSize": "Rows per page",
+    "previous": "Previous page",
+    "next": "Next page",
+    "page": "Page {page}",
+    "pagination": "Pagination",
+    "columns": "Columns",
+    "reset": "Reset",
+    "loading": "Loading data",
+    "updated": "{count} records found",
+    "noResultTitle": "No matching results",
+    "noResultBody": "Change or remove the filters to see other records.",
+    "clearFilter": "Clear filters",
+    "errorTitle": "Data could not be loaded",
+    "errorBody": "The server did not respond. Your filters are kept.",
+    "retry": "Try again",
+    "scroll": "Table, scroll sideways to see other columns"
+  }
+}

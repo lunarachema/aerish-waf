@@ -1,0 +1,32 @@
+name: Tes
+on:
+  push: { branches: [main] }
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  mesin:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: "1.26", cache-dependency-path: deployment/dev/coraza/go.sum }
+      - run: go vet ./... && go test ./...
+        working-directory: deployment/dev/coraza
+  serangan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: "1.26", cache-dependency-path: deployment/dev/coraza/go.sum }
+      - run: tests/engine/run.sh
+  console:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix: { folder: [console, dashboard] }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: node --test
+        working-directory: deployment/local/${{ matrix.folder }}

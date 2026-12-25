@@ -1,0 +1,133 @@
+{
+  "sideNav": {
+    "label": "Menu utama",
+    "expand": "Bentangkan menu",
+    "collapse": "Ciutkan menu",
+    "open": "Buka menu",
+    "close": "Tutup menu",
+    "new": "Baru"
+  },
+  "shell": {
+    "skip": "Lewati ke konten utama",
+    "services": "Menu layanan",
+    "notifications": "Notifikasi",
+    "help": "Bantuan",
+    "helpPage": "Bantuan halaman ini",
+    "display": "Tampilan",
+    "support": "Dukungan",
+    "account": "Menu akun",
+    "utility": "Alat bantu"
+  },
+  "display": {
+    "theme": "Tema",
+    "light": "Terang",
+    "dark": "Gelap",
+    "system": "Ikuti perangkat",
+    "density": "Kerapatan tabel",
+    "comfortable": "Longgar",
+    "compact": "Rapat",
+    "language": "Bahasa"
+  },
+  "common": {
+    "close": "Tutup",
+    "cancel": "Batal",
+    "typeToConfirm": "Ketik {name} untuk melanjutkan"
+  },
+  "search": {
+    "label": "Cari halaman",
+    "placeholder": "Cari halaman",
+    "results": "Hasil pencarian",
+    "empty": "Tidak ada halaman yang cocok",
+    "close": "Tutup pencarian"
+  },
+  "services": {
+    "title": "Menu layanan",
+    "search": "Cari layanan atau halaman",
+    "placeholder": "Cari layanan atau halaman",
+    "categories": "Kategori layanan",
+    "favorites": "Favorit",
+    "recents": "Baru dikunjungi",
+    "alphabetical": "Urutkan A–Z",
+    "results": "{count} hasil",
+    "empty": "Tidak ada layanan atau halaman yang cocok",
+    "close": "Tutup menu layanan",
+    "favorite": "Favorit: {name}",
+    "favoriteAdded": "{name} ditambahkan ke favorit",
+    "favoriteRemoved": "{name} dihapus dari favorit",
+    "favoritesFull": "Favorit maksimal {max} halaman",
+    "locale": "id"
+  },
+  "help": {
+    "title": "Dokumentasi",
+    "search": "Cari bantuan",
+    "breadcrumb": "Posisi dokumen",
+    "contents": "Daftar isi",
+    "pin": "Sematkan dokumen ini",
+    "unpin": "Lepas sematan",
+    "expand": "Perbesar",
+    "shrink": "Perkecil",
+    "close": "Tutup dokumentasi",
+    "resize": "Ubah lebar panel dokumentasi",
+    "thisPage": "Lihat panduan halaman ini",
+    "fallback": "Panduan ini baru tersedia dalam bahasa Indonesia.",
+    "errorTitle": "Panduan gagal dimuat",
+    "errorBody": "Periksa koneksi, lalu coba lagi. Halaman kerja Anda tidak terpengaruh.",
+    "retry": "Coba lagi",
+    "results": "Hasil pencarian bantuan",
+    "resultCount": "{count} hasil bantuan",
+    "empty": "Tidak ada panduan yang cocok",
+    "newTab": "(terbuka di tab baru)",
+    "center": "Pusat bantuan"
+  },
+  "filter": {
+    "label": "Filter daftar",
+    "placeholder": "Pilih properti atau ketik kata kunci",
+    "properties": "Properti",
+    "value": "Isi nilai",
+    "typeValue": "Ketik nilai, lalu tekan Enter",
+    "between": "Ketik dua nilai, misalnya 2026-11-01..2026-11-30, lalu tekan Enter",
+    "keywordHint": "Tekan Enter untuk mencari \"{value}\"",
+    "invalid": "Nilai tidak sesuai format",
+    "remove": "Hapus filter {name}",
+    "clearAll": "Hapus semua",
+    "operators": {
+      "eq": "sama dengan",
+      "contains": "mengandung",
+      "gte": "minimal",
+      "lte": "maksimal",
+      "between": "antara"
+    },
+    "booleans": {
+      "true": "Ya",
+      "false": "Tidak"
+    }
+  },
+  "table": {
+    "refresh": "Muat ulang",
+    "settings": "Pengaturan kolom",
+    "selectAll": "Pilih semua di halaman ini",
+    "select": "Pilih {name}",
+    "selected": "Dipilih {count}",
+    "total": "Total {count}",
+    "operations": "Operasi",
+    "more": "Lainnya",
+    "copy": "Salin ID {id}",
+    "copied": "ID disalin",
+    "pageSize": "Baris per halaman",
+    "previous": "Halaman sebelumnya",
+    "next": "Halaman berikutnya",
+    "page": "Halaman {page}",
+    "pagination": "Navigasi halaman",
+    "columns": "Kolom",
+    "reset": "Kembalikan ke awal",
+    "loading": "Memuat data",
+    "updated": "{count} data ditemukan",
+    "noResultTitle": "Tidak ada hasil yang cocok",
+    "noResultBody": "Ubah atau hapus filter untuk melihat data lain.",
+    "clearFilter": "Hapus filter",
+    "errorTitle": "Data gagal dimuat",
+    "errorBody": "Server tidak merespons. Filter Anda tetap tersimpan.",
+    "retry": "Coba lagi",
+    "scroll": "Tabel, geser ke samping untuk melihat kolom lain"
+  }
+}

@@ -1,0 +1,22 @@
+name: Permintaan wajar terblokir / False positive
+description: Permintaan biasa ditolak WAF
+labels: [false-positive]
+body:
+  - type: markdown
+    attributes:
+      value: Samarkan kata sandi, cookie, token, dan data pribadi sebelum mengirim.
+  - type: input
+    id: rule
+    attributes: { label: Nomor aturan dan parameter, description: Dari halaman Kejadian, placeholder: "942100 ARGS:judul" }
+    validations: { required: true }
+  - type: textarea
+    id: request
+    attributes: { label: Contoh permintaan, description: Metode, alamat halaman, dan isi parameter yang sudah disamarkan }
+    validations: { required: true }
+  - type: dropdown
+    id: level
+    attributes: { label: Tingkat perlindungan, options: [Dasar / Basic, Standar / Standard, Ketat / Strict] }
+  - type: input
+    id: version
+    attributes: { label: Versi atau commit }
+    validations: { required: true }

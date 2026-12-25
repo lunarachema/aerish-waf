@@ -1,0 +1,165 @@
+{{- $name := include "aerish.fullname" . }}
+{{- $ns := .Values.controller.watchNamespaces }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}-gateway
+  labels: {{- include "aerish.labels" (list . "gateway") | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $name }}-{{ .Release.Namespace }}-gateway
+  labels: {{- include "aerish.labels" (list . "gateway") | nindent 4 }}
+rules:
+- apiGroups: [networking.k8s.io]
+  resources: [ingressclasses]
+  verbs: [get, list, watch]
+{{- if .Values.gatewayApi.enabled }}
+- apiGroups: [gateway.networking.k8s.io]
+  resources: [gatewayclasses]
+  verbs: [get, list, watch]
+- apiGroups: [gateway.networking.k8s.io]
+  resources: [gatewayclasses/status]
+  verbs: [update]
+# Listeners can choose namespaces by their labels.
+- apiGroups: [""]
+  resources: [namespaces]
+  verbs: [get, list, watch]
+# Which version of the Gateway API is installed.
+- apiGroups: [apiextensions.k8s.io]
+  resources: [customresourcedefinitions]
+  resourceNames: [gateways.gateway.networking.k8s.io]
+  verbs: [get]
+{{- end }}
+{{- if not $ns }}
+{{ include "aerish.gatewayRules" . }}
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $name }}-{{ .Release.Namespace }}-gateway
+  labels: {{- include "aerish.labels" (list . "gateway") | nindent 4 }}
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ $name }}-{{ .Release.Namespace }}-gateway }
+subjects:
+- { kind: ServiceAccount, name: {{ $name }}-gateway, namespace: {{ .Release.Namespace }} }
+{{- range $ns }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}-gateway-ingresses
+  namespace: {{ . }}
+  labels: {{- include "aerish.labels" (list $ "gateway") | nindent 4 }}
+rules:
+{{ include "aerish.gatewayRules" $ }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}-gateway-ingresses
+  namespace: {{ . }}
+  labels: {{- include "aerish.labels" (list $ "gateway") | nindent 4 }}
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $name }}-gateway-ingresses }
+subjects:
+- { kind: ServiceAccount, name: {{ $name }}-gateway, namespace: {{ $.Release.Namespace }} }
+{{- end }}
+{{- $parts := splitList "/" .Values.controller.defaultTlsSecret }}
+{{- $certNs := ternary (first $parts) .Release.Namespace (gt (len $parts) 1) }}
+{{- if and $ns .Values.controller.defaultTlsSecret (not (has $certNs $ns)) }}
+---
+# The default certificate is in a namespace whose Ingresses are not served.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}-gateway-certificate
+  namespace: {{ $certNs }}
+  labels: {{- include "aerish.labels" (list . "gateway") | nindent 4 }}
+rules:
+- { apiGroups: [""], resources: [secrets], verbs: [get, list, watch] }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}-gateway-certificate
+  namespace: {{ $certNs }}
+  labels: {{- include "aerish.labels" (list . "gateway") | nindent 4 }}
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $name }}-gateway-certificate }
+subjects:
+- { kind: ServiceAccount, name: {{ $name }}-gateway, namespace: {{ .Release.Namespace }} }
+{{- end }}
+---
+# What the gateway needs in its own namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}-gateway
+  labels: {{- include "aerish.labels" (list . "gateway") | nindent 4 }}
+rules:
+- { apiGroups: [coordination.k8s.io], resources: [leases], verbs: [create] }
+- { apiGroups: [coordination.k8s.io], resources: [leases], resourceNames: [{{ $name }}-leader], verbs: [get, update, patch] }
+- { apiGroups: [""], resources: [secrets], resourceNames: [{{ $name }}-keys, {{ $name }}-console-copy], verbs: [get, update] }
+- { apiGroups: [""], resources: [services], resourceNames: [{{ $name }}-gateway], verbs: [get] }
+- { apiGroups: [""], resources: [pods], verbs: [list] }
+- { apiGroups: ["", events.k8s.io], resources: [events], verbs: [create, patch] }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}-gateway
+  labels: {{- include "aerish.labels" (list . "gateway") | nindent 4 }}
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $name }}-gateway }
+subjects:
+- { kind: ServiceAccount, name: {{ $name }}-gateway, namespace: {{ .Release.Namespace }} }
+{{- if and .Values.console.enabled (ne .Values.console.kubernetesAccess "none") }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $name }}-console
+  labels: {{- include "aerish.labels" (list . "console") | nindent 4 }}
+{{- if $ns }}
+{{- range $ns }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $name }}-console
+  namespace: {{ . }}
+  labels: {{- include "aerish.labels" (list $ "console") | nindent 4 }}
+rules:
+{{ include "aerish.consoleRules" $ }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $name }}-console
+  namespace: {{ . }}
+  labels: {{- include "aerish.labels" (list $ "console") | nindent 4 }}
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $name }}-console }
+subjects:
+- { kind: ServiceAccount, name: {{ $name }}-console, namespace: {{ $.Release.Namespace }} }
+{{- end }}
+{{- else }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $name }}-{{ .Release.Namespace }}-console
+  labels: {{- include "aerish.labels" (list . "console") | nindent 4 }}
+rules:
+- { apiGroups: [""], resources: [namespaces], verbs: [list] }
+- { apiGroups: [gateway.networking.k8s.io], resources: [gatewayclasses], verbs: [list] }
+{{ include "aerish.consoleRules" . }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $name }}-{{ .Release.Namespace }}-console
+  labels: {{- include "aerish.labels" (list . "console") | nindent 4 }}
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ $name }}-{{ .Release.Namespace }}-console }
+subjects:
+- { kind: ServiceAccount, name: {{ $name }}-console, namespace: {{ .Release.Namespace }} }
+{{- end }}
+{{- end }}

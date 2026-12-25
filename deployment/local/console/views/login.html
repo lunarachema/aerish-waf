@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="%%LANG%%">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>{{Sign in}} - Aerish WAF</title>
+<link rel="icon" href="/assets/img/favicon.svg" type="image/svg+xml" />
+<script src="/assets/js/boot.js"></script>
+<link rel="stylesheet" href="/assets/css/app.css" />
+</head>
+<body data-page="login">
+<div class="signin">
+  <section class="signin-art">
+    <div class="brand"><img src="/assets/img/logo.svg" alt="" width="34" height="34" /><span><b>Aerish WAF</b><span>%%ORG%%</span></span></div>
+    <div>
+      <h2>{{Every site you run, guarded from one place.}}</h2>
+      <p>{{Attacks are stopped before they reach your server, and the data stays on your own infrastructure.}}</p>
+    </div>
+  </section>
+  <main class="signin-form">
+    <form method="POST" action="/login" id="login-form">
+      <input type="hidden" name="next" value="%%NEXT%%" />
+      %%FIELDS%%
+      %%ERROR%%
+      <button class="btn btn-primary btn-l btn-block" type="submit" id="login-submit">{{Sign in}}</button>
+      %%SSO%%
+    </form>
+  </main>
+</div>
+<div class="signin-tools">
+  <button id="lang" class="icon-btn" type="button" title="{{Change language}}"><b class="small">%%LANG_NEXT%%</b><span class="sr-only"> {{Change language}}</span></button>
+  <button id="theme" class="icon-btn" type="button"><svg class="icon" aria-hidden="true"><use href="/assets/img/icons.svg#display"></use></svg></button>
+</div>
+<div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+<script type="module" src="/assets/js/shell.js"></script>
+</body>
+</html>

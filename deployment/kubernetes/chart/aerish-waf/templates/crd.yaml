@@ -1,0 +1,197 @@
+{{- if .Values.crds.install }}
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: wafpolicies.waf.aerish.com
+  annotations:
+    helm.sh/resource-policy: keep
+  labels: {{- include "aerish.labels" (list . "crd") | nindent 4 }}
+spec:
+  group: waf.aerish.com
+  scope: Namespaced
+  names:
+    kind: WafPolicy
+    listKind: WafPolicyList
+    plural: wafpolicies
+    singular: wafpolicy
+    shortNames: [wafp]
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      additionalPrinterColumns:
+        - { name: Mode, type: string, jsonPath: .spec.settings.mode }
+        - { name: Level, type: string, jsonPath: .spec.settings.policy }
+        - { name: Accepted, type: string, jsonPath: '.status.conditions[?(@.type=="Accepted")].status' }
+        - { name: Age, type: date, jsonPath: .metadata.creationTimestamp }
+      schema:
+        openAPIV3Schema:
+          type: object
+          description: Protection settings, sign-in and CORS for one or more Ingresses, HTTPRoutes, GRPCRoutes or Gateways in the same namespace.
+          required: [spec]
+          properties:
+            apiVersion: { type: string }
+            kind: { type: string }
+            metadata: { type: object }
+            spec:
+              type: object
+              required: [targetRefs]
+              properties:
+                targetRefs:
+                  type: array
+                  minItems: 1
+                  maxItems: 64
+                  description: What this policy is for, in its own namespace.
+                  items:
+                    type: object
+                    required: [kind, name]
+                    properties:
+                      group:
+                        type: string
+                        description: >-
+                          Can be left out. networking.k8s.io for an Ingress, gateway.networking.k8s.io
+                          for the others; with another one the target is not found.
+                        enum: ["", networking.k8s.io, gateway.networking.k8s.io]
+                      kind: { type: string, enum: [Ingress, HTTPRoute, GRPCRoute, Gateway] }
+                      name: { type: string, minLength: 1, maxLength: 253 }
+                auth:
+                  type: object
+                  description: >-
+                    Who may open the paths of the targets. It counts for every path, except the
+                    answers for a certificate below /.well-known/acme-challenge/, and takes the place
+                    of the auth annotations. When something it needs is missing, nobody gets in.
+                  anyOf:
+                    - required: [basic]
+                    - required: [external]
+                  properties:
+                    satisfy:
+                      type: string
+                      enum: [all, any]
+                      description: >-
+                        With both basic and external: all (the default) needs both, any needs one of
+                        the two. Address lists are always needed as well.
+                    basic:
+                      type: object
+                      description: User name and password, asked for by the browser.
+                      required: [secretName]
+                      properties:
+                        secretName:
+                          type: string
+                          minLength: 1
+                          maxLength: 253
+                          pattern: '^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$'
+                          description: >-
+                            A Secret in the namespace of this policy. A change counts within a minute.
+                            Passwords can be hashed with bcrypt (htpasswd -B), SHA-256, SHA-512, apr1, SHA or SSHA.
+                        secretType:
+                          type: string
+                          enum: [auth-file, auth-map]
+                          description: >-
+                            auth-file (the default): the key auth holds an htpasswd file. auth-map: every
+                            key is a user name and its value the hash.
+                        realm:
+                          type: string
+                          maxLength: 200
+                          pattern: '^[ !#-\[\]-~]*$'
+                          description: What some browsers show in the sign-in window.
+                    external:
+                      type: object
+                      description: >-
+                        A service that is asked before every request: 2xx lets the visitor in, 401 and 403
+                        do not. When it does not answer, nobody gets in.
+                      required: [url]
+                      properties:
+                        url:
+                          type: string
+                          minLength: 1
+                          maxLength: 2048
+                          pattern: '^https?://.+'
+                          description: The address to ask. $host stands for the host of the site.
+                        signin:
+                          type: string
+                          maxLength: 2048
+                          description: >-
+                            Where a visitor who is not signed in is sent. $scheme, $host, $request_uri and
+                            $escaped_request_uri are filled in. Without it the answer is 401.
+                        signinRedirectParam:
+                          type: string
+                          pattern: '^[A-Za-z0-9._~-]*$'
+                          description: The parameter of signin that gets the address the visitor wanted; rd when missing.
+                        method:
+                          type: string
+                          enum: [GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS]
+                          description: GET when missing.
+                        requestHeaders:
+                          type: array
+                          maxItems: 64
+                          items: { type: string, minLength: 1 }
+                          description: Headers of the visitor that the service gets. Empty = all.
+                        responseHeaders:
+                          type: array
+                          maxItems: 64
+                          items: { type: string, minLength: 1 }
+                          description: Headers of its answer that the application gets, for example X-Auth-Request-Email.
+                        alwaysSetCookie:
+                          type: boolean
+                          description: Send cookies of the service to the visitor with every answer, errors included.
+                        timeoutSeconds: { type: integer, minimum: 1, maximum: 60, description: 5 when missing. }
+                        tlsVerify:
+                          type: boolean
+                          description: Check the certificate of an https address (the default). Turn it off only for a service with a certificate of its own making.
+                cors:
+                  type: object
+                  description: >-
+                    Which other sites may call the paths of the targets from a browser. Takes the place of
+                    the cors annotations and of the CORS headers of the application.
+                  required: [allowOrigins]
+                  properties:
+                    allowOrigins:
+                      type: array
+                      minItems: 1
+                      maxItems: 64
+                      items: { type: string, minLength: 1 }
+                      description: Such as https://app.example.com or https://*.example.com. * is every site, and then never with cookies.
+                    allowMethods:
+                      type: array
+                      maxItems: 64
+                      items: { type: string, minLength: 1 }
+                      description: GET, PUT, POST, DELETE, PATCH and OPTIONS when missing.
+                    allowHeaders:
+                      type: array
+                      maxItems: 64
+                      items: { type: string, minLength: 1 }
+                      description: Headers the other site may send. The usual ones when missing.
+                    exposeHeaders:
+                      type: array
+                      maxItems: 64
+                      items: { type: string, minLength: 1 }
+                      description: Headers of the answer the other site may read.
+                    allowCredentials:
+                      type: boolean
+                      description: Also with cookies and passwords. Not together with the origin *.
+                    maxAge: { type: integer, minimum: 0, maximum: 31536000, description: How many seconds a browser may remember the answer; 1728000 when missing. }
+                settings:
+                  description: >-
+                    The fields of a site in the Console. A field that is not given follows the
+                    annotations of the Ingress, then the defaults of the installation.
+                  {{- .Files.Get "files/site-settings.schema.json" | fromJson | toYaml | nindent 18 }}
+            status:
+              type: object
+              properties:
+                conditions:
+                  type: array
+                  x-kubernetes-list-type: map
+                  x-kubernetes-list-map-keys: [type]
+                  items:
+                    type: object
+                    required: [type, status, reason, message, lastTransitionTime]
+                    properties:
+                      type: { type: string }
+                      status: { type: string }
+                      reason: { type: string }
+                      message: { type: string }
+                      observedGeneration: { type: integer, format: int64 }
+                      lastTransitionTime: { type: string, format: date-time }
+{{- end }}

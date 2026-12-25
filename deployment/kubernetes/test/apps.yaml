@@ -1,0 +1,100 @@
+# Applications for e2e.js: they answer with what they received.
+apiVersion: v1
+kind: Namespace
+metadata: { name: shop }
+---
+apiVersion: v1
+kind: Namespace
+metadata: { name: other }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: echo, namespace: shop }
+data:
+  echo.js: |
+    const http = require('http');
+    const s = http.createServer((q, r) => { let n = 0; q.on('data', (c) => { n += c.length; }); q.on('end', () => { if (q.url === '/auth-check') { const ok = /session=ok/.test(q.headers.cookie || ''); r.writeHead(ok ? 200 : 401, ok ? { 'X-Auth-User': 'budi' } : {}); r.end(); return; } r.setHeader('Content-Type', 'application/json'); r.end(JSON.stringify({ app: process.env.APP, pod: process.env.HOSTNAME, url: q.url, method: q.method, size: n, headers: q.headers })); }); });
+    s.listen(8000);
+    process.on('SIGTERM', () => { setTimeout(() => s.close(() => process.exit(0)), 3000); });
+  grpc.js: |
+    // Sends every message back, "Fail" ends with the status 9 instead.
+    require('http2').createServer().on('stream', (s, h) => {
+      const fail = h[':path'].endsWith('/Fail');
+      s.respond({ ':status': 200, 'content-type': 'application/grpc' }, { waitForTrailers: true });
+      s.on('wantTrailers', () => s.sendTrailers({ 'grpc-status': fail ? '9' : '0' }));
+      s.on('error', () => {}); s.on('data', (d) => { if (!fail) s.write(d); }); s.on('end', () => s.end());
+    }).listen(9000);
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: web, namespace: shop }
+spec:
+  replicas: 2
+  minReadySeconds: 2
+  strategy: { rollingUpdate: { maxUnavailable: 0, maxSurge: 1 } }
+  selector: { matchLabels: { app: web } }
+  template:
+    metadata: { labels: { app: web } }
+    spec:
+      terminationGracePeriodSeconds: 10
+      containers:
+        - name: app
+          image: CONSOLE_IMAGE
+          command: [node, /app-echo/echo.js]
+          env: [{ name: APP, value: web }]
+          ports: [{ name: web, containerPort: 8000 }]
+          readinessProbe: { httpGet: { path: /, port: web }, periodSeconds: 1 }
+          volumeMounts: [{ name: code, mountPath: /app-echo }]
+      volumes: [{ name: code, configMap: { name: echo } }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: api, namespace: shop }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: api } }
+  template:
+    metadata: { labels: { app: api } }
+    spec:
+      containers:
+        - name: app
+          image: CONSOLE_IMAGE
+          command: [node, /app-echo/echo.js]
+          env: [{ name: APP, value: api }]
+          ports: [{ name: web, containerPort: 8000 }]
+          readinessProbe: { httpGet: { path: /, port: web }, periodSeconds: 1 }
+          volumeMounts: [{ name: code, mountPath: /app-echo }]
+      volumes: [{ name: code, configMap: { name: echo } }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: web, namespace: shop }
+spec: { selector: { app: web }, ports: [{ name: http, port: 80, targetPort: web }] }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: api, namespace: shop }
+spec: { selector: { app: api }, ports: [{ name: http, port: 8080, targetPort: web }] }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: grpc, namespace: shop }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: grpc } }
+  template:
+    metadata: { labels: { app: grpc } }
+    spec:
+      containers:
+        - name: app
+          image: CONSOLE_IMAGE
+          command: [node, /app-echo/grpc.js]
+          ports: [{ name: grpc, containerPort: 9000 }]
+          readinessProbe: { tcpSocket: { port: grpc }, periodSeconds: 1 }
+          volumeMounts: [{ name: code, mountPath: /app-echo }]
+      volumes: [{ name: code, configMap: { name: echo } }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: grpc, namespace: shop }
+spec: { selector: { app: grpc }, ports: [{ name: grpc, port: 9000, targetPort: grpc }] }

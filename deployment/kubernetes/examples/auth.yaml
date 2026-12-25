@@ -1,0 +1,48 @@
+# A password in front of an application, and a sign-in service in front of another one.
+#
+#   htpasswd -nB ana > auth
+#   kubectl create secret generic staff -n shop --from-file=auth
+#
+# A new password counts within a minute. While the Secret is missing or broken, nobody gets in.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: admin
+  namespace: shop
+  annotations:
+    # The same names work with nginx.ingress.kubernetes.io/ in front.
+    waf.aerish.com/auth-type: basic
+    waf.aerish.com/auth-secret: staff
+    waf.aerish.com/auth-realm: Staff only
+spec:
+  ingressClassName: aerish
+  tls:
+    - hosts: [admin.shop.example.com]
+      secretName: admin-tls
+  rules:
+    - host: admin.shop.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend: { service: { name: admin, port: { number: 80 } } }
+---
+# The same for every path of one or more Ingresses, HTTPRoutes, GRPCRoutes or Gateways. A
+# WafPolicy wins over the annotations. The service here is oauth2-proxy.
+apiVersion: waf.aerish.com/v1alpha1
+kind: WafPolicy
+metadata:
+  name: reports
+  namespace: shop
+spec:
+  targetRefs:
+    - kind: Ingress
+      name: reports
+  auth:
+    external:
+      url: http://oauth2-proxy.auth.svc.cluster.local:4180/oauth2/auth
+      signin: https://login.example.com/oauth2/start
+      responseHeaders: [X-Auth-Request-User, X-Auth-Request-Email]
+  cors:
+    allowOrigins: [https://app.example.com]
+    allowCredentials: true

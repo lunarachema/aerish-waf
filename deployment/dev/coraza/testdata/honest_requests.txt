@@ -1,0 +1,245 @@
+# Requests of honest visitors, one per line: METHOD path kind data
+# kind: query, form, multipart, json, text, cookie, header, or type:<content type>
+# Read by corpus_test.go, which counts how many of them the rules refuse.
+
+## Names, addresses, small forms
+POST /siswa form {"nama":"Nur'aini binti Ma'ruf","tempat_lahir":"Ba'a, Rote Ndao","tanggal_lahir":"2012-04-17"}
+POST /siswa form {"nama":"Sa'adah Mu'minah","alamat":"Jl. Raya Ma'had No. 7/B RT 03/RW 05, Kel. Jum'at"}
+POST /siswa json {"nama":"Khoirun Nisa' Al-Qur'ani","wali":"H. Ma'mun, S.Pd., M.Si."}
+POST /pelanggan form {"nama":"PT. Maju & Sukses Bersama (Persero), Tbk.","npwp":"01.234.567.8-901.000"}
+POST /pelanggan json {"nama":"CV \"Berkah Jaya\"","kontak":"Bp. O'Neil / Ibu Siti","telp":"+62 812-3456-7890"}
+POST /alamat form {"alamat":"Jl. Merdeka Blok C-12 No. 5; pagar hijau (sebelah Indomaret) -- depan masjid"}
+POST /alamat json {"alamat":"Komp. Griya Asri, Jl. Melati #12, Rt.01/Rw.02, Ds. Sukma'jaya","catatan":"titip satpam & telp dulu!"}
+POST /kontak form {"nama":"Budi","email":"budi.santoso+tes@gmail.com","pesan":"Halo, apakah stok masih ada? Saya mau order 10 pcs, bisa COD?"}
+POST /daftar form {"nama":"Andi","username":"andi_99","password":"P@ss--w0rd!'","password_confirmation":"P@ss--w0rd!'"}
+POST /login form {"email":"guru@sekolah.sch.id","password":"R4has!a#2024;--"}
+POST /login json {"email":"guru@sekolah.sch.id","password":"' or-Kuat\"<9>&$x"}
+POST /login json {"username":"admin","password":"Select*From1!"}
+POST /ganti-password json {"currentPassword":"a'b\"c;d|e","newPassword":"(Baru)&&{Kuat}=1"}
+POST /profil json {"nama":"Rizky D'Angelo","bio":"Suka kopi ☕, futsal ⚽ & ngoding 💻 — \"hidup itu simpel\""}
+POST /profil form {"nama":"José Müller","bio":"Ingeniør på Ærø; naïve café"}
+POST /pasien json {"diagnosa":"pasien mengeluh nyeri; TD 120/80 mmHg -- stabil, resep: paracetamol 3x1","alergi":"(-)"}
+POST /pasien form {"anamnesa":"Demam 3 hari, suhu > 38°C, mual (+), muntah (-), BAB normal. Rencana: cek darah lengkap & urin"}
+POST /produk json {"nama":"Baut M8x40 (isi 100)","harga":15000,"ukuran":"8mm x 40mm = 1 set","sku":"BT-M8/40#A"}
+POST /produk form {"nama":"Kabel USB-C 3.0 1m","deskripsi":"Fast charging 3A; support QC 3.0 + PD\n- Garansi 1 tahun\n- Warna: hitam/putih"}
+POST /promo json {"judul":"Diskon 50% -- berlaku s/d 31 Des","syarat":"min. belanja Rp100.000,- *S&K berlaku"}
+POST /ulasan json {"rating":5,"ulasan":"Barang ok!! Pengiriman cepat :) recommended seller <3"}
+POST /ulasan form {"ulasan":"Ukuran 40 = pas, tapi kalau 39 kekecilan... overall 9/10 ;)"}
+POST /komentar json {"isi":"@budi iya bener, harganya < 100rb & gratis ongkir. Cek IG kita => @tokobudi"}
+POST /komentar form {"isi":"wkwkwk >_< lucu bgt (^_^) ... \"no comment\" deh #viral"}
+POST /tiket json {"judul":"Error saat login","isi":"Muncul pesan 'Session expired; please login again' padahal baru masuk. Sudah coba delete cookies dan update browser."}
+POST /tiket form {"isi":"Tolong drop off paket di pos satpam, update status order dari 'dikirim' ke 'selesai', terima kasih"}
+POST /absensi json {"ket":"izin; sakit (surat dokter menyusul) - ortu: 0812xxxx"}
+POST /rapat form {"agenda":"1) Evaluasi; 2) Anggaran 2025 = Rp 1.500.000.000; 3) Lain-lain"}
+POST /surat json {"nomor":"421.3/045-SMP.01/X/2024","perihal":"Undangan Rapat Orang Tua/Wali & Komite"}
+PUT /user/166 json {"name":"Rizky Ramadhan","email":"rizky.ramadhan@example.com","is_active":true,"roles":["guru","wali_kelas"]}
+PATCH /pesanan/991 json {"status":"dikirim","resi":"JNE-0099-1122","kurir":"JNE (REG)"}
+DELETE /keranjang/12
+
+## Letters, essays, chat
+POST /artikel form {"judul":"Cara select jurusan dari minat","isi":"Banyak siswa bingung. Pertama, select minat dari daftar, kemudian order by prioritas dan group by bidang. Jangan insert pilihan ke-3 jika tidak yakin."}
+POST /artikel json {"judul":"Union dan koperasi","isi":"The credit union will select all members from the list where age is above 17 and update their data."}
+POST /tugas json {"jawaban":"SQL adalah bahasa untuk mengelola basis data. Contoh: SELECT nama FROM siswa WHERE kelas = '7A' ORDER BY nama;"}
+POST /tugas form {"jawaban":"Perintah dasar Linux: ls untuk melihat isi folder, cat untuk membaca file, dan rm untuk menghapus."}
+POST /tugas json {"jawaban":"Tag HTML <b>tebal</b> dan <i>miring</i> dipakai untuk format teks."}
+POST /tugas form {"jawaban":"x^2 + 3x - 4 = 0 maka x = 1 atau x = -4; jadi HP = {1, -4}"}
+POST /tugas json {"jawaban":"Jika f(x) = 2x + 1 dan g(x) = x^2 - 1, maka (f o g)(x) = 2(x^2 - 1) + 1 = 2x^2 - 1"}
+POST /tugas json {"jawaban":"H2SO4 + 2 NaOH -> Na2SO4 + 2 H2O; mol = m/Mr = 9,8/98 = 0,1"}
+POST /tugas form {"jawaban":"while (i < 10) { i++; } adalah contoh perulangan; if (a == b) { ... } percabangan"}
+POST /cerpen json {"isi":"\"Kamu mau ke mana?\" tanya Ibu. 'Ke pasar,' jawabku; lalu aku pergi -- tanpa menoleh -- ke arah jalan raya.\n\nHari itu hujan..."}
+POST /cerpen form {"isi":"Pak Id berkata: \"Ls dan Cat adalah nama kucingku!\" Semua tertawa (haha).\nTop! kata Eko; Kill Bill film favoritnya."}
+POST /pesan json {"text":"Pak, besok jam 7 or 8? 1 = datang, 2 = tidak. Balas and konfirmasi ya"}
+POST /pesan json {"text":"ini link nya https://docs.google.com/spreadsheets/d/1AbC_dEf-GhI/edit?usp=sharing&ouid=1234#gid=0"}
+POST /pesan form {"text":"Transfer ke BCA 123-456-7890 a/n Siti; kirim bukti ke wa.me/6281234567890?text=Halo%20kak"}
+POST /pesan json {"text":"C:\\Users\\Budi\\Documents\\laporan.docx ga bisa dibuka, coba cek \\\\server\\share"}
+POST /pesan json {"text":"path nya /home/budi/projek/index.php ya, trus restart service"}
+POST /chat json {"messages":[{"role":"user","content":"Buatkan query SQL untuk menampilkan 10 siswa dengan nilai tertinggi"},{"role":"assistant","content":"SELECT nama, nilai FROM siswa ORDER BY nilai DESC LIMIT 10;"}]}
+POST /chat json {"messages":[{"role":"user","content":"Kenapa `git push` gagal? errornya: fatal: unable to access 'https://github.com/x/y.git/'"}],"stream":true}
+POST /notulen json {"isi":"Peserta: Eko, Id, Nohup (tamu).\n| No | Item | Ket |\n|---|---|---|\n| 1 | Kursi | ok |\n"}
+
+## Templates of messages
+POST /wa/template json {"template":"Halo {{1}}, tagihan Rp {{2}} jatuh tempo {{3}}. Abaikan jika sudah bayar."}
+POST /wa/template json {"template":"Halo {{nama}}, tagihan Rp {{amount}} jatuh tempo {{due_date}}"}
+POST /wa/template form {"pesan":"Yth. {{ nama_wali }}, ananda {{ nama_siswa }} hari ini *tidak hadir*."}
+POST /email/template json {"subject":"Selamat datang ${nama}","body":"Hai ${nama}, kode OTP #{otp} berlaku 5 menit."}
+POST /email/template form {"body":"Halo {{nama}}, saldo ${saldo} per {{tanggal}}"}
+POST /email/template json {"body":"Hai %name%, klik [link]({{url}}) atau balas STOP"}
+POST /email/template json {"html":"<p>Halo {{ customer.name }},</p><p>Pesanan <b>#{{ order.number }}</b> sudah dikirim.</p>"}
+POST /wa/kirim json {"to":"6281234567890","type":"template","template":{"name":"tagihan_spp","language":{"code":"id"},"components":[{"type":"body","parameters":[{"type":"text","text":"Budi"}]}]}}
+
+## Rich text editors and content systems
+POST /wp-json/wp/v2/posts/12 json {"content":"<!-- wp:paragraph -->\n<p>Halo <strong>dunia</strong></p>\n<!-- /wp:paragraph -->","title":"Berita","status":"publish"}
+POST /wp-json/wp/v2/posts/12 json {"content":"<!-- wp:image {\"id\":15,\"sizeSlug\":\"large\"} -->\n<figure class=\"wp-block-image size-large\"><img src=\"https://sekolah.sch.id/wp-content/uploads/2024/10/foto.jpg\" alt=\"Foto kelas\" class=\"wp-image-15\"/></figure>\n<!-- /wp:image -->"}
+POST /wp-json/wp/v2/posts/13/autosaves json {"content":"<!-- wp:heading {\"level\":3} -->\n<h3 class=\"wp-block-heading\">Jadwal</h3>\n<!-- /wp:heading -->\n\n<!-- wp:list -->\n<ul><li>Senin</li><li>Selasa</li></ul>\n<!-- /wp:list -->"}
+POST /wp-admin/admin-ajax.php form {"action":"heartbeat","_nonce":"a1b2c3d4e5","interval":"60","screen_id":"post","has_focus":"true"}
+POST /wp-admin/post.php form {"post_title":"Pengumuman","content":"<p>Libur <em>nasional</em> &amp; cuti bersama</p>","action":"editpost","post_ID":"99","_wp_http_referer":"/wp-admin/post.php?post=99&action=edit"}
+GET /wp-json/wp/v2/users/me query {"context":"edit","_locale":"user"}
+GET /wp-admin/load-scripts.php query {"c":"1","load[chunk_0]":"jquery-core,jquery-migrate,utils","ver":"6.6.2"}
+GET /wp-admin/edit.php query {"post_type":"page","orderby":"date","order":"desc"}
+POST /cms/halaman form {"konten":"<p style=\"text-align: center;\"><span style=\"color: #e03e2d;\">Selamat Datang</span></p><ul><li>Visi</li><li>Misi</li></ul>"}
+POST /cms/halaman json {"konten":"<table border=\"1\"><tbody><tr><td>Senin</td><td>07:00 - 12:00</td></tr></tbody></table><p><a href=\"https://sekolah.sch.id/ppdb\" target=\"_blank\" rel=\"noopener\">Daftar</a></p>"}
+POST /cms/halaman json {"konten":"<h2>Galeri</h2><figure class=\"image image-style-side\"><img src=\"/uploads/2024/galeri-1.jpg\"><figcaption>Upacara</figcaption></figure>"}
+POST /cms/halaman json {"doc":{"type":"doc","content":[{"type":"paragraph","attrs":{"textAlign":"left"},"content":[{"type":"text","marks":[{"type":"bold"}],"text":"Halo"},{"type":"text","text":" dunia; apa kabar?"}]}]}}
+POST /cms/halaman multipart {"judul":"Profil","isi":"<p>Didirikan tahun 1985 &mdash; &ldquo;Unggul&rdquo;</p>"}
+POST /cms/halaman json {"konten":"<h3><svg width=\"24\" height=\"24\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\"><path d=\"M4 19.5A2.5 2.5 0 0 1 6.5 17H20\"/><circle cx=\"12\" cy=\"7\" r=\"3\"></circle></svg> Perpustakaan</h3>"}
+POST /cms/halaman form {"konten":"<p>Lokasi <svg class=\"ikon\" viewBox=\"0 0 24 24\"><title>Peta</title><g><path d=\"M12 2 4 9v13h16V9z\"/></g></svg> Gedung B</p>"}
+POST /mod/quiz/processattempt.php form {"q123:1_answer":"<p dir=\"ltr\" style=\"text-align: left;\">Jawaban: 1 &lt; 2<br></p>","q123:1_:sequencecheck":"1","sesskey":"AbCdEfGhIj","slots":"1,2"}
+POST /mod/forum/post.php form {"subject":"Re: Tugas 2","message[text]":"<p dir=\"ltr\">Setuju dengan @Andi, alasannya:&nbsp;</p>","message[format]":"1","sesskey":"AbCdEfGhIj"}
+POST /lib/ajax/service.php?sesskey=AbCdEfGhIj&info=core_fetch_notifications json [{"index":0,"methodname":"core_fetch_notifications","args":{"contextid":1}}]
+POST /markdown json {"body":"# Instalasi\n\n```bash\nnpm install && npm run build\ncd /var/www/app\n```\n\nLalu buka `http://localhost:3000`."}
+POST /markdown json {"body":"- [x] selesai\n- [ ] belum\n\n> kutipan\n\n**tebal** _miring_ ~~coret~~ [link](https://example.com/a_(b))"}
+POST /markdown json {"body":"```php\n<?php echo $nama; ?>\n```\nadalah contoh PHP"}
+POST /markdown json {"body":"```js\nconst x = arr.map(i => i * 2);\nconsole.log(`hasil: ${x}`);\n```"}
+
+## Frameworks
+POST /dashboard type:text/plain;charset=UTF-8 ["$undefined",{"id":42}]
+POST /dashboard type:text/plain;charset=UTF-8 [{"nama":"$undefined","aktif":true,"tanggal":"$D2024-10-01T00:00:00.000Z"}]
+POST /dashboard multipart {"1_$ACTION_ID_7f3a9c":"","1_nama":"Budi","0":"[\"$K1\"]"}
+GET /dashboard query {"_rsc":"1ld0r"}
+GET /_next/image query {"url":"/images/foto guru.jpg","w":"640","q":"75"}
+GET /_next/image query {"url":"https://cdn.sekolah.sch.id/a/b.jpg?v=2","w":"1080","q":"75"}
+GET /_next/data/abc123/admin/siswa/12.json query {"id":"12"}
+POST /livewire/update json {"_token":"kJ8s9dfKJHs87dfkjhKJH","components":[{"snapshot":"{\"data\":{\"nama\":\"Budi\",\"kelas\":[[],{\"s\":\"arr\"}]},\"memo\":{\"id\":\"Xy12\",\"name\":\"form-siswa\",\"path\":\"siswa\",\"method\":\"GET\"},\"checksum\":\"ab12cd34\"}","updates":{"nama":"Budi S."},"calls":[{"path":"","method":"save","params":[]}]}]}
+POST /siswa/12 form {"_method":"PUT","_token":"kJ8s9dfKJHs87dfkjhKJHsdf98","nama":"Budi","kelas_id":"4","tags[]":"osis"}
+POST /telescope/telescope-api/queries form {"tag":"","before":"","take":"50","family_hash":""}
+POST /admin/login/?next=/admin/ form {"csrfmiddlewaretoken":"Q7x9Zk2mN4pR6sT8vW1yB3dF5gH7jK9","username":"admin","password":"kucing--Hitam!","next":"/admin/"}
+POST /WebForm.aspx form {"__VIEWSTATE":"/wEPDwUKLTE1NDc3MDYyMw9kFgICAw9kFgICAQ8PFgIeBFRleHQFBUhhbGxvZGRk4lsj+Jq0F1zGm8cFv9ZbQ==","__EVENTVALIDATION":"/wEdAAPqPx5Yv8Zk2jPn4lE==","txtNama":"Budi"}
+POST /turbo form {"authenticity_token":"n7Qw+/8sKx==","post[title]":"Halo","post[body]":"<div>Isi <strong>berita</strong></div>","commit":"Create Post"}
+POST /api/trpc/siswa.list?batch=1 json {"0":{"json":{"search":"","page":1,"orderBy":{"nama":"asc"}},"meta":{"values":{"search":["undefined"]}}}}
+GET /api/trpc/siswa.list query {"batch":"1","input":"{\"0\":{\"json\":{\"kelas\":\"7A\",\"limit\":20}}}"}
+POST /graphql json {"operationName":"GetSiswa","variables":{"id":"12"},"query":"query GetSiswa($id: ID!) {\n  siswa(id: $id) {\n    id\n    nama\n    kelas { id nama }\n  }\n}"}
+POST /graphql json {"query":"mutation { updateSiswa(id: 12, input: {nama: \"Budi\"}) { id nama } }"}
+POST /graphql type:application/graphql query { siswa(first: 10, orderBy: {field: NAMA, direction: ASC}) { edges { node { id nama } } } }
+GET /api/siswa query {"filter[kelas]":"7A","sort":"-created_at","page[size]":"20","include":"wali,nilai"}
+GET /odata/Siswa query {"$filter":"Kelas eq '7A' and Umur gt 12","$select":"Id,Nama","$orderby":"Nama desc","$top":"20"}
+GET /api/data query {"where":"{\"kelas\":\"7A\"}","limit":"10"}
+POST /api/data json {"filters":{"kelas":{"$in":["7A","7B"]}},"sort":[{"field":"nama","dir":"asc"}]}
+POST /datatables form {"draw":"1","columns[0][data]":"nama","columns[0][search][value]":"","columns[0][search][regex]":"false","order[0][column]":"0","order[0][dir]":"asc","start":"0","length":"10","search[value]":""}
+
+## Sign-in, single sign-on, payment
+GET /oauth/authorize query {"response_type":"code","client_id":"web-app","redirect_uri":"https://app.sekolah.sch.id/callback","scope":"openid profile email","state":"xYz-123_abc--Q","code_challenge":"E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM","code_challenge_method":"S256"}
+GET /login query {"return_url":"https://sekolah.sch.id/admin/nilai?kelas=7A&semester=1"}
+GET /login query {"next":"/admin/rapor?tahun=2024/2025"}
+GET /signin query {"callbackUrl":"https://app.sekolah.sch.id/admin/online-course"}
+GET /auth/callback query {"code":"4/0AY0e-g7--x_Jh8s9","state":"eyJyIjoiLyJ9","scope":"email profile https://www.googleapis.com/auth/userinfo.email openid"}
+POST /oauth/token form {"grant_type":"authorization_code","code":"SplxlOBeZQQYbYS6WxSbIA","redirect_uri":"https://app.sekolah.sch.id/callback","client_id":"web-app","code_verifier":"dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"}
+POST /saml/acs form {"SAMLResponse":"PHNhbWxwOlJlc3BvbnNlIHhtbG5zOnNhbWxwPSJ1cm46b2FzaXM6bmFtZXM6dGM6U0FNTDoyLjA6cHJvdG9jb2wiIElEPSJfOGU4ZGM1ZjY5YTk4Y2M0YzFmZjM0MjdlNWNlMzQ2MDZmZDY3MmY5MWU2IiBWZXJzaW9uPSIyLjAiPjwvc2FtbHA6UmVzcG9uc2U+","RelayState":"https://app.sekolah.sch.id/admin"}
+POST /api/auth/callback/credentials form {"csrfToken":"a1b2c3d4e5f6a7b8c9d0","username":"guru01","password":"Rahasia'2024--","callbackUrl":"https://app.sekolah.sch.id/signin?reason=idle-timeout","json":"true"}
+POST /midtrans/notification json {"transaction_time":"2024-10-01 10:15:22","transaction_status":"settlement","transaction_id":"57d5293c-e65f-4a29-95e4-5959c3fa335b","status_message":"midtrans payment notification","status_code":"200","signature_key":"16d6f84b2fb0468e2a9cf99a8ac4e5d803d42180347aaa70cb2a7abb13b5c6130458ca9c71956a962c0827637cd3bc7d40b21a8ae9fab12c7c3efe351b18d00a","payment_type":"bank_transfer","order_id":"SPP-2024/10-0012","gross_amount":"150000.00"}
+POST /xendit/callback json {"id":"579c8d61f23fa4ca35e52da4","external_id":"invoice_123124123","status":"PAID","amount":50000,"payer_email":"wali@xendit.co","description":"SPP Oktober (Budi)","paid_at":"2024-10-12T08:15:03.404Z","bank_code":"PERMATA"}
+POST /webhook/github json {"ref":"refs/heads/main","before":"6113728f27ae82c7b1a177c8d03f9e96e0adf246","commits":[{"message":"fix: update query; drop old index (#12)","url":"https://github.com/x/y/commit/1","added":["src/index.php"]}]}
+POST /webhook/telegram json {"update_id":10000,"message":{"date":1441645532,"chat":{"id":1111111,"type":"private"},"text":"/start ref_123","entities":[{"offset":0,"length":6,"type":"bot_command"}]}}
+GET / cookie {"__Secure-next-auth.session-token":"eyJhbGciOiJkaXIiLCJlbmMiOiJBMjU2R0NNIn0..Zk2--mN4pR6sT8v.W1yB3dF5gH7jK9--x_Y","theme":"dark"}
+GET / cookie {"laravel_session":"eyJpdiI6IjRcL0E9PSIsInZhbHVlIjoiYWJjIiwibWFjIjoiMTIzIn0%3D","XSRF-TOKEN":"eyJpdiI6IjEyMyJ9"}
+GET / cookie {"_ga":"GA1.1.123456789.1690000000","_gid":"GA1.2.987.654","_fbp":"fb.1.1690000000000.1234567890","cookieConsent":"{\"necessary\":true,\"analytics\":false}"}
+GET / cookie {"PHPSESSID":"q1w2e3r4t5y6u7i8o9p0","wp-settings-1":"libraryContent%3Dbrowse%26editor%3Dtinymce","wp-settings-time-1":"1700000000"}
+GET /api/me header {"Authorization":"Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"}
+GET /admin header {"Referer":"https://sekolah.example.com/cari?q=siswa+kelas+7&urut=nama;desc"}
+GET / header {"Referer":"https://www.google.com/","Accept-Language":"id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7","Sec-Fetch-Site":"cross-site"}
+GET / header {"Referer":"https://l.facebook.com/l.php?u=https%3A%2F%2Fsekolah.sch.id%2F&h=AT0x--Yz"}
+GET / header {"X-Requested-With":"XMLHttpRequest","Accept":"application/json"}
+
+## Files, pictures and long values
+POST /profil json {"foto":"data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAABAAEDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL"}
+POST /ttd form {"ttd":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="}
+POST /cms/halaman json {"konten":"<p>Logo: <img src=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==\" alt=\"logo\"></p>"}
+POST /impor type:text/csv nis,nama,kelas\n1001,"Nur'aini, S.",7A\n1002,Budi;Santoso,7B\n
+POST /impor json {"csv":"nis;nama;kelas\r\n1001;Nur'aini;7A\r\n1002;Budi \"Bud\" S.;7B\r\n"}
+POST /unggah multipart {"nama":"Rapor","berkas":"@rapor kelas 7A (final).pdf"}
+POST /unggah multipart {"berkas":"@Foto O'Neil.jpg","keterangan":"foto ijazah; hal. 1 & 2"}
+POST /unggah multipart {"berkas":"@RPP Matematika_v2 [revisi].docx"}
+POST /unggah multipart {"berkas":"@data.tar.gz"}
+GET /backup/data.zip
+GET /unduh/users.sql.pdf
+GET /certs/root.cer
+GET /berkas/laporan%20akhir%20(final).pdf
+GET /media/video.mp4 header {"Range":"bytes=0-1023"}
+GET /css/app.css query {"v":"1.2.3-beta+4"}
+GET /fonts/inter.woff2
+
+## Searches, lists, dates, devices
+GET /cari query {"q":"jual rumah & tanah < 500jt"}
+GET /cari query {"q":"harga 1 or 2 kamar"}
+GET /cari query {"q":"ma'had al-qur'an"}
+GET /cari query {"q":"\"sepatu anak\" -bekas"}
+GET /cari query {"q":"C++ vs C#"}
+GET /cari query {"q":"select one from many"}
+GET /cari query {"q":"5' x 7' karpet"}
+GET /cari query {"q":"apa itu <div>?"}
+GET /produk query {"harga":"100000-500000","urut":"harga asc","kategori[]":"sepatu"}
+GET /laporan query {"dari":"2024-10-01","sampai":"2024-10-31","jam":"07:00:00"}
+GET /laporan query {"range":"[2024-01-01 TO 2024-12-31]","tz":"Asia/Jakarta"}
+GET /peta query {"center":"-6.200000,106.816666","zoom":"12","path":"color:0x0000ff|weight:5"}
+GET /v2/admin/user query {"id":"166"}
+GET /v2/admin/siswa query {"search":"Idris","page":"1"}
+GET /redirect query {"to":"https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=10s"}
+GET /share query {"utm_source":"ig","utm_medium":"social","utm_campaign":"PPDB 2025!","fbclid":"IwAR0x--a_B"}
+GET /siswa/kelas-7a/nur'aini
+GET /artikel/apa-itu-sql-injection-dan-cara-mencegahnya
+POST /materi json {"judul":"Video 1","youtube_url":"https://www.youtube.com/watch?v=abc123&list=PLx","thumbnail_url":"https://i.ytimg.com/vi/abc123/hq720.jpg?sqp=-oaymwE&rs=AOn4CLD"}
+POST /materi json {"content_url":"https://storage.googleapis.com/b/RPP%20Matematika.pdf?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Signature=ab12"}
+POST /mesin/heartbeat json {"fw":"0.3.71","rssi":-67,"uptime":86400,"crash":null,"ip":"192.168.1.20","mac":"AA:BB:CC:DD:EE:FF"}
+POST /log json {"level":"error","message":"TypeError: Cannot read properties of undefined (reading 'nama')","stack":"at render (https://app.sekolah.sch.id/_next/static/chunks/app.js:1:2345)"}
+POST /analytics type:text/plain;charset=UTF-8 {"n":"pageview","u":"https://sekolah.sch.id/berita?id=1","d":"sekolah.sch.id","r":null,"w":1440}
+POST /csp-report type:application/csp-report {"csp-report":{"document-uri":"https://sekolah.sch.id/","violated-directive":"script-src-elem","blocked-uri":"inline","original-policy":"default-src 'self'; script-src 'self' 'unsafe-inline'"}}
+POST /pengaturan json {"cron":"0 7 * * 1-5","regex":"^[A-Z]{2}\\d{4}$","format":"dd/MM/yyyy HH:mm","currency":"Rp #,##0.00"}
+POST /pengaturan json {"smtp_host":"smtp.gmail.com","smtp_port":587,"from":"\"Admin Sekolah\" <admin@sekolah.sch.id>"}
+POST /pengaturan json {"css":".judul { color: #333; background: url('/img/bg.png'); }"}
+POST /pengaturan form {"embed":"<iframe src=\"https://www.google.com/maps/embed?pb=!1m18!1m12\" width=\"600\" height=\"450\" style=\"border:0;\" allowfullscreen=\"\" loading=\"lazy\"></iframe>"}
+POST /nilai json {"rows":[{"nis":"1001","nilai":87.5,"ket":"A-"},{"nis":"1002","nilai":60,"ket":"C+"},{"nis":"1003","nilai":null,"ket":"-"}]}
+POST /soal json {"soal":"Berapakah hasil dari (3 + 4) x 2?","opsi":{"a":"14","b":"11","c":"(tidak ada)"},"kunci":"a"}
+POST /soal json {"soal":"Manakah yang benar? a) 5 > 3 && 2 < 4; b) !(1 == 1)","opsi":["a","b","a & b"]}
+POST /soal json {"soal":"$\\frac{1}{2} + \\sqrt{16} = \\dots$","tipe":"isian"}
+# Written after the rules were tuned, to see how well the changes work for other requests.
+POST /komentar form {"komentar":"Terima kasih atas infonya; semoga bermanfaat & sukses selalu!"}
+POST /komentar form {"komentar":"Harga 5 > 3 dan 2 < 4, betul kan? #matematika"}
+POST /komentar json {"text":"I don't think so -- it's \"fine\", isn't it? (or is it...)"}
+POST /komentar json {"text":"Select a seat from the list; then update your profile and drop us a line."}
+POST /tiket json {"subject":"Error: can't open file 'laporan.xlsx'","detail":"C:\\Users\\Budi\\Documents\\laporan.xlsx tidak bisa dibuka, muncul \"Access denied\""}
+POST /tiket form {"detail":"Printer HP LaserJet P1102w error \"0x00000709\"; sudah restart 3x"}
+POST /alamat form {"alamat":"Jl. Raya Ps. Minggu No.12 A/B, RT.01/RW.02 (samping Alfamart) - 12520","kota":"DKI Jakarta"}
+POST /alamat json {"alamat":"Perum. Griya 'Asri' Blok C-3 #15; dekat masjid Al-Ikhlas"}
+POST /siswa json {"nama":"Siti Nur'azizah","ayah":"Moch. Ma'mun, S.Pd., M.M.","ibu":"Hj. Sa'diyah"}
+POST /siswa form {"nama":"Muhammad Al-Fatih bin 'Abdullah","tempat":"Banda Aceh"}
+POST /produk json {"nama":"Baut 3/8\" x 2\" (isi 10)","ket":"ukuran 3/8\" & 1/2\"; grade 8.8"}
+POST /produk json {"nama":"TV LED 32\" 'Smart'","harga":"Rp 1.999.000,-"}
+POST /chat json {"messages":[{"role":"user","content":"Tolong jelaskan perbedaan let, const, dan var. Contoh: let x = 5; const y = 10;"}]}
+POST /chat json {"messages":[{"role":"user","content":"How do I list files in Linux? I tried ls but it shows nothing"}]}
+POST /chat json {"messages":[{"role":"user","content":"Apa itu SQL injection dan bagaimana cara mencegahnya?"}]}
+POST /cms/halaman json {"konten":"<h2>Visi &amp; Misi</h2><ol><li>Unggul</li></ol><a href=\"https://sekolah.sch.id/ppdb?tahun=2025&jalur=zonasi\" target=\"_blank\" rel=\"noopener\">Daftar</a>"}
+POST /cms/halaman json {"konten":"<table style=\"width:100%\"><tbody><tr><td colspan=\"2\">Senin</td></tr></tbody></table>"}
+POST /cms/halaman form {"konten":"<p><img src=\"/uploads/foto-1.jpg\" alt=\"Upacara\" width=\"600\" height=\"400\" class=\"img-fluid\" /></p>"}
+POST /cms/halaman json {"konten":"<iframe width=\"560\" height=\"315\" src=\"https://www.youtube.com/embed/abc123XYZ\" title=\"Video\" frameborder=\"0\" allow=\"autoplay; encrypted-media\" allowfullscreen></iframe>"}
+GET /cari query {"q":"beasiswa S1 & S2 2025"}
+GET /cari query {"q":"cara menghitung 10% dari 250.000"}
+GET /cari query {"q":"kelas 7 or 8"}
+GET /cari query {"q":"\"ujian nasional\" -2019"}
+GET /cari query {"q":"union busting"}
+GET /laporan query {"dari":"2024-01-01","sampai":"2024-12-31","order":"nama desc","fields":"id,nama,kelas"}
+GET /api/siswa query {"filter[kelas]":"7A","sort":"-created_at","page[size]":"25","include":"wali,nilai"}
+GET /share query {"url":"https://sekolah.sch.id/berita/libur?utm_source=wa&utm_medium=chat","text":"Baca ini!"}
+POST /webhook json {"event":"payment.success","data":{"id":"evt_1","amount":150000,"signature":"3f8a0b1c==","redirect_url":"https://toko.example.com/selesai?id=1"}}
+POST /pengaturan json {"smtp_host":"smtp.gmail.com","smtp_pass":"abcd efgh ijkl mnop","from":"\"Admin Sekolah\" <admin@sekolah.sch.id>"}
+POST /login json {"username":"budi","password":"P@$$w0rd!'--;<x>"}
+POST /login form {"username":"budi","password":"pass;word|cat&dog"}
+POST /daftar form {"email":"budi+test@gmail.com","password":"1' or 2","telepon":"+62 812-3456-7890"}
+POST /quran json {"arab":"بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ","arti":"Dengan nama Allah Yang Maha Pengasih, Maha Penyayang"}
+POST /resep form {"bahan":"- 1/2 kg ayam\n- 3 siung bawang (iris)\n- 1 sdt garam","cara":"1. Cuci ayam;\n2. Tumis bawang -> masukkan ayam;\n3. Aduk rata."}
+POST /rapor json {"catatan":"Ananda rajin, tetapi perlu \"lebih fokus\" pada IPA/IPS & PJOK. Nilai: 85 (B+)"}
+POST /soal json {"soal":"Jika x > 3 and x < 10, tentukan himpunan x!","opsi":["{4,5,...,9}","{3..10}","x = 5","semua salah"]}
+POST /soal json {"soal":"Hasil dari (2+3)*4-6/2 adalah ...","kunci":"17"}
+POST /kode json {"kode":"for (int i = 0; i < n; i++) { sum += a[i]; }","bahasa":"java"}
+POST /kode json {"kode":"def tambah(a, b):\n    return a + b\n\nprint(tambah(2, 3))","bahasa":"python"}
+POST /surat form {"isi":"Yth. Bapak/Ibu Wali Murid,\n\nDengan hormat,\nBersama ini kami undang...\n\nHari/tgl : Senin, 5/8/2024\nPukul     : 08.00 s/d selesai"}
+
+## Words that the lists of CRS 4.25 also contain
+GET /siswa query {"sort":"last","order":"date"}
+GET /grup/proyek.git/info/refs query {"service":"git-upload-pack"}
+GET /assets/config.json
+GET /proc/simpan.php
+POST /pesan json {"isi":"Halo ${nama}, tagihan ${bulan} sebesar ${jumlah} sudah terbit"}
+POST /pesan form {"isi":"Kode ada di https://github.com/sekolah/aplikasi.git/ silakan diunduh bersama kelompok"}
+POST /tugas json {"isi":"Ubah nilai pada berkas config.json, lalu jalankan ulang aplikasinya ya, Pak"}
+POST /tugas form {"jawaban":"import React from 'react'"}
+POST /tugas json {"jawaban":"{1,2,3}","rumus":"{4,5,6}"}
+POST /siswa/12 form {"_method":"DELETE","_token":"kJ8s9dfKJHs87dfkjhKJHsdf98"}

@@ -1,0 +1,4 @@
+# build artifacts
+coraza-waf
+/coraza-waf
+*.test

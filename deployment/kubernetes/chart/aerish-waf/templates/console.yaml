@@ -1,0 +1,177 @@
+{{- if .Values.console.enabled }}
+{{- $name := include "aerish.fullname" . }}
+{{- $c := .Values.console }}
+{{- $g := .Values.gateway }}
+{{- $inCluster := ne $c.kubernetesAccess "none" }}
+{{- if and $c.persistence.enabled (not $c.persistence.existingClaim) }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $name }}-console
+  annotations:
+    helm.sh/resource-policy: keep   # sites, users and logs survive "helm uninstall"
+  labels: {{- include "aerish.labels" (list . "console") | nindent 4 }}
+spec:
+  accessModes: {{- toYaml $c.persistence.accessModes | nindent 4 }}
+  {{- with $c.persistence.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources: { requests: { storage: {{ $c.persistence.size }} } }
+---
+{{- end }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}-console
+  labels: {{- include "aerish.labels" (list . "console") | nindent 4 }}
+  {{- with $c.service.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ $c.service.type }}
+  selector: {{- include "aerish.selector" (list . "console") | nindent 4 }}
+  ports:
+    - { name: http, port: {{ $c.service.port }}, targetPort: http, protocol: TCP }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}-console
+  labels: {{- include "aerish.labels" (list . "console") | nindent 4 }}
+spec:
+  replicas: 1                 # one program writes the files; the gateway does not need it to run
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: {{- include "aerish.selector" (list . "console") | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "aerish.labels" (list . "console") | nindent 8 }}
+      {{- with $c.podAnnotations }}
+      annotations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      {{- if $inCluster }}
+      serviceAccountName: {{ $name }}-console
+      {{- else }}
+      automountServiceAccountToken: false
+      {{- end }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext: {{- include "aerish.podSecurity" . | nindent 8 }}
+      containers:
+        - name: console
+          image: {{ printf "%s:%s" $c.image.repository (default .Chart.AppVersion $c.image.tag) }}
+          imagePullPolicy: {{ $c.image.pullPolicy }}
+          env:
+            - { name: AERISH_VERSION, value: {{ .Chart.AppVersion | quote }} }
+            - { name: WAF_ENGINE, value: coraza }
+            - { name: WAF_CONTROL_URL, value: "http://{{ $name }}-gateway-control:18081" }
+            - { name: WAF_CONTROL_KEY, valueFrom: { secretKeyRef: { name: {{ $name }}-keys, key: control-key } } }
+            {{- if eq $g.kind "Deployment" }}
+            - { name: WAF_REPLICAS, value: {{ ternary $g.autoscaling.minReplicas $g.replicas $g.autoscaling.enabled | quote }} }
+            {{- end }}
+            - { name: GATEWAY_FILES, value: "true" }
+            - { name: GATEWAY_LOGS, value: "true" }
+            {{- if $inCluster }}
+            - { name: KUBERNETES_UI, value: {{ $c.kubernetesAccess }} }
+            - { name: KUBERNETES_CLASS, value: {{ .Values.ingressClass.name | quote }} }
+            - { name: KUBERNETES_NAMESPACES, value: {{ join "," .Values.controller.watchNamespaces | quote }} }
+            {{- end }}
+            - { name: STORE, value: /data/console/sites.json }
+            - { name: SITES_DIR, value: /data/sites }
+            - { name: CERTS_DIR, value: /data/certs }
+            - { name: MODSEC_DIR, value: /data/modsec }
+            - { name: ACME_DIR, value: /data/acme }
+            - { name: LEGO_DATA, value: /data/console/lego }
+            - { name: SECURITY_LOG_DIR, value: /data/security-logs }
+            - { name: SECURITY_LOG_RETENTION_DAYS, value: {{ $c.logRetentionDays | int | quote }} }
+            - { name: SECURITY_LOG_TOTAL_MB, value: {{ $c.logTotalMB | int | quote }} }
+            - { name: HOME, value: /tmp }
+            - { name: CONSOLE_USER, value: {{ $c.user | quote }} }
+            # The Console explains and checks with the same values as the gateway.
+            - { name: TRUSTED_PROXIES, value: {{ $g.trustedProxies | quote }} }
+            - { name: HTTP_TRUSTED_PROXIES, value: {{ $g.httpTrustedProxies | quote }} }
+            - { name: THREAT_INTEL_ENFORCE, value: {{ $g.enforceThreatFeeds | quote }} }
+            - { name: CLIENT_MAX_BODY_SIZE, value: {{ $g.maxBodySize | quote }} }
+            - { name: ALLOW_PRIVATE_ORIGINS, value: "true" }
+            - { name: WAF_PUBLIC_IP, value: {{ $c.publicIp | quote }} }
+            - { name: WAF_PUBLIC_HOSTNAME, value: {{ $c.publicHostname | quote }} }
+            - { name: ACME_ENABLED, value: {{ $c.acme.enabled | quote }} }
+            - { name: ACME_EMAIL, value: {{ $c.acme.email | quote }} }
+            - { name: ACME_DIRECTORY, value: {{ $c.acme.directory | quote }} }
+            - { name: TZ, value: {{ $c.timezone | quote }} }
+            {{- with $c.extraEnv }}{{ toYaml . | nindent 12 }}{{ end }}
+          ports:
+            - { name: http, containerPort: 4000 }
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            initialDelaySeconds: 30
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 4
+          resources: {{- toYaml $c.resources | nindent 12 }}
+          securityContext: {{- include "aerish.containerSecurity" . | nindent 12 }}
+          volumeMounts:
+            - { name: data, mountPath: /data }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        {{- if $c.persistence.enabled }}
+        - { name: data, persistentVolumeClaim: { claimName: {{ default (printf "%s-console" $name) $c.persistence.existingClaim }} } }
+        {{- else }}
+        - { name: data, emptyDir: {} }
+        {{- end }}
+        - { name: tmp, emptyDir: {} }
+      {{- with $c.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $c.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $c.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- if $c.ingress.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $name }}-console
+  labels: {{- include "aerish.labels" (list . "console") | nindent 4 }}
+  {{- with $c.ingress.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  ingressClassName: {{ .Values.ingressClass.name }}
+  tls:
+    - hosts: [{{ $c.ingress.host | quote }}]
+      {{- with $c.ingress.tlsSecret }}
+      secretName: {{ . }}
+      {{- end }}
+  rules:
+    - host: {{ $c.ingress.host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend: { service: { name: {{ $name }}-console, port: { name: http } } }
+{{- end }}
+{{- if and .Values.networkPolicy.enabled (eq $c.service.type "ClusterIP") }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-console
+  labels: {{- include "aerish.labels" (list . "console") | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "aerish.selector" (list . "console") | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - ports: [{ port: http }]
+      from: [{ podSelector: {} }]
+{{- end }}
+{{- end }}

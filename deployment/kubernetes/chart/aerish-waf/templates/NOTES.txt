@@ -1,0 +1,32 @@
+{{- $name := include "aerish.fullname" . -}}
+Aerish WAF is installed. Ingresses with "ingressClassName: {{ .Values.ingressClass.name }}" are served by it.
+
+Address for your domains:
+  kubectl -n {{ .Release.Namespace }} get service {{ $name }}-gateway
+
+{{- if .Values.gatewayApi.enabled }}
+{{- if .Capabilities.APIVersions.Has "gateway.networking.k8s.io/v1" }}
+
+Gateway API: Gateways with "gatewayClassName: {{ .Values.gatewayApi.className }}" are served as well. They all have the address above.
+{{- else }}
+
+Gateway API: this cluster does not have it. To use Gateways and HTTPRoutes, install its definitions,
+  kubectl apply --server-side -f https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.6.3/standard-install.yaml
+{{- if eq (toString .Values.gatewayApi.createClass) "auto" }}
+then run "helm upgrade" again, which makes the GatewayClass "{{ .Values.gatewayApi.className }}".
+{{- end }}
+The gateway notices them within a minute, without a restart.
+{{- end }}
+{{- end }}
+
+{{- if .Values.console.enabled }}
+
+Console:
+  kubectl -n {{ .Release.Namespace }} port-forward service/{{ $name }}-console 4000:{{ .Values.console.service.port }}
+  then open http://localhost:4000
+First password of the user "{{ .Values.console.user }}" (it has to be changed at the first sign-in):
+  kubectl -n {{ .Release.Namespace }} logs deployment/{{ $name }}-console | grep "one-time password"
+{{- end }}
+
+New hosts start in the mode "{{ .Values.controller.siteDefaults.mode }}"{{ if eq (default "monitor" .Values.controller.siteDefaults.mode) "monitor" }}: attacks are recorded but NOT stopped.
+Look at the events for a few days, then block with the annotation waf.aerish.com/mode: block{{ end }}.

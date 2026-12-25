@@ -1,0 +1,176 @@
+# Settings of Aerish WAF for Kubernetes. Every value here is the default.
+
+nameOverride: ""
+fullnameOverride: ""
+imagePullSecrets: []        # - name: registry-key
+
+# ---- Which Ingresses are served ----------------------------------------------------------
+ingressClass:
+  name: aerish
+  create: true
+  default: false            # true: Ingresses without a class get this one
+  # A second installation in the same cluster needs another value here.
+  controllerName: waf.aerish.com/ingress-controller
+
+# ---- Gateway API (Gateway, HTTPRoute, GRPCRoute) -------------------------------------------
+# Its definitions (CRDs) are not a part of this chart, because other programs use them too.
+# They can be installed at any time, before or after this chart; see the notes that Helm prints.
+gatewayApi:
+  enabled: true
+  className: aerish
+  # auto: make the GatewayClass when the cluster has the definitions. true | false: always | never.
+  # Use false when the class was made by hand: Helm does not take over objects of others.
+  createClass: auto
+  # A second installation in the same cluster needs another value here.
+  controllerName: waf.aerish.com/gateway-controller
+  # The ports that listeners may name. Empty = those of the gateway Service, or its hostPorts.
+  ports: { http: null, https: null }
+  # A first Gateway, for clusters where nobody else makes one. All Gateways share the address
+  # of the gateway Service.
+  gateway:
+    create: false
+    name: ""                # empty = the name of the release
+    annotations: {}         # for example cert-manager.io/cluster-issuer: letsencrypt
+    listeners: []           # empty = HTTP for every host, for routes of all namespaces
+
+# ---- What counts for Ingresses and for the Gateway API ------------------------------------
+controller:
+  watchNamespaces: []       # empty = the whole cluster
+  watchWithoutClass: false  # also serve Ingresses that name no class at all
+  crossNamespaceHosts: true # Ingresses of several namespaces may add paths to one host
+  allowExternalName: false  # Services of the type ExternalName may be used
+  defaultTlsSecret: ""      # "name" or "namespace/name", for names without a certificate
+  # The address that Ingresses show. Empty = the address of the gateway Service.
+  publishAddress: ""
+  # Protection of every host that does not say otherwise (annotations, WafPolicy). The
+  # fields are those of a WafPolicy.
+  siteDefaults:
+    mode: monitor           # off | monitor | block
+    policy: standard        # basic | standard | strict
+  resources:
+    requests: { cpu: 20m, memory: 64Mi }
+    limits: { memory: 256Mi }
+
+# ---- The pods that visitors reach -----------------------------------------------------------
+gateway:
+  image:
+    repository: aerish/waf-gateway
+    tag: ""                 # empty = appVersion of the chart
+    pullPolicy: IfNotPresent
+  kind: Deployment          # or DaemonSet: one pod on every node
+  replicas: 2
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 10
+    targetCPUUtilizationPercentage: 70
+  service:
+    enabled: true
+    type: LoadBalancer      # LoadBalancer | NodePort | ClusterIP
+    # Local keeps the address of the visitor, which the protection needs. With Cluster every
+    # visitor seems to come from a node, and one attacker can get everybody blocked.
+    externalTrafficPolicy: Local
+    # Visitors over IPv6, in a cluster with both kinds of addresses: PreferDualStack or
+    # RequireDualStack. Empty: what the cluster does by itself, which is one kind only.
+    ipFamilyPolicy: ""
+    ipFamilies: []          # for example [IPv4, IPv6]
+    annotations: {}
+    labels: {}
+    loadBalancerClass: ""
+    loadBalancerSourceRanges: []
+    externalIPs: []
+    httpPort: 80
+    httpsPort: 443
+    httpNodePort: null
+    httpsNodePort: null
+  # Listen on ports 80 and 443 of the node itself, for clusters without a load balancer.
+  # Best with kind: DaemonSet, and service.type: ClusterIP.
+  hostPorts:
+    enabled: false
+    http: 80
+    https: 443
+  # Load balancers in front of the gateway. Only from these is the visitor's address taken
+  # from the PROXY protocol or X-Forwarded-For. Addresses or ranges, separated by commas.
+  trustedProxies: "127.0.0.0/8"
+  httpTrustedProxies: ""    # HTTP proxies and CDNs; the word cloudflare stands for its addresses
+  maxBodySize: 50m
+  enforceThreatFeeds: false
+  securityLog:
+    stdout: false           # blocked and detected requests also in "kubectl logs", as JSON
+    totalMB: 512            # in the pod; the Console keeps its own copy
+  # Block page and automatic bans when there is no Console (console.enabled: false). With a
+  # Console these are set there. Example: { auto_ban: { enabled: true }, block_page: { org_name: PT Contoh } }
+  settings: {}
+  extraEnv: []              # for example RATE_LIMIT_REDIS_URL, CLICKHOUSE_URL
+  resources:
+    requests: { cpu: 200m, memory: 384Mi }
+    limits: { memory: 1Gi }
+  podAnnotations: {}
+  podLabels: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}              # empty = spread over the nodes when possible
+  priorityClassName: ""
+  podDisruptionBudget:
+    enabled: true
+    minAvailable: 1
+  terminationGracePeriodSeconds: 45
+
+# ---- The Console -----------------------------------------------------------------------------
+console:
+  enabled: true
+  image:
+    repository: aerish/console
+    tag: ""
+    pullPolicy: IfNotPresent
+  user: admin               # the first password is printed in the log of the pod
+  # What the page "Kubernetes" may do in the cluster: write | read | none
+  kubernetesAccess: write
+  service:
+    type: ClusterIP
+    port: 4000
+    annotations: {}
+  # Publishes the Console through the gateway. Protect it: anybody who can sign in here
+  # controls the WAF.
+  ingress:
+    enabled: false
+    host: waf.example.com
+    annotations: {}
+    tlsSecret: ""
+  persistence:
+    enabled: true           # false: sites, users and logs are lost with the pod
+    size: 10Gi
+    storageClass: ""
+    accessModes: [ReadWriteOnce]
+    existingClaim: ""
+  timezone: Asia/Jakarta
+  logRetentionDays: 90
+  logTotalMB: 2048
+  publicIp: ""              # address that domains must point to; only shown and checked
+  publicHostname: ""
+  acme:                     # certificates for the sites of the Console (not for Ingresses)
+    enabled: false
+    email: ""
+    directory: https://acme-v02.api.letsencrypt.org/directory
+  extraEnv: []
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 512Mi }
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# Only visitors' ports are open to everybody; the control ports only to this namespace.
+networkPolicy:
+  enabled: true
+  metricsFrom: []           # peers that may read the metrics, as in a NetworkPolicy
+
+metrics:
+  serviceMonitor:           # needs the Prometheus Operator
+    enabled: false
+    interval: 30s
+    labels: {}
+
+crds:
+  install: true             # they stay in the cluster when the chart is removed

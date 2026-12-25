@@ -1,0 +1,12 @@
+# Visitors over IPv6. Added by ./aerish when AERISH_IPV6=true in .env (./aerish enable ipv6).
+# The network needs IPv6 too: without it Docker passes the visitors on itself, and the WAF would
+# see all of them under one address of Docker. Needs Docker 27 or newer.
+services:
+  waf:
+    ports:
+      - "[${WAF_BIND6:-::}]:${WAF_HTTP_PORT:-80}:8080"
+      - "[${WAF_BIND6:-::}]:${WAF_HTTPS_PORT:-443}:8443"
+
+networks:
+  edge:
+    enable_ipv6: true

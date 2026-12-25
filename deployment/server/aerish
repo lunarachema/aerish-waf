@@ -1,0 +1,452 @@
+#!/usr/bin/env bash
+# Aerish WAF: pasang, perbarui, cadangkan, dan periksa di satu server.
+# ./aerish help   menampilkan semua perintah.
+set -euo pipefail
+cd "$(dirname "$0")"
+umask 077
+
+ENV_FILE=.env
+STAMP="$(date +%Y%m%d-%H%M%S)"
+
+say()  { printf '%s\n' "$*"; }
+ok()   { printf '  [ok]    %s\n' "$*"; }
+warn() { printf '  [awas]  %s\n' "$*" >&2; }
+die()  { printf 'Gagal: %s\n' "$*" >&2; exit 1; }
+
+# ---- .env ---------------------------------------------------------------------
+# .env is data, never shell code: a password may contain any character.
+get() {
+  local v
+  v="$(awk -v k="$1" 'index($0, k "=") == 1 { v = substr($0, length(k) + 2) } END { print v }' "$ENV_FILE" 2>/dev/null || true)"
+  case "$v" in \'*\') v="${v#\'}"; v="${v%\'}" ;; \"*\") v="${v#\"}"; v="${v%\"}" ;; esac
+  printf '%s' "${v:-${2:-}}"
+}
+put() { # put KEY VALUE: replaces the line or adds it
+  case "$2" in *\'*|*$'\n'*) die "nilai untuk $1 tidak boleh berisi tanda petik tunggal atau baris baru" ;; esac
+  K="$1" V="$2" awk 'BEGIN { k = ENVIRON["K"]; line = k "=\x27" ENVIRON["V"] "\x27" }
+    index($0, k "=") == 1 { if (!done) print line; done = 1; next } { print } END { if (!done) print line }' "$ENV_FILE" > "$ENV_FILE.new"
+  mv "$ENV_FILE.new" "$ENV_FILE"
+}
+secret() { openssl rand -hex 32 2>/dev/null || od -An -N32 -tx1 /dev/urandom | tr -d ' \n'; }
+
+data_dir() {
+  local d; d="$(get DATA_DIR ./data)"
+  case "$d" in /*) printf '%s' "$d" ;; *) printf '%s/%s' "$PWD" "${d#./}" ;; esac
+}
+has_ipv6() { [ "$(get AERISH_IPV6)" = true ]; }
+has_profile() { case ",$(get COMPOSE_PROFILES)," in *",$1,"*) return 0 ;; *) return 1 ;; esac; }
+
+# ---- Files of the version that works ----------------------------------------------
+# New files are copied over the old ones before "upgrade" runs. So the files that containers
+# read (rules, compose file, ClickHouse settings) are kept after every healthy start:
+#   running    of the version that runs now
+#   previous   what a failed upgrade goes back to, together with the images "previous"
+PROGRAM=backups/.program
+on_previous() { [ "$(get AERISH_VERSION local)" = previous ] && [ -f "$PROGRAM/previous/docker-compose.yml" ]; }
+rules_path() { if on_previous; then printf '%s' "$PWD/$PROGRAM/previous/waf"; else printf '../local/waf'; fi; }
+clickhouse_path() { if on_previous; then printf '%s' "$PWD/$PROGRAM/previous/clickhouse"; else printf '../single-vm-edge/clickhouse'; fi; }
+keep_files() { # keep_files running|previous: copies the files in this folder
+  local to="$PROGRAM/$1"
+  { rm -rf "$to.new" && mkdir -p "$to.new" && cp docker-compose*.yml "$to.new/" && rm -f "$to.new/docker-compose.override.yml" && cp -R ../local/waf "$to.new/waf"; } || return 1
+  [ ! -d ../single-vm-edge/clickhouse ] || cp -R ../single-vm-edge/clickhouse "$to.new/clickhouse" || return 1
+  # Readable for the programs in the containers, which are other users.
+  chmod -R a+rX "$to.new" && rm -rf "$to" && mv "$to.new" "$to"
+}
+
+# The rule files are mounted. Their hash is a setting of the container, so changed rules
+# always lead to a new container instead of waiting for the next restart.
+rules_hash() { find "$(rules_path)" -type f -name '*.conf' -exec cksum {} + 2>/dev/null | sort | cksum | cut -d' ' -f1; }
+dc() {
+  local files=() from=.
+  if on_previous; then from="$PROGRAM/previous"; fi
+  if on_previous || has_ipv6; then
+    files=(--project-directory "$PWD" --env-file "$ENV_FILE" -f "$from/docker-compose.yml")
+    if has_ipv6 && [ -f "$from/docker-compose.ipv6.yml" ]; then files+=(-f "$from/docker-compose.ipv6.yml"); fi
+    [ ! -f docker-compose.override.yml ] || files+=(-f docker-compose.override.yml)
+  fi
+  AERISH_RULES_HASH="$(rules_hash)" AERISH_RULES_PATH="$(rules_path)" AERISH_CLICKHOUSE_PATH="$(clickhouse_path)" \
+    docker compose ${files[@]+"${files[@]}"} "$@"
+}
+down_all() { dc --profile traffic --profile whatsapp down --remove-orphans; }  # also what .env no longer names
+# WhatsApp needs a program that not every package contains.
+has_whatsapp() { [ -f ../local/wa-bridge/Dockerfile ] || docker image inspect "$(get AERISH_REGISTRY aerish)/wa-bridge:$(get AERISH_VERSION local)" >/dev/null 2>&1; }
+image_of() { dc config --images 2>/dev/null | grep "/$1:" | head -1; }
+
+# ---- Checks before anything is changed ------------------------------------------
+port_busy() {
+  if command -v ss >/dev/null 2>&1; then [ -n "$(ss -Hltn "sport = :$1" 2>/dev/null)" ]
+  elif command -v lsof >/dev/null 2>&1; then lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1
+  else return 1; fi
+}
+check_host() {
+  command -v docker >/dev/null 2>&1 || die "Docker belum terpasang. Petunjuk: https://docs.docker.com/engine/install/"
+  docker info >/dev/null 2>&1 || die "Docker tidak menjawab. Jalankan Docker, atau pakai akun yang boleh memakai Docker."
+  docker compose version >/dev/null 2>&1 || die "Docker Compose v2 belum terpasang."
+  ok "Docker dan Docker Compose tersedia"
+  local mem free
+  mem="$(docker info --format '{{.MemTotal}}' 2>/dev/null || echo 0)"
+  if [ "${mem:-0}" -gt 0 ] && [ "$mem" -lt 1800000000 ]; then warn "RAM hanya $((mem / 1048576)) MB. Sebaiknya paling sedikit 2 GB."; fi
+  free="$(df -Pk . | awk 'NR == 2 { print int($4 / 1048576) }')"
+  if [ "$free" -lt 5 ]; then warn "Ruang disk tersisa $free GB. Sebaiknya paling sedikit 10 GB."; else ok "Ruang disk tersisa $free GB"; fi
+}
+check_env() {
+  [ -f "$ENV_FILE" ] || die "berkas .env belum ada. Jalankan: ./aerish install"
+  [ "$(printf '%s' "$(get CONSOLE_SECRET)" | wc -c)" -ge 32 ] || die "CONSOLE_SECRET di .env kosong atau terlalu pendek (minimal 32 karakter)."
+  if has_profile traffic; then
+    if [ "$(printf '%s' "$(get CLICKHOUSE_WAF_PASSWORD)" | wc -c)" -lt 16 ] || [ "$(printf '%s' "$(get CLICKHOUSE_DASHBOARD_PASSWORD)" | wc -c)" -lt 16 ]; then
+      die "kata sandi ClickHouse belum ada. Jalankan: ./aerish enable traffic"
+    fi
+  fi
+  case "$(get CONSOLE_BIND 127.0.0.1)" in
+    127.*|::1) ;;
+    0.0.0.0|::) warn "Console bisa dibuka dari semua jaringan. Aturan ufw tidak menutup port yang dibuka Docker. Pakai 127.0.0.1 atau alamat VPN." ;;
+    *) ;;
+  esac
+  dc config -q || die "docker-compose.yml atau .env tidak bisa dibaca."
+}
+
+# Folders with the owner each program needs. Files written by containers belong to other
+# users, so this runs in a container and needs no sudo.
+prepare_data() {
+  local d; d="$(data_dir)"
+  mkdir -p "$d"
+  docker run --rm --network none --user 0 --entrypoint sh -v "$d:/d" "$(image_of console)" -c '
+    set -e; cd /d
+    mkdir -p console sites certs modsec acme security-logs clickhouse whatsapp
+    chmod 755 . console sites certs modsec acme
+    chown 65532:65532 security-logs && chmod 750 security-logs
+    [ -n "$(ls -A clickhouse)" ] || chown 101:101 clickhouse' || die "folder data di $d tidak bisa disiapkan."
+}
+
+# ---- Start and verify ------------------------------------------------------------
+engine_status() { # one line about the engine, exit code 1 when it is not serving
+  dc exec -T console node -e '
+    fetch("http://waf:18081/status", { signal: AbortSignal.timeout(4000) }).then((r) => r.json()).then((s) => {
+      const c = s.config || {}; const bad = (c.site_errors || []).length;
+      console.log("versi " + s.version + ", " + (c.sites || 0) + " situs" + (bad ? ", " + bad + " situs bermasalah" : "") + (c.last_error ? ", pengaturan terakhir ditolak: " + c.last_error : "") + (s.security_log && s.security_log.ok === false ? ", CATATAN KEAMANAN TIDAK BISA DITULIS" : ""));
+      process.exit(bad || c.last_error ? 1 : 0);
+    }).catch((e) => { console.log("tidak menjawab: " + e.message); process.exit(1); });' 2>/dev/null
+}
+# An upgrade leaves a note while it runs, because a lost connection, kill -9 or a power cut give it
+# no chance to clean up: the version to go back to, its number, "build" or "switch", process id.
+NOTE="$PROGRAM/upgrade"
+HALF_SWITCHED=""
+note() { mkdir -p "$PROGRAM" && printf '%s\n%s\n%s\n%s\n' "$1" "$2" "$3" "$$" > "$NOTE.new" && mv "$NOTE.new" "$NOTE"; }
+note_line() { sed -n "$1p" "$NOTE"; }
+upgrade_runs() { # a process number can belong to another program after a restart of the server
+  [ -f "$NOTE" ] && [ "$(note_line 4)" != "$$" ] || return 1
+  case "$(ps -p "$(note_line 4)" -o args= 2>/dev/null || true)" in *aerish*) return 0 ;; *) return 1 ;; esac
+}
+go_back() { # .env names the old version again
+  put AERISH_VERSION "$(note_line 1)"; put AERISH_RELEASE "$(note_line 2)"
+  if [ "$(note_line 3)" = switch ]; then HALF_SWITCHED=1; else rm -f "$NOTE"; fi
+}
+recover() {
+  [ -f "$NOTE" ] || return 0
+  if upgrade_runs; then die "pembaruan masih berjalan (proses $(note_line 4)). Tunggu sampai selesai."; fi
+  warn "Pembaruan sebelumnya terputus. Memakai versi lama."
+  go_back
+}
+
+start() { # start [more options for "up"]
+  # Docker may still be stopping the containers of a switch that was cut off. "up" would take those
+  # for healthy, and they stop a moment later. "rm" waits for them. Data is not in the containers.
+  if [ -n "$HALF_SWITCHED" ]; then dc rm --stop --force >/dev/null || return 1; fi
+  dc up -d --remove-orphans --wait --wait-timeout "${WAIT_SECONDS:-180}" "$@" || return 1
+  if [ -n "$HALF_SWITCHED" ]; then HALF_SWITCHED=""; rm -f "$NOTE"; fi
+  [ "$(get AERISH_VERSION local)" = previous ] || keep_files running || warn "Berkas versi ini tidak bisa disimpan di $PROGRAM. Kembali otomatis mungkin tidak lengkap."
+}
+
+console_url() { printf 'http://%s:%s' "$(get CONSOLE_BIND 127.0.0.1)" "$(get CONSOLE_PORT 4000)"; }
+
+cmd_install() {
+  say "Memeriksa server"
+  check_host
+  if [ ! -f "$ENV_FILE" ]; then
+    cp .env.example "$ENV_FILE"
+    put CONSOLE_SECRET "$(secret)"
+    ok "Berkas .env dibuat, kunci rahasia dibuat acak"
+  fi
+  chmod 600 "$ENV_FILE"
+  [ -n "$(get CONSOLE_SECRET)" ] || put CONSOLE_SECRET "$(secret)"
+  if [ -z "$(dc ps -q waf 2>/dev/null || true)" ]; then
+    for p in "$(get WAF_HTTP_PORT 80)" "$(get WAF_HTTPS_PORT 443)" "$(get CONSOLE_PORT 4000)"; do
+      if port_busy "$p"; then die "port $p sudah dipakai program lain. Matikan program itu, atau ganti port di .env."; fi
+    done
+    ok "Port yang diperlukan kosong"
+  fi
+  check_env
+  say "Menyiapkan program (pertama kali bisa beberapa menit)"
+  load_or_build
+  prepare_data
+  start || { dc ps; dc logs --tail 40; die "layanan tidak sehat. Catatannya ada di atas."; }
+  say ""
+  say "Aerish WAF berjalan."
+  say "  Console : $(console_url)"
+  local first; first="$(dc logs --no-log-prefix console 2>/dev/null | grep -o 'First sign-in: .*' | tail -1 || true)"
+  if [ -n "$first" ]; then
+    say "  Masuk   : $(printf '%s' "$first" | sed -E 's/First sign-in: user "([^"]*)", one-time password ([^ ]*).*/pengguna \1, kata sandi sekali pakai \2/')"
+    say "            Anda diminta menggantinya saat pertama masuk."
+  fi
+  case "$(get CONSOLE_BIND 127.0.0.1)" in 127.*) say "  Dari komputer Anda: ssh -L 4000:127.0.0.1:$(get CONSOLE_PORT 4000) $(id -un)@<alamat-server>, lalu buka http://127.0.0.1:4000" ;; esac
+}
+
+# A release carries finished images (images.tar.gz) and needs no internet; the source is built here.
+# VERSION is the number of the package. AERISH_VERSION is the name of the images: that number for
+# finished images, "local" or "previous" for images built here. AERISH_RELEASE is what the pages show.
+load_or_build() {
+  local release=""
+  # The files here belong to the version that failed: only "upgrade" may use them.
+  if [ "$(get AERISH_VERSION local)" = previous ]; then say "  Tetap memakai versi sebelumnya. Versi baru dipasang dengan ./aerish upgrade."; return 0; fi
+  if [ -f VERSION ]; then
+    release="$(tr -d '[:space:]' < VERSION)"
+    case "$release" in ''|*[!A-Za-z0-9._+-]*) die "berkas VERSION tidak berisi nomor versi." ;; esac
+  fi
+  if [ -f images.tar.gz ]; then
+    [ ! -f images.tar.gz.sha256 ] || sha256sum -c images.tar.gz.sha256 >/dev/null || die "images.tar.gz rusak atau berubah."
+    docker load -i images.tar.gz >/dev/null || return 1
+    [ -z "$release" ] || put AERISH_VERSION "$release"
+  elif [ "${AERISH_NO_BUILD:-}" != 1 ]; then
+    dc build || return 1
+  fi
+  put AERISH_RELEASE "$release"
+}
+
+# Runs when an upgrade ends early: build failed, disk full, Ctrl-C, connection lost. From now on the
+# images and files of the old version are the ones to use, because the names of the new version
+# may already stand for something half finished.
+upgrade_stopped() {
+  [ -f "$NOTE" ] || return 0
+  go_back
+  if [ -n "$HALF_SWITCHED" ]; then warn "Pembaruan terputus di tengah pergantian. Situs mungkin tidak terjangkau. Jalankan ./aerish start untuk kembali ke versi lama."
+  else warn "Pembaruan tidak selesai. Versi lama tetap berjalan."; fi
+}
+
+cmd_upgrade() {
+  check_host; check_env
+  local before release svc id img old
+  before="$(get AERISH_VERSION local)"; release="$(get AERISH_RELEASE)"
+  cmd_backup
+  old="$before"
+  # Already back on the previous version: its images have their name. The containers may be of a
+  # newer version whose start was cut off, so they say nothing.
+  for svc in waf console dashboard wa-bridge; do
+    [ "$before" != previous ] || break
+    id="$(dc ps -aq "$svc" 2>/dev/null | head -1 || true)"; [ -n "$id" ] || continue
+    img="$(docker inspect -f '{{.Config.Image}}' "$id")"
+    docker tag "$(docker inspect -f '{{.Image}}' "$id")" "${img%:*}:previous"
+    [ "$svc" != waf ] || old=previous
+  done
+  if [ "$old" = previous ] && ! on_previous; then
+    rm -rf "$PROGRAM/previous"
+    if [ -d "$PROGRAM/running" ]; then cp -Rp "$PROGRAM/running" "$PROGRAM/previous"
+    elif [ "$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$(dc ps -aq waf | head -1)" | sed -n 's/^AERISH_RULES_HASH=//p')" = "$(rules_hash)" ]; then keep_files previous
+    else warn "Aturan versi lama tidak tersimpan. Kalau versi baru gagal, salin kembali berkas versi lama ke folder ini."; fi
+  fi
+  note "$old" "$release" "$([ -n "$HALF_SWITCHED" ] && echo switch || echo build)"; trap upgrade_stopped EXIT
+  # After a return to the previous version: build under the normal name again.
+  if [ "$before" = previous ]; then put AERISH_VERSION local; fi
+  dc config -q || die "docker-compose.yml versi baru tidak bisa dibaca."
+  load_or_build || die "versi baru tidak bisa disiapkan."
+  prepare_data
+  note "$old" "$release" switch
+  say "Mengganti versi. Situs tidak terjangkau beberapa detik."
+  if start && engine_status >/dev/null; then
+    rm -f "$NOTE"; HALF_SWITCHED=""
+    say "Versi baru berjalan: $(engine_status || true)"
+    return 0
+  fi
+  warn "Versi baru tidak sehat. Kembali ke versi sebelumnya."
+  dc logs --tail 30 waf console >&2 || true
+  note "$old" "$release" switch; go_back
+  if start; then say "Versi sebelumnya berjalan lagi (tanda: $old, dulu ${release:-$before})."; else warn "Versi sebelumnya belum berjalan. Jalankan ./aerish start. Kalau tetap gagal, salin kembali berkas versi lama ke folder ini, lalu ./aerish upgrade."; fi
+  trap - EXIT
+  exit 1
+}
+
+cmd_backup() {
+  [ -f "$ENV_FILE" ] || die "belum ada pemasangan di folder ini."
+  local d to; d="$(data_dir)"; to="backups/${1:-$STAMP}"
+  mkdir -p "$to"
+  # Traffic numbers (clickhouse) and security logs are left out: large, and they expire anyway.
+  docker run --rm --network none --user 0 --entrypoint tar -v "$d:/d:ro" "$(image_of console)" \
+    -C /d -czf - console certs sites modsec acme > "$to/data.tar.gz" || die "cadangan tidak bisa dibuat."
+  cp "$ENV_FILE" "$to/env"
+  gzip -t "$to/data.tar.gz" || die "cadangan tidak bisa dibaca kembali."
+  ok "Cadangan dibuat: $to ($(du -sh "$to" | cut -f1 | tr -d ' ')). Isinya kunci sertifikat dan kata sandi: simpan di tempat aman, di luar server ini."
+}
+
+cmd_restore() {
+  local from="${1:-}" d
+  if [ -z "$from" ] || [ ! -f "$from/data.tar.gz" ] || [ ! -f "$from/env" ]; then die "pakai: ./aerish restore backups/<tanggal>"; fi
+  gzip -t "$from/data.tar.gz" || die "berkas cadangan rusak."
+  if [ "${2:-}" != --yes ]; then
+    printf 'Pengaturan sekarang diganti dengan cadangan %s. Data sekarang disimpan di folder lain. Lanjutkan? [ketik ya] ' "$from"
+    local a; read -r a; [ "$a" = ya ] || die "dibatalkan, tidak ada yang berubah."
+  fi
+  local img version release; img="$(image_of console)"; version="$(get AERISH_VERSION local)"; release="$(get AERISH_RELEASE)"
+  down_all
+  [ ! -f "$ENV_FILE" ] || cp "$ENV_FILE" "$ENV_FILE.before-$STAMP"
+  cp "$from/env" "$ENV_FILE"
+  put AERISH_VERSION "$version"; put AERISH_RELEASE "$release"  # the settings are old, the program stays the installed one
+  d="$(data_dir)"
+  mkdir -p "$d"
+  docker run --rm -i --network none --user 0 --entrypoint sh -e T="$STAMP" -v "$d:/d" "$img" -c '
+    set -e; cd /d; mkdir -p "before-restore-$T"
+    for x in console certs sites modsec acme; do [ ! -e "$x" ] || mv "$x" "before-restore-$T/"; done
+    tar -xzf -' < "$from/data.tar.gz" || die "cadangan tidak bisa dibuka."
+  prepare_data
+  start && say "Cadangan dipulihkan. Data sebelumnya ada di $d/before-restore-$STAMP"
+}
+
+cmd_status() {
+  check_env
+  dc ps --format 'table {{.Service}}\t{{.Status}}'
+  say ""
+  if [ -f "$NOTE" ] && ! upgrade_runs; then warn "Pembaruan terputus. Jalankan ./aerish start untuk kembali ke versi lama."; fi
+  local s rc=0; s="$(engine_status)" || rc=1
+  say "Mesin WAF : ${s:-tidak menjawab}"
+  say "Console   : $(console_url)"
+  if has_ipv6; then
+    if network_has_ipv6 "$(edge_network)"; then say "IPv6      : aktif"
+    else warn "IPv6 diminta di .env, tetapi jaringannya belum. Jalankan ./aerish enable ipv6."; rc=1; fi
+  fi
+  local last; last="$(find backups -mindepth 1 -maxdepth 1 -type d ! -name '.*' 2>/dev/null | sort | tail -1 || true)"
+  say "Cadangan  : ${last:-belum ada, buat dengan ./aerish backup}"
+  say "Disk      : $(df -Pk "$(data_dir)" | awk 'NR == 2 { printf "%s terpakai, sisa %d GB", $5, $4 / 1048576 }')"
+  return "$rc"
+}
+
+# ---- IPv6 ------------------------------------------------------------------------
+# Docker gives a network IPv6 only when it makes it, so the network is made anew.
+edge_network() { # "aerish_edge"
+  local p; p="$(dc config | sed -n 's/^name: //p' | head -1)"
+  docker network ls --filter "label=com.docker.compose.project=$p" --filter label=com.docker.compose.network=edge --format '{{.Name}}' | grep . || printf '%s_edge\n' "$p"
+}
+network_has_ipv6() { [ "$(docker network inspect -f '{{.EnableIPv6}}' "$1" 2>/dev/null)" = true ]; }
+
+# Applications in containers of their own may be in that network (see README). They are taken out
+# and put back under the names they had there: "container alias,alias," per line.
+APPS=""
+guests() { # guests NETWORK
+  local ours id; ours="$(dc ps -aq --no-trunc)"
+  for id in $(docker ps -aq --no-trunc --filter "network=$1"); do  # also those that stand still
+    case "$ours" in *"$id"*) ;; *) docker inspect -f "{{.Name}} {{range (index .NetworkSettings.Networks \"$1\").Aliases}}{{.}},{{end}}" "$id" | sed 's|^/||' ;; esac
+  done
+}
+put_back() { # put_back NETWORK
+  local app aliases a args
+  while read -r app aliases; do
+    [ -n "$app" ] || continue
+    args=(); for a in $(printf '%s' "$aliases" | tr ',' ' '); do args+=(--alias "$a"); done
+    docker network connect ${args[@]+"${args[@]}"} "$1" "$app" || warn "Sambungkan sendiri: docker network connect $1 $app"
+  done <<< "$APPS"
+  APPS=""
+}
+
+switch_ipv6() { # switch_ipv6 true|false
+  local net app rest before failed=""; net="$(edge_network)"; before="$(get AERISH_IPV6 false)"
+  APPS="$(guests "$net")"
+  trap 'put_back "$(edge_network)"' EXIT
+  say "Jaringan dibuat ulang. Situs tidak terjangkau beberapa detik."
+  while read -r app rest; do [ -z "$app" ] || docker network disconnect "$net" "$app"; done <<< "$APPS"
+  down_all
+  put AERISH_IPV6 "$1"
+  start || failed=1
+  if [ "$1" = true ] && ! network_has_ipv6 "$net"; then failed=1; fi
+  if [ -n "$failed" ]; then
+    warn "Tidak berhasil. Kembali ke pengaturan sebelumnya."
+    down_all; put AERISH_IPV6 "$before"; start || true
+  fi
+  put_back "$net"; trap - EXIT
+  [ -z "$failed" ] || die "pengaturan IPv6 tidak berubah. Pesan dari Docker ada di atas."
+}
+
+cmd_enable() {
+  check_env
+  local list; list="$(get COMPOSE_PROFILES)"
+  case "${1:-}" in
+    traffic)
+      [ -n "$(get CLICKHOUSE_WAF_PASSWORD)" ] || put CLICKHOUSE_WAF_PASSWORD "$(secret)"
+      [ -n "$(get CLICKHOUSE_DASHBOARD_PASSWORD)" ] || put CLICKHOUSE_DASHBOARD_PASSWORD "$(secret)"
+      put WAF_CLICKHOUSE_URL "http://waf_ingest:$(get CLICKHOUSE_WAF_PASSWORD)@clickhouse:8123" ;;
+    whatsapp)
+      has_whatsapp || die "program WhatsApp (deployment/local/wa-bridge) tidak ikut paket ini. Pengaturan tidak diubah."
+      [ -n "$(get WA_BRIDGE_TOKEN)" ] || put WA_BRIDGE_TOKEN "$(secret)"
+      put WA_BRIDGE_URL http://wa-bridge:8090 ;;
+    https)
+      case "${2:-}" in *@*.*) ;; *) die "pakai: ./aerish enable https email@perusahaan.id" ;; esac
+      put ACME_EMAIL "$2"; put ACME_ENABLED true; load_or_build; start; say "Sertifikat otomatis aktif. Aktifkan per situs di Console."; return ;;
+    ipv6)
+      if [ "$(get AERISH_VERSION local)" = previous ]; then die "versi sebelumnya sedang dipakai. Jalankan ./aerish upgrade dulu."; fi
+      local v; v="$(docker version --format '{{.Server.Version}}')"
+      [ "${v%%.*}" -ge 27 ] 2>/dev/null || die "IPv6 perlu Docker 27 atau lebih baru. Di sini: ${v:-tidak diketahui}."
+      case "$(get WAF_BIND 0.0.0.0)" in 0.0.0.0) ;; *) [ -n "$(get WAF_BIND6)" ] || die "WAF_BIND di .env membatasi alamat yang dibuka. Isi juga WAF_BIND6, misalnya ::1 atau alamat IPv6 server." ;; esac
+      if has_ipv6 && network_has_ipv6 "$(edge_network)"; then start || die "tidak bisa dijalankan. Pesan dari Docker ada di atas."; say "IPv6 aktif."; return; fi  # start: for a new WAF_BIND6
+      switch_ipv6 true
+      say "Aktif: ipv6. Tambahkan catatan DNS AAAA ke alamat IPv6 server ini, lalu buka port 80 dan 443 untuk IPv6 di firewall penyedia server."; return ;;
+    *) local more=""; has_whatsapp && more=" | whatsapp"; die "pakai: ./aerish enable traffic$more | ipv6 | https <email>" ;;
+  esac
+  has_profile "$1" || put COMPOSE_PROFILES "${list:+$list,}$1"
+  load_or_build; prepare_data; start
+  say "Aktif: $1"
+}
+cmd_disable() {
+  check_env
+  if [ "${1:-}" = ipv6 ]; then switch_ipv6 false; say "Mati: ipv6. Hapus juga catatan DNS AAAA yang menunjuk ke server ini."; return; fi
+  case "${1:-}" in traffic) put WAF_CLICKHOUSE_URL "" ;; whatsapp) put WA_BRIDGE_URL "" ;; *) die "pakai: ./aerish disable traffic | whatsapp | ipv6" ;; esac
+  put COMPOSE_PROFILES "$(get COMPOSE_PROFILES | tr ',' '\n' | grep -vx "$1" | paste -sd, - || true)"
+  start
+  case "$1" in traffic) dc --profile traffic rm --stop --force clickhouse dashboard ;; whatsapp) dc --profile whatsapp rm --stop --force wa-bridge ;; esac
+  say "Mati: $1. Datanya tetap ada di $(data_dir)."
+}
+
+cmd_password() {
+  check_env
+  local user="${1:-$(get CONSOLE_USER admin)}"; shift || true
+  local new; new="$(dc exec -T console node server.js --reset-password "$user" "$@")" || die "kata sandi tidak diganti."
+  say "Kata sandi sekali pakai untuk $user: $new"
+}
+
+cmd_uninstall() {
+  down_all
+  say "Semua program berhenti. Data dan .env tidak dihapus:"
+  say "  $(data_dir)"
+  say "  $PWD/$ENV_FILE"
+}
+
+cmd_help() {
+  local skip='^$'; has_whatsapp || skip='able whatsapp'
+  sed -e "/$skip/{/./d;}" <<'TEXT'
+Aerish WAF
+
+  ./aerish install                 pasang dan jalankan
+  ./aerish status                  keadaan semua bagian
+  ./aerish upgrade                 cadangkan, pasang versi baru, kembali sendiri kalau gagal
+  ./aerish backup                  buat cadangan pengaturan dan sertifikat
+  ./aerish restore <folder>        pulihkan dari cadangan
+  ./aerish enable https <email>    sertifikat otomatis dari Let's Encrypt
+  ./aerish enable ipv6             terima juga pengunjung lewat IPv6 (perlu Docker 27)
+  ./aerish enable traffic          grafik lalu lintas (ClickHouse, perlu 1 GB RAM lagi)
+  ./aerish enable whatsapp         notifikasi lewat WhatsApp (tidak resmi, baca README)
+  ./aerish disable ipv6            kunjungan lewat IPv6 dimatikan
+  ./aerish disable traffic         grafik lalu lintas dimatikan
+  ./aerish disable whatsapp        notifikasi WhatsApp dimatikan
+  ./aerish password [pengguna] [--reset-mfa]
+                                   kata sandi baru kalau tidak bisa masuk
+  ./aerish logs [bagian]           catatan program (waf, console, dashboard, clickhouse)
+  ./aerish stop | start | restart
+  ./aerish uninstall               hentikan semuanya, data tidak dihapus
+TEXT
+}
+
+case "${1:-help}" in install|upgrade|backup|restore|enable|disable|uninstall|start|stop|restart) recover ;; esac
+case "${1:-help}" in
+  install|upgrade|backup|restore|status|enable|disable|password|uninstall) c="$1"; shift; "cmd_$c" "$@" ;;
+  logs) shift; dc logs --tail 200 -f "$@" ;;
+  start) check_env; start ;;
+  stop) dc stop ;;
+  restart) check_env; start --force-recreate ;;
+  help|-h|--help) cmd_help ;;
+  *) cmd_help; exit 2 ;;
+esac

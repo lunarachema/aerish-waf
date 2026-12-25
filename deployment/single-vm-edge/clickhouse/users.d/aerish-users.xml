@@ -1,0 +1,54 @@
+<!-- Least-privilege users for the single-VM analytics profile. Passwords come
+     from the container environment (set in the host-owned .env). -->
+<clickhouse>
+    <profiles>
+        <small>
+            <max_threads>2</max_threads>
+            <max_memory_usage>268435456</max_memory_usage>
+            <max_execution_time>30</max_execution_time>
+            <readonly>0</readonly>
+        </small>
+        <dashboard_ro>
+            <max_threads>2</max_threads>
+            <max_memory_usage>268435456</max_memory_usage>
+            <max_execution_time>30</max_execution_time>
+            <max_result_rows>100000</max_result_rows>
+            <result_overflow_mode>break</result_overflow_mode>
+            <!-- 2 = read-only, but per-query settings (FORMAT, params) allowed -->
+            <readonly>2</readonly>
+        </dashboard_ro>
+    </profiles>
+
+    <users>
+        <!-- Built-in user: local only (init scripts and docker exec). -->
+        <default>
+            <networks replace="replace">
+                <ip>::1</ip>
+                <ip>127.0.0.1</ip>
+            </networks>
+            <profile>small</profile>
+        </default>
+
+        <!-- The WAF: may only INSERT into the null-engine landing tables. -->
+        <waf_ingest>
+            <password from_env="CLICKHOUSE_WAF_PASSWORD"/>
+            <networks><ip>::/0</ip></networks>
+            <profile>small</profile>
+            <quota>default</quota>
+            <grants>
+                <query>GRANT INSERT ON ingest.*</query>
+            </grants>
+        </waf_ingest>
+
+        <!-- The dashboard: may only read the sanitized tables. -->
+        <dashboard>
+            <password from_env="CLICKHOUSE_DASHBOARD_PASSWORD"/>
+            <networks><ip>::/0</ip></networks>
+            <profile>dashboard_ro</profile>
+            <quota>default</quota>
+            <grants>
+                <query>GRANT SELECT ON aerish.*</query>
+            </grants>
+        </dashboard>
+    </users>
+</clickhouse>

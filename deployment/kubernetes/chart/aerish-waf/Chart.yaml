@@ -1,0 +1,8 @@
+apiVersion: v2
+name: aerish-waf
+description: Ingress controller with a web application firewall (OWASP CRS), and a Console to manage it
+type: application
+version: 0.1.0
+appVersion: "local"
+kubeVersion: ">=1.25.0-0"
+keywords: [ingress, waf, security, owasp]

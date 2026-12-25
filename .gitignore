@@ -1,0 +1,10 @@
+.env
+.env.before-*
+deployment/server/data/
+deployment/server/backups/
+deployment/server/docker-compose.override.yml
+images.tar.gz
+*.pem
+*.key
+node_modules/
+.DS_Store

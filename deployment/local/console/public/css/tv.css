@@ -1,0 +1,52 @@
+/* Wall screen (/monitoring/tv): read from several metres, so sizes follow the screen. */
+body.bare { min-height: 100vh; display: flex; flex-direction: column; font-size: clamp(15px, 1.05vw, 26px); }
+.tv-head { display: flex; align-items: center; gap: 1em; padding: 1em 1.6em; border-bottom: 1px solid var(--line); }
+.tv-head .grow b { display: block; font-size: 1.25em; line-height: 1.2; }
+.tv-head .grow span { color: var(--ink-2); }
+.tv-head #tv-clock { font-size: 2em; font-weight: 700; font-variant-numeric: tabular-nums; }
+.tv-state { display: inline-flex; align-items: center; gap: .5em; padding: .35em .9em; border-radius: 99px; background: var(--surface-2); color: var(--ink-2); }
+.tv-state:empty { display: none; }
+.tv-state.ok { color: var(--ok); }
+.tv-state.bad { background: var(--danger-soft); color: var(--danger); font-weight: 600; }
+.tv-main { flex: 1; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 1em; padding: 1.2em 1.6em; transition: opacity .3s; }
+.tv-main.old > * { opacity: .45; }
+.tv-main.old > .tv-wait { opacity: 1; }
+.tv-wait { place-self: center; font-size: 1.4em; color: var(--ink-2); }
+.tv-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(13em, 1fr)); gap: 1em; }
+.tv-tile, .tv-main section { min-width: 0; padding: 1em 1.3em; border: 1px solid var(--line); border-radius: var(--r-l); background: var(--surface); }
+.tv-tile span, .tv-tile small { display: block; color: var(--ink-2); }
+.tv-tile small { min-height: 1.5em; font-size: .9em; }
+.tv-tile b { display: block; font-size: 3.2em; line-height: 1.15; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.tv-tile.bad { border-left: 5px solid var(--c-blocked); }
+.tv-tile.warn { border-left: 5px solid var(--c-detected); }
+.tv-grid { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 1em; }
+.tv-lists { display: grid; gap: 1em; }
+.tv-main h2 { margin-bottom: .7em; font-size: 1.1em; }
+.tv-main .bars { font-size: 1em; gap: .55em; }
+.tv-main .chart-legend { margin-bottom: .8em; font-size: 1em; }
+.tv-latest li { display: grid; grid-template-columns: 4em minmax(9em, 16em) minmax(0, 1fr) auto; gap: 1em; padding: .4em 0; border-top: 1px solid var(--line); }
+.tv-latest li:first-child { border-top: 0; }
+.tv-latest li > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tv-latest time, .tv-latest span { color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.tv-latest i { font-style: normal; font-weight: 600; }
+.tv-latest i.bad { color: var(--danger); }
+.tv-latest i.warn { color: var(--warn); }
+/* a television shows everything at once; the chart takes the room that is left */
+@media (min-width: 901px) and (min-height: 640px) {
+  body.bare { height: 100vh; overflow: hidden; }
+  .tv-main { min-height: 0; }
+  .tv-grid { min-height: 0; }
+  .tv-grid > section { display: flex; flex-direction: column; min-height: 0; }
+  .tv-plot { flex: 1; min-height: 0; overflow: hidden; }
+  .tv-lists { grid-template-rows: repeat(2, minmax(0, 1fr)); min-height: 0; }
+  .tv-lists section { overflow: hidden; }
+}
+@media (max-width: 900px) {
+  .tv-head { flex-wrap: wrap; }
+  .tv-grid { grid-template-columns: minmax(0, 1fr); }
+  .tv-head .grow { flex: 1 1 60%; }
+  .tv-tile b { font-size: 2.4em; }
+  .tv-latest li { grid-template-columns: 4em minmax(0, 1fr) auto; }
+  .tv-latest li span { grid-column: 2 / -1; grid-row: 2; }
+}
+.tv-main:has(> .tv-wait) { grid-template-rows: 1fr; }

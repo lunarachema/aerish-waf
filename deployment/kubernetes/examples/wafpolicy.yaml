@@ -1,0 +1,21 @@
+# Everything a site in the Console can have, for one or more Ingresses of the same namespace.
+# A field given here wins over the annotations of the Ingress. All fields:
+#   kubectl explain wafpolicy.spec.settings --recursive
+apiVersion: waf.aerish.com/v1alpha1
+kind: WafPolicy
+metadata:
+  name: shop
+  namespace: shop
+spec:
+  targetRefs:
+    - kind: Ingress
+      name: shop
+  settings:
+    mode: block
+    policy: strict
+    access_rules:
+      block_ips: [203.0.113.0/24]
+    rate_limit: { enabled: true, rate: 20, burst: 40, key: ip }
+    rule_exceptions:
+      # The search box may contain words that look like SQL.
+      - { rule_id: 942100, scoped: true, enabled: true, path: /search, path_match: prefix, reason: search box }
