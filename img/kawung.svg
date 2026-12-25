@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="124" height="124" viewBox="0 0 124 124">
+  <!-- Kawung: motif batik empat kelopak. Memudar ke atas supaya tidak mengganggu menu. -->
+  <defs>
+    <linearGradient id="f" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".55" stop-color="#fff" stop-opacity=".45"/><stop offset="1" stop-color="#fff"/></linearGradient>
+    <mask id="m"><rect width="124" height="124" fill="url(#f)"/></mask>
+    <g id="k">
+      <g fill="#8ea2d6" fill-opacity=".15">
+        <ellipse cx="15.5" cy="15.5" rx="18.5" ry="10" transform="rotate(45 15.5 15.5)"/>
+        <ellipse cx="46.5" cy="15.5" rx="18.5" ry="10" transform="rotate(-45 46.5 15.5)"/>
+        <ellipse cx="15.5" cy="46.5" rx="18.5" ry="10" transform="rotate(-45 15.5 46.5)"/>
+        <ellipse cx="46.5" cy="46.5" rx="18.5" ry="10" transform="rotate(45 46.5 46.5)"/>
+      </g>
+      <g fill="none" stroke="#8ea2d6" stroke-opacity=".28" stroke-linecap="round">
+        <path d="m10.500 10.500 10 10M51.500 10.500l-10 10M10.500 51.500l10-10M51.500 51.500l-10-10"/>
+      </g>
+      <circle cx="31" cy="31" r="1.800" fill="#d9a066" fill-opacity=".5"/>
+    </g>
+  </defs>
+  <g mask="url(#m)"><use xlink:href="#k"/><use xlink:href="#k" x="62"/><use xlink:href="#k" y="62"/><use xlink:href="#k" x="62" y="62"/></g>
+</svg>

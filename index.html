@@ -1,0 +1,513 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aerish WAF Community</title>
+<meta name="description" content="WAF gratis di server Anda sendiri, dengan panel berbahasa Indonesia. Pantau serangan dulu, blokir saat siap. Tanpa batas jumlah situs.">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="id_ID">
+<meta property="og:title" content="Aerish WAF: lihat siapa yang menyerang situs Anda">
+<meta property="og:description" content="WAF gratis di server Anda sendiri, dengan panel berbahasa Indonesia. Pantau dulu, blokir saat siap.">
+<meta property="og:image" content="https://lunarachema.github.io/aerish-waf/img/sosial.png">
+<meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="img/favicon.svg">
+<style>
+@font-face{font-family:Jakarta;font-weight:400;src:url(font/jakarta-400.woff2) format("woff2");font-display:swap}
+@font-face{font-family:Jakarta;font-weight:500;src:url(font/jakarta-500.woff2) format("woff2");font-display:swap}
+@font-face{font-family:Jakarta;font-weight:600;src:url(font/jakarta-600.woff2) format("woff2");font-display:swap}
+@font-face{font-family:Jakarta;font-weight:700;src:url(font/jakarta-700.woff2) format("woff2");font-display:swap}
+:root{color-scheme:light dark;
+--bg:light-dark(#fff,#14161a);--soft:light-dark(#f5f5f3,#1b1e24);--ink:light-dark(#1b1e25,#e7e9ed);--dim:light-dark(#565b66,#a9afbb);
+--line:light-dark(#dcd9d2,#343a45);--brand:light-dark(#2b4a8b,#a9c0f5);--navy:light-dark(#1b2a4e,#1a2747);
+--stop:light-dark(#b02a1e,#f59a91);--stopbg:light-dark(#fcebe8,#40231f);--go:light-dark(#1b7447,#72d29c);--gobg:light-dark(#e3f3ea,#1c3327);
+--warn:light-dark(#855300,#e9bd62);--mine:light-dark(#eef2fb,#1d2740);--tan:#e0ab74;
+--pane:#111c38;--rule:#2c3b66;--pale:#c5cfe6;--ok:#5f86e0;--log:#bf9a22;--bad:#d8443c}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth;scroll-padding-top:88px}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 Jakarta,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(56px,7vw,100px) max(5vw,20px)}
+.in{max-width:1160px;margin:auto}
+h1,h2,h3,p,ul,ol,dl,dd,figure{margin:0}
+h1{font-size:clamp(36px,4.6vw,56px);line-height:1.08;letter-spacing:-.025em;font-weight:700;text-wrap:balance}
+h2{font-size:clamp(28px,3.2vw,40px);line-height:1.15;letter-spacing:-.02em;font-weight:700;text-wrap:balance;max-width:24ch}
+h3{font-size:19px;line-height:1.35;font-weight:700}
+h2+p{margin-top:14px;max-width:62ch;color:var(--dim)}
+a{color:var(--brand);text-underline-offset:3px}
+:is(a,button,summary,.scroll):focus-visible{outline:3px solid var(--tan);outline-offset:3px;border-radius:6px}
+code,pre{font-family:ui-monospace,"SFMono-Regular",Menlo,Consolas,monospace;font-size:.88em}
+code{overflow-wrap:anywhere}
+img{max-width:100%;height:auto;display:block}
+button{font:600 15px Jakarta,system-ui,sans-serif;cursor:pointer}
+[hidden]{display:none!important}
+.soft{background:var(--soft)}
+.note{color:var(--dim);font-size:15px}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+
+.vh.lompat:focus{position:fixed;left:16px;top:12px;width:auto;height:auto;clip-path:none;z-index:9;background:#fff;color:#1b2a4e;padding:10px 16px;border-radius:8px}
+.atas{position:sticky;top:0;z-index:5;background:var(--navy);color:#fff;padding:0 max(5vw,20px);border-bottom:1px solid #ffffff1f}
+nav{display:flex;align-items:center;gap:0 28px;min-height:68px}
+nav a{color:#dfe5f3;text-decoration:none;font-weight:500;font-size:16px;padding:12px 0}
+nav a:not(.btn):hover{text-decoration:underline}
+nav .logo{display:flex;align-items:center;gap:10px;font-weight:700;font-size:19px;color:#fff;margin-right:auto}
+.btn{display:inline-flex;align-items:center;justify-content:center;min-height:50px;padding:0 24px;border-radius:8px;font-weight:600;text-decoration:none;background:#fff;color:#1b2a4e;border:1.5px solid #fff}
+.btn:hover{background:#e8edf8}
+.btn.alt{background:transparent;color:#fff;border-color:#8d9bc0}.btn.alt:hover{background:#2d4175}
+nav .btn.kecil{min-height:44px;padding:0 18px;color:#1b2a4e;font-weight:600}
+.act{display:flex;gap:12px;flex-wrap:wrap}
+.soon{margin-top:18px;color:var(--pale);font-size:15px}
+
+.top{background:var(--navy);color:#fff;position:relative;overflow:hidden}
+.top::before{content:"";position:absolute;inset:0;background:url(img/kawung.svg) 0 0/120px;opacity:.5;mask-image:linear-gradient(to left,#000,transparent 70%)}
+.top .in{position:relative}
+.top:not(.end){padding-top:clamp(28px,3.4vw,52px);padding-bottom:clamp(40px,4.5vw,64px)}
+.open{display:grid;grid-template-columns:minmax(0,9fr) minmax(0,11fr);gap:40px 56px;align-items:center;max-width:1240px}
+.lead{font-size:clamp(17px,1.45vw,19px);line-height:1.55;color:#dfe5f3;margin:20px 0 26px}
+.yakin{list-style:none;padding:0;margin-top:26px;font-size:16px;color:#eef2fb}
+.yakin li{position:relative;padding:4px 0 4px 28px}
+.yakin li::before{content:"";position:absolute;left:3px;top:10px;width:13px;height:7px;border:solid var(--tan);border-width:0 0 2.5px 2.5px;transform:rotate(-45deg)}
+
+.sim{background:var(--pane);border:1px solid #3a4a78;border-radius:14px;overflow:hidden;color:#eef2fb;box-shadow:0 18px 50px #0005}
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 16px;border-bottom:1px solid var(--rule)}
+.bar b{font-weight:600}
+.chip{font-size:14px;font-weight:600;color:#1b2a4e;background:var(--tan);padding:1px 10px;border-radius:99px}
+.ctl{margin-left:auto;display:flex;gap:8px}
+.seg{display:flex;border:1px solid #5a6a99;border-radius:8px;overflow:hidden}
+.seg button,.ctl>button{min-height:44px;padding:0 14px;border:0;background:transparent;color:#dfe5f3}
+.seg button[aria-pressed=true]{background:#eef2fb;color:#1b2a4e}
+.ctl>button{border:1px solid #5a6a99;border-radius:8px;min-width:70px}
+.seg button:not([aria-pressed=true]):hover,.ctl>button:hover{background:#2d4175}
+.try{padding:10px 16px 12px}
+.try p{font-weight:600;font-size:16px}
+.try div{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.try button{min-height:44px;padding:0 14px;border-radius:8px;border:1px solid var(--tan);background:#22305c;color:#fff}
+.try button:hover{background:#33467c}.try button:active{transform:translateY(1px)}
+.gate{position:relative;height:158px;border-block:1px solid var(--rule)}
+.gate canvas{position:absolute;inset:0;width:100%;height:100%}
+.gate span{position:absolute;top:8px;font-size:14px;color:var(--pale)}
+.gate span:nth-of-type(1){left:16px}.gate span:nth-of-type(2){right:16px}
+.sim output{display:block;padding:10px 16px;min-height:46px;font-size:15px;font-weight:500;background:#17254b;border-bottom:1px solid var(--rule)}
+.sim output.b{background:#4a2027;color:#ffd5cf}.sim output.m{background:#40351a;color:#f9e2ab}.sim output.a{background:#1d3340;color:#c5ecd8}
+.nums{display:grid;grid-template-columns:minmax(0,6fr) minmax(0,5fr);gap:16px;padding:12px 16px;border-bottom:1px solid var(--rule);align-items:end}
+.tot{display:grid;grid-template-columns:repeat(3,auto);gap:12px;justify-content:space-between}
+.tot dt{font-size:14px;font-weight:500;color:var(--pale)}
+.tot dd{font-size:26px;line-height:1.15;font-weight:700;font-variant-numeric:tabular-nums}
+.tot dt::before{content:"";display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:7px;background:var(--c)}
+.cap{font-size:13px;line-height:1.4;color:var(--pale);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#plot{display:block;width:100%;height:38px;margin-top:2px;touch-action:pan-y}
+.feed{list-style:none;margin:0;padding:4px 16px;height:170px;overflow:hidden}
+.feed li{display:grid;grid-template-columns:62px minmax(0,1fr) 112px;gap:2px 12px;align-items:center;height:40px;border-bottom:1px solid #223056;font-size:15px}
+.feed time{color:var(--pale);font-size:14px;font-variant-numeric:tabular-nums}.feed .ip{display:none}
+.feed .w{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.feed .w code{color:var(--pale);margin-left:8px}
+.feed .r{justify-self:end;font-size:14px;font-weight:600;padding:0 10px;border-radius:99px;white-space:nowrap}
+.r.b{background:#4a2027;color:#ffb3aa}.r.m{background:#40351a;color:#f3cf78}.r.a{background:#1d3340;color:#a9dcc4}
+.feed .me{background:#22305c;margin:0 -8px;padding:0 8px;border-radius:6px}
+.go .feed li:first-child{animation:in .28s ease-out}
+@keyframes in{from{opacity:0;transform:translateY(-10px)}}
+
+.proof{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:36px 64px;align-items:start}
+.big{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;margin-top:26px}
+.big b{display:block;font-size:clamp(32px,3.3vw,42px);line-height:1.1;letter-spacing:-.03em;font-weight:700;white-space:nowrap}
+.pakai{margin-top:28px;padding-top:20px;border-top:1px solid var(--line);font-weight:500;max-width:44ch}
+.req{list-style:none;padding:0;border-top:1px solid var(--line)}
+.req li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 20px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line)}
+.req b{font-weight:600}.req code{grid-row:2;color:var(--dim)}
+.tag{grid-row:1/3;grid-column:2;font-size:15px;font-weight:600;padding:3px 12px;border-radius:99px}
+.no{color:var(--stop);background:var(--stopbg)}.yes{color:var(--go);background:var(--gobg)}
+
+.tur{display:grid;gap:16px;margin-top:36px}
+.tur h3{font-size:20px}.tur .t p{margin-top:4px;color:var(--dim);font-size:16px}
+.tur button{all:unset;cursor:default;display:block}
+.tur figure{border-radius:14px;padding:clamp(14px,2.4vw,30px);display:grid;place-items:center;background:var(--navy) url(img/kawung.svg) 0 0/120px;margin-bottom:28px}
+.tur img{border-radius:8px;box-shadow:0 10px 34px #0006;width:auto;max-height:560px}
+.tur picture{display:contents}
+@media(min-width:901px){.tur.on{grid-template-columns:minmax(0,4fr) minmax(0,8fr);grid-template-rows:repeat(4,auto) 1fr;gap:6px 36px}
+.on .t{grid-column:1;padding:16px 18px;border-radius:12px;position:relative}
+.on .t:hover{background:light-dark(#eceae4,#242832)}
+.on .t.kini{background:var(--bg);box-shadow:0 0 0 1px var(--line)}
+.on button{cursor:pointer}.on button::after{content:"";position:absolute;inset:0;border-radius:12px}
+.on button:focus-visible{outline:0}.on button:focus-visible::after{outline:3px solid var(--tan);outline-offset:2px}
+.on .t.kini h3{color:var(--brand)}
+.on figure{grid-column:2;grid-row:1/6;margin:0;height:560px}.on figure:not(.kini){display:none}
+.on figure img{max-height:500px}}
+
+.nik{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:24px 56px;align-items:center;margin-top:36px;padding:clamp(22px,3vw,38px);border-radius:14px;background:var(--mine)}
+.nik h3{font-size:24px;letter-spacing:-.01em}.nik p{margin-top:8px;color:var(--dim)}
+.nik dl div{display:grid;grid-template-columns:56px minmax(0,1fr);gap:14px;padding:11px 0;border-bottom:1px solid var(--line);align-items:baseline}.nik dl div:last-child{border:0}
+.nik dt{font-weight:600}.nik dd{display:flex;flex-wrap:wrap;gap:2px 20px}
+.nik code{font-size:16px}.nik code:first-child{color:var(--stop);text-decoration:line-through;text-decoration-thickness:1px}.nik code+code{color:var(--go);font-weight:600}
+.feat{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:40px 64px;margin-top:48px}
+.feat h3{font-size:21px;padding-bottom:12px;border-bottom:2px solid var(--ink)}
+.feat ul{list-style:none;padding:0}.feat li{padding:11px 0;border-bottom:1px solid var(--line);color:var(--dim)}.feat li b{color:var(--ink);font-weight:600}
+
+.inst{background:var(--navy);color:#fff}
+.inst h2+p{color:#dfe5f3}.inst a{color:#fff}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:36px 64px;align-items:start}
+.two,.soft .two{margin-top:34px}
+.code{position:relative;background:#0f1830;border:1px solid #3a4a78;border-radius:10px;overflow:hidden}
+pre{margin:0;padding:22px 20px;overflow-x:auto;font-size:15px;line-height:1.75;color:#e8edf8}
+pre.out{border-top:1px solid #3a4a78;color:#b4c0dc;font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere}
+.copy{position:absolute;right:10px;top:10px;min-height:44px;padding:0 16px;border-radius:8px;border:1px solid #5a6a99;background:#1b2a4e;color:#fff}
+.copy:hover{background:#2d4175}
+pre#cmd{padding-top:64px}
+.steps{padding:0;list-style:none;counter-reset:s}
+.steps li{counter-increment:s;position:relative;padding:0 0 26px 50px}
+.steps li::before{content:counter(s);position:absolute;left:0;top:0;width:32px;height:32px;border-radius:50%;border:1.5px solid var(--tan);display:grid;place-items:center;font-weight:700;font-size:15px}
+.steps p{color:#dfe5f3;font-size:16px;margin-top:2px}
+.wait{border:1px solid var(--tan);border-radius:8px;padding:10px 16px;margin-top:22px;max-width:max-content;font-size:16px}
+.need{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:20px 32px;margin-top:40px;padding-top:24px;border-top:1px solid #3a4a78}
+.need dt{font-weight:600}.need dd{color:#dfe5f3;font-size:16px}
+.kaki{margin-top:26px;color:#dfe5f3;font-size:16px;max-width:76ch}
+
+.pick{display:flex;flex-wrap:wrap;gap:8px;margin-top:28px}
+.pick button,.semua{min-height:44px;padding:0 16px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+.pick button:hover,.semua:hover{border-color:var(--brand)}
+.pick button[aria-pressed=true]{background:var(--brand);border-color:var(--brand);color:var(--bg)}
+.semua{margin-top:18px;border-color:var(--brand);color:var(--brand)}
+.ringkas tbody tr:not(.k){display:none}
+.faq details{margin:0;border-bottom:1px solid var(--line)}.faq{border-top:1px solid var(--line)}
+.faq summary{font-size:18px;padding:16px 36px 16px 0;list-style:none;position:relative}.faq summary::-webkit-details-marker{display:none}
+.faq summary::after{content:"";position:absolute;right:6px;top:24px;width:9px;height:9px;border:solid var(--brand);border-width:0 2.5px 2.5px 0;transform:rotate(45deg)}
+.faq [open] summary::after{transform:translateY(5px) rotate(-135deg)}
+.faq p{color:var(--dim);padding:0 36px 20px 0;max-width:68ch}
+.tj{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,8fr);gap:28px 64px;align-items:start}
+.end .act{margin-top:26px}.end h2+p{color:#dfe5f3}
+.end+footer{border:0}
+.scroll{overflow-x:auto;margin-top:18px}
+table{border-collapse:collapse;width:100%;min-width:1040px;font-size:15px;line-height:1.42;table-layout:fixed}
+th,td{text-align:left;padding:12px 14px;border-bottom:1px solid var(--line);vertical-align:top;overflow-wrap:break-word}
+thead th{font-weight:700;border-bottom:2px solid var(--ink)}
+tbody th[scope=row]{font-weight:500;color:var(--dim);padding-left:0}
+thead th:nth-child(2){color:var(--brand)}
+.grp th{padding:30px 0 8px;font-size:17px;font-weight:700}
+.grp th,.grp td{border-bottom-color:var(--ink)}
+tr>:nth-child(2):not([colspan]){background:var(--mine);font-weight:600}
+.y::before,.p::before{display:inline-block;width:1.25em;font-weight:700}
+.y::before{content:"✓";color:var(--go)}.p::before{content:"±";color:var(--warn)}
+.u{color:var(--dim);font-style:italic}
+.duo table{min-width:0}
+.duo.c3 :is(th,td):is(:nth-child(4),:nth-child(5),:nth-child(6)),.duo.c4 :is(th,td):is(:nth-child(3),:nth-child(5),:nth-child(6)),.duo.c5 :is(th,td):is(:nth-child(3),:nth-child(4),:nth-child(6)),.duo.c6 :is(th,td):is(:nth-child(3),:nth-child(4),:nth-child(5)){display:none}
+.legend{margin-top:16px}
+.fit{margin-top:44px;border-top:1px solid var(--line)}
+.fit div{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,7fr);gap:4px 44px;padding:16px 0;border-bottom:1px solid var(--line)}
+.fit dt{font-weight:700}.fit dd{color:var(--dim)}
+h3.mid{font-size:24px;margin-top:64px;letter-spacing:-.01em}
+details{margin-top:32px}summary{cursor:pointer;font-weight:600;min-height:44px;padding:9px 0}
+details li{margin-top:8px}details ul{padding-left:20px;font-size:16px}
+.plain{padding-left:20px;margin-top:22px}.plain li{margin-top:12px}
+footer{padding:34px max(5vw,20px);color:var(--dim);font-size:15px;border-top:1px solid var(--line)}
+footer .in{display:flex;flex-wrap:wrap;gap:8px 28px}
+footer p{margin-right:auto;max-width:62ch}
+@media(max-width:1000px){.open,.proof,.nik,.tj{grid-template-columns:minmax(0,1fr)}.need{grid-template-columns:repeat(2,minmax(0,1fr))}nav a:not(.logo):not(.btn){display:none}}
+@media(max-width:900px){.two,.feat{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){nav{min-height:60px}.chip{order:3}.bar,.try,.nums,.sim output,.feed{padding-left:14px;padding-right:14px}
+.ctl{margin-left:auto}.ctl>button{min-width:62px;padding:0 10px}.bar{gap:8px}
+.gate{height:140px}.nums{grid-template-columns:minmax(0,1fr)}.feed{height:128px}.feed li{grid-template-columns:minmax(0,1fr) auto}.feed time{display:none}
+.tur img{max-height:none;width:100%}.tur img{max-width:340px}.act .btn{padding:0 18px}
+.big b{font-size:32px}.nik dd{gap:0 16px}.nik code{font-size:15px}.fit div{grid-template-columns:minmax(0,1fr);gap:2px}
+.duo table{font-size:14px}.duo :is(th,td){padding:10px 8px}.duo tbody th[scope=row],.duo .grp th{padding-left:0}.duo .grp th{white-space:nowrap;font-size:16px;padding-right:0}}
+@media(max-width:420px){.bar b{width:100%}.ctl{width:100%;margin:0}.seg,.seg button{flex:1}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.go .feed li:first-child{animation:none}}
+</style>
+</head>
+<body>
+<a class="vh lompat" href="#isi">Langsung ke isi</a>
+<header class="atas"><nav class="in" aria-label="Utama">
+  <a class="logo" href="#"><img src="img/logo.svg" width="32" height="32" alt="">Aerish WAF</a>
+  <a href="#cara">Cara kerja</a><a href="#fitur">Fitur</a><a href="#banding">Perbandingan</a><a href="#tanya">Tanya jawab</a>
+  <a class="btn kecil" href="#pasang">Cara pasang</a>
+</nav></header>
+<main id="isi">
+<section class="band top"><div class="in open">
+  <div class="kata">
+    <h1>Lihat siapa yang menyerang situs Anda. Blokir saat Anda siap.</h1>
+    <p class="lead">Aerish WAF berdiri di depan situs Anda dan memeriksa setiap permintaan sebelum sampai ke aplikasi. Dipasang di server Anda sendiri, kodenya terbuka, dan panelnya berbahasa Indonesia.</p>
+    <div class="act"><a class="btn" href="#pasang">Lihat cara pasang</a><a class="btn alt" href="#cara">Lihat panelnya</a></div>
+    <ul class="yakin"><li>Situs baru hanya dipantau, tidak ada yang langsung diblokir</li><li>Aplikasi Anda tidak perlu diubah</li><li>Gratis, tanpa batas jumlah situs</li></ul>
+  </div>
+
+  <section class="sim" id="sim" aria-label="Simulasi lalu lintas">
+    <div class="bar"><b>toko.example</b><span class="chip">Simulasi, data tiruan</span>
+      <div class="ctl"><div class="seg" role="group" aria-label="Mode situs"><button type="button" id="m-pantau" aria-pressed="false">Pantau</button><button type="button" id="m-blokir" aria-pressed="true">Blokir</button></div><button type="button" id="jeda">Jeda</button></div></div>
+    <div class="try" id="coba"><p>Coba kirim ke toko ini:</p><div id="kirim"></div></div>
+    <div class="gate"><canvas id="gate" role="img" aria-label="Titik permintaan bergerak dari internet ke gerbang WAF. Serangan berhenti di gerbang, sisanya diteruskan ke aplikasi."></canvas><span>Internet</span><span>Aplikasi Anda</span></div>
+    <output id="hasil" aria-live="polite">Pilih salah satu di atas. Tidak ada yang benar-benar dikirim.</output>
+    <div class="nums">
+      <dl class="tot"><div style="--c:var(--ok)"><dt>Lolos</dt><dd id="n-a">0</dd></div><div style="--c:var(--bad)"><dt>Diblokir</dt><dd id="n-b">0</dd></div><div style="--c:var(--log)"><dt>Dicatat</dt><dd id="n-m">0</dd></div></dl>
+      <div class="kurva"><p class="cap" id="cap">Permintaan per detik</p>
+      <svg id="plot" role="img" aria-label="Grafik batang permintaan per detik selama 40 detik terakhir, dibagi menjadi lolos, dicatat, dan diblokir. Data tiruan."></svg></div>
+    </div>
+    <ul class="feed" id="feed" aria-label="Kejadian terbaru, data tiruan"></ul>
+    <noscript><p style="padding:0 18px 18px">Simulasi ini memerlukan JavaScript.</p></noscript>
+  </section>
+</div></section>
+
+<section class="band"><div class="in proof">
+  <div><h2>Serangan berhenti, pengunjung lewat</h2>
+    <div class="big"><p><b>39 dari 39</b>serangan diblokir</p><p><b>16 dari 16</b>permintaan wajar diloloskan</p></div>
+    <p class="pakai">Kami memakainya sendiri. Aerish WAF menjaga lima alamat situs publik kami dalam mode Blokir.</p></div>
+  <div><ul class="req">
+    <li><b>Mencuri isi database</b><code>/products?id=1 UNION SELECT username,password…</code><span class="tag no">Diblokir</span></li>
+    <li><b>Menyisipkan skrip</b><code>/search?q=&lt;script&gt;alert(document.cookie)&lt;/script&gt;</code><span class="tag no">Diblokir</span></li>
+    <li><b>Mengambil berkas server</b><code>/download?file=../../../../etc/passwd</code><span class="tag no">Diblokir</span></li>
+    <li><b>Mencari kunci rahasia</b><code>/.env</code><span class="tag no">Diblokir</span></li>
+    <li><b>Komentar yang menyebut kata SQL</b><code>The workers union was strong…</code><span class="tag yes">Lewat</span></li>
+    <li><b>Halaman yang namanya mirip</b><code>/environment</code><span class="tag yes">Lewat</span></li>
+  </ul>
+  <p class="note" style="margin-top:18px">Uji kami sendiri di pemasangan Docker, 25 Desember 2026, tingkat Standar, mode Blokir. Kata sandi yang isinya persis potongan serangan, seperti <code>' OR 1=1--</code>, ikut ditolak. Skrip ujinya ikut di repo supaya Anda bisa mengulanginya. Hasil ini bukan jaminan untuk semua serangan.</p></div>
+</div></section>
+
+<section class="band soft" id="cara"><div class="in">
+  <h2>Dari memantau sampai berani memblokir</h2>
+  <p>Ini Console yang sebenarnya, diisi data contoh.</p>
+  <div class="tur" id="tur">
+    <div class="t"><h3><button type="button" aria-controls="g1">Lihat dulu siapa yang datang</button></h3><p>Situs baru berada di mode Pantau. Serangan dicatat, pengunjung tidak terganggu, dan Anda melihat polanya di satu halaman.</p></div>
+    <figure id="g1"><picture><source media="(max-width:600px)" srcset="img/ringkasan-hp.webp" width="780" height="1214"><img src="img/ringkasan.webp" width="1600" height="1000" loading="lazy" alt="Halaman Ringkasan: sekitar 38 ribu permintaan diperiksa, 800 serangan diblokir, 187 diteruskan karena situsnya masih dipantau, dan grafik serangan per jam."></picture></figure>
+    <div class="t"><h3><button type="button" aria-controls="g2">Pahami tanpa hafal istilah</button></h3><p>Setiap kejadian dijelaskan dengan bahasa biasa: apa yang ditemukan, seberapa sering aturannya keliru, dan apa saran kami.</p></div>
+    <figure id="g2"><picture><source media="(max-width:600px)" srcset="img/rinci-hp.webp" width="780" height="960"><img src="img/rinci.webp" width="1160" height="1140" loading="lazy" alt="Rincian satu kejadian: skrip di sebuah isian, tingkat bahaya Kritis, penjelasan singkat, saran, serta tombol Ini keliru dan Blokir alamat ini."></picture></figure>
+    <div class="t"><h3><button type="button" aria-controls="g3">Luruskan yang keliru</button></h3><p>Tekan “Ini keliru”, lalu loloskan satu isian di satu halaman saja, dengan batas waktu. Bagian lain situs tetap terlindungi.</p></div>
+    <figure id="g3"><picture><source media="(max-width:600px)" srcset="img/keliru-hp.webp" width="708" height="850"><img src="img/keliru.webp" width="1360" height="968" loading="lazy" alt="Jendela Keliru diblokir: pilih aturan yang diam, cakupannya hanya isian ini di halaman ini, berlaku 30 hari, dengan alasan."></picture></figure>
+    <div class="t"><h3><button type="button" aria-controls="g4">Nyalakan Blokir, lalu buktikan</button></h3><p>Satu tombol mengirim 12 serangan contoh dan 6 kunjungan biasa ke situs Anda, lalu menunjukkan hasilnya satu per satu.</p></div>
+    <figure id="g4"><picture><source media="(max-width:600px)" srcset="img/uji-hp.webp" width="716" height="1020"><img src="img/uji.webp" width="1100" height="1167" loading="lazy" alt="Hasil uji perlindungan: 18 dari 18 uji berjalan sesuai harapan, dengan daftar serangan yang diblokir."></picture></figure>
+  </div>
+</div></section>
+
+<section class="band" id="fitur"><div class="in">
+  <h2>Yang Anda dapat</h2>
+  <p>Semuanya gratis selama masa pengembangan. Tidak ada fitur yang dikunci.</p>
+  <div class="nik">
+    <div><h3>NIK yang bocor bisa disamarkan</h3><p>Kalau aplikasi tidak sengaja menampilkan NIK, kartu kredit, nomor telepon, atau email, WAF bisa mencatat, menyamarkan, atau memblokir jawabannya sebelum sampai ke pengunjung.</p></div>
+    <dl aria-label="Contoh penyamaran, data tiruan"><div><dt>NIK</dt><dd><code>3173054508900000</code><code>317305********00</code></dd></div><div><dt>Kartu</dt><dd><code>4111 1111 1111 1111</code><code>**** **** **** 1111</code></dd></div><div><dt>Email</dt><dd><code>budi@toko.example</code><code>b***@toko.example</code></dd></div></dl>
+  </div>
+  <div class="feat">
+    <div><h3>Menahan serangan</h3><ul>
+      <li><b>Injeksi SQL, XSS, dan lainnya</b> dikenali dengan OWASP CRS 4.25.3 LTS.</li>
+      <li><b>Percobaan masuk dan OTP</b> dibatasi. Penyerang berulang diblokir sementara.</li>
+      <li><b>Bot</b> disaring dengan pemeriksaan browser.</li>
+      <li><b>Negara, VPN, Tor, dan IP</b> diatur per situs, untuk IPv4 dan IPv6.</li>
+      <li><b>Berkas yang menyamar</b> sebagai foto atau PDF dicatat atau ditolak.</li></ul></div>
+    <div><h3>Mudah dirawat</h3><ul>
+      <li><b>HTTPS otomatis</b> dari Let's Encrypt, atau pakai sertifikat Anda.</li>
+      <li><b>Pembaruan yang bisa mundur.</b> Kalau versi baru gagal, versi lama dipasang kembali.</li>
+      <li><b>Bisa di belakang Cloudflare.</b> Alamat asli pengunjung tetap terbaca.</li>
+      <li><b>Catatan serangan</b> dihapus otomatis setelah 90 hari. Isi formulir dan cookie tidak pernah disimpan.</li></ul></div>
+    <div><h3>Siap untuk tim</h3><ul>
+      <li><b>Tiga peran</b>, verifikasi 2 langkah, dan persetujuan orang kedua.</li>
+      <li><b>OIDC dan LDAP</b> untuk masuk dengan akun kantor.</li>
+      <li><b>Kabar</b> lewat email, Telegram, Slack, Discord, Teams, atau webhook.</li>
+      <li><b>Jejak audit</b>, log ke SIEM, dan metrik Prometheus.</li></ul></div>
+    <div><h3>Untuk API dan Kubernetes</h3><ul>
+      <li><b>Berkas OpenAPI</b> dipakai untuk memeriksa alamat, metode, parameter, dan isi JSON.</li>
+      <li><b>Beberapa server tujuan</b> untuk satu situs.</li>
+      <li><b>Ingress controller</b> dengan Gateway API, gRPC, dan canary. Image-nya masih Anda bangun sendiri.</li></ul></div>
+  </div>
+</div></section>
+
+<section class="band inst" id="pasang"><div class="in">
+  <h2>Tiga perintah untuk memasang</h2>
+  <p>Pasang di satu server, tambahkan satu situs, lalu arahkan DNS-nya. Situs itu mulai di mode Pantau.</p>
+  <div class="two">
+    <div class="code"><pre id="cmd" tabindex="0">git clone https://github.com/lunarachema/aerish-waf.git
+cd aerish-waf/deployment/server
+./aerish install</pre><button class="copy" id="copy" type="button">Salin</button><pre class="out">Memeriksa server
+  [ok]    Docker dan Docker Compose tersedia
+  [ok]    Port yang diperlukan kosong
+Menyiapkan program (pertama kali bisa beberapa menit)
+
+Aerish WAF berjalan.
+  Console : http://127.0.0.1:4000
+  Masuk   : pengguna admin, kata sandi sekali pakai …</pre></div>
+    <ol class="steps">
+      <li><h3>Tambahkan situs</h3><p>Isi domain dan alamat aplikasinya, lalu jalankan uji perlindungan dari halaman situs.</p></li>
+      <li><h3>Arahkan DNS</h3><p>Belum ada pengunjung yang diblokir. Anda baru melihat catatannya.</p></li>
+      <li><h3>Nyalakan Blokir</h3><p>Setelah beberapa hari catatannya terlihat wajar. Ada masalah? Kembalikan ke Pantau dari halaman yang sama.</p></li>
+    </ol>
+  </div>
+  <dl class="need" id="siapkan">
+    <div><dt>Server</dt><dd>Linux 64-bit, RAM 2 GB, disk kosong 10 GB</dd></div>
+    <div><dt>Program</dt><dd>Docker dengan Compose v2</dd></div>
+    <div><dt>Port</dt><dd>80 dan 443 kosong dan terbuka</dd></div>
+    <div><dt>Domain</dt><dd>Akses untuk mengubah DNS</dd></div>
+  </dl>
+  <p class="kaki">Console hanya terbuka dari server itu sendiri dan dibuka lewat SSH. Grafik lalu lintas perlu RAM 3 GB. <a href="https://github.com/lunarachema/aerish-waf/blob/main/deployment/server/README.md">Panduan lengkap</a> &nbsp; <a href="https://github.com/lunarachema/aerish-waf/blob/main/docs/kebutuhan.md">Rencana hari pertama</a></p>
+</div></section>
+
+<section class="band soft" id="banding"><div class="in">
+  <h2>Dibanding WAF gratis lain</h2>
+  <p>Yang dibandingkan adalah versi gratisnya, menurut situs, dokumentasi, dan repo resmi per 24 Desember 2026. Kami pembuat Aerish WAF, jadi periksa lagi hal yang penting bagi Anda.</p>
+  <div class="pick" id="pick" role="group" aria-label="Bandingkan Aerish WAF dengan" hidden></div>
+  <div class="scroll" id="tabel" tabindex="0" role="region" aria-label="Tabel perbandingan"><table>
+<thead><tr><th scope="col"><span class="vh">Hal</span></th><th scope="col">Aerish WAF</th><th scope="col">SafeLine Personal</th><th scope="col">BunkerWeb</th><th scope="col">open-appsec Community</th><th scope="col">CrowdSec</th></tr></thead>
+<tbody>
+<tr class="grp"><th scope="rowgroup">Proyek</th><td></td><td></td><td></td><td></td><td></td></tr>
+<tr><th scope="row">Lisensi</th><td>AGPL-3.0</td><td>GPL-3.0. Kode mesin deteksinya tidak ditemukan di repo</td><td>AGPL-3.0, fitur PRO terpisah</td><td>Apache-2.0</td><td>MIT</td></tr>
+<tr><th scope="row">Bintang GitHub</th><td><span class="p">Baru dibuka</span></td><td>23.712</td><td>11.442</td><td>1.782</td><td>16.305</td></tr>
+<tr class="k"><th scope="row">Rilis terakhir</th><td><span class="p">Kode 0.1.0-rc.1</span></td><td>9.4.7, 23 Nov 2026</td><td>1.6.20, 10 Des 2026</td><td>1.1.38, 7 Des 2026</td><td>1.8.3, 7 Des 2026</td></tr>
+<tr><th scope="row">Edisi berbayar</th><td>Belum ada, semua masih gratis</td><td>Lite 10 dolar, Pro 100 dolar per bulan</td><td>PRO, menurut jumlah layanan</td><td>Check Point WAF</td><td>Console Premium, per mesin</td></tr>
+<tr class="grp"><th scope="rowgroup">Perlindungan</th><td></td><td></td><td></td><td></td><td></td></tr>
+<tr><th scope="row">Cara mendeteksi</th><td>OWASP CRS, libinjection, aturan sendiri</td><td>Analisis semantik</td><td>ModSecurity dan OWASP CRS</td><td>Machine learning, dua model</td><td>Aturan sendiri, OWASP CRS bisa ditambahkan</td></tr>
+<tr class="k"><th scope="row">Memantau dulu tanpa memblokir</th><td><span class="y">Ya, bawaan untuk situs baru</span></td><td><span class="u">Tidak ditemukan</span></td><td><span class="y">Ya</span></td><td><span class="y">Ya</span></td><td><span class="y">Ya</span></td></tr>
+<tr><th scope="row">Batas permintaan</th><td><span class="y">Ya</span></td><td><span class="y">Ya</span></td><td><span class="y">Ya</span></td><td><span class="p">Satu aturan</span></td><td><span class="y">Ya</span></td></tr>
+<tr><th scope="row">Pemeriksaan browser atau bot</th><td><span class="y">Ya</span></td><td><span class="p">Ada, edisinya tidak disebut</span></td><td><span class="y">Ya</span></td><td><span class="p">Berbayar</span></td><td><span class="y">Ya</span></td></tr>
+<tr class="k"><th scope="row">Blokir negara</th><td><span class="y">Ya, IPv4 dan IPv6</span></td><td><span class="p">Berbayar (Lite)</span></td><td><span class="y">Ya</span></td><td><span class="p">Lewat aturan pengecualian di panel SaaS</span></td><td><span class="y">Ya, lewat aturan yang ditulis sendiri</span></td></tr>
+<tr class="k"><th scope="row">Pembatasan dengan OpenAPI</th><td><span class="y">Ya, sampai parameter dan isi JSON</span></td><td><span class="u">Tidak ditemukan</span></td><td><span class="p">Berbayar (PRO)</span></td><td><span class="p">Berbayar</span></td><td><span class="y">Ya, sampai parameter dan isi</span></td></tr>
+<tr class="k"><th scope="row">Data pribadi di jawaban situs</th><td><span class="y">NIK, kartu, telepon, email</span></td><td><span class="u">Tidak ditemukan</span></td><td><span class="u">Tidak ditemukan</span></td><td><span class="p">Pola regex buatan sendiri</span></td><td><span class="u">Tidak ditemukan</span></td></tr>
+<tr class="grp"><th scope="rowgroup">Pemasangan</th><td></td><td></td><td></td><td></td><td></td></tr>
+<tr><th scope="row">Bentuk</th><td>Reverse proxy</td><td>Reverse proxy</td><td>Reverse proxy</td><td>Tambahan untuk NGINX, Envoy, Kong, dan lainnya</td><td>Mesin terpisah dan penghubung di web server</td></tr>
+<tr class="k"><th scope="row">Kebutuhan server</th><td>RAM 2 GB, disk 10 GB</td><td>1 CPU, RAM 1 GB, disk 5 GB</td><td>Disarankan minimal 2 vCPU, RAM 8 GB</td><td><span class="u">Tidak ditemukan</span></td><td>1 CPU, RAM bebas 100 MB, disk 1 GB, di luar web server</td></tr>
+<tr class="k"><th scope="row">Batas jumlah situs</th><td><span class="y">Tidak ada</span></td><td><span class="p">10 aplikasi</span></td><td><span class="u">Tidak ditemukan</span></td><td><span class="u">Tidak ditemukan</span></td><td><span class="u">Tidak ditemukan</span></td></tr>
+<tr><th scope="row">Server ARM64</th><td><span class="y">Ya, sudah diuji</span></td><td><span class="p">Perlu lisensi Pro</span></td><td><span class="y">Ya</span></td><td><span class="p">Tidak ditemukan. Image terbarunya hanya amd64</span></td><td><span class="y">Ya</span></td></tr>
+<tr class="k"><th scope="row">Server x86_64</th><td><span class="p">Mesin sudah berjalan, pemasang belum dicoba</span></td><td><span class="y">Ya</span></td><td><span class="y">Ya</span></td><td><span class="y">Ya</span></td><td><span class="y">Ya</span></td></tr>
+<tr><th scope="row">Kubernetes</th><td><span class="p">Ya, image dibangun sendiri</span></td><td><span class="y">Plugin untuk Ingress-NGINX</span></td><td><span class="y">Ya</span></td><td><span class="y">Ya</span></td><td><span class="y">Ya</span></td></tr>
+<tr class="k"><th scope="row">Beberapa server tujuan</th><td><span class="y">Ya</span></td><td><span class="p">Berbayar (Pro)</span></td><td><span class="p">Berbayar (PRO)</span></td><td>Diatur di web server</td><td>Diatur di web server</td></tr>
+<tr class="grp"><th scope="rowgroup">Panel dan tim</th><td></td><td></td><td></td><td></td><td></td></tr>
+<tr><th scope="row">Panel web</th><td><span class="y">Di server sendiri</span></td><td><span class="y">Di server sendiri</span></td><td><span class="y">Di server sendiri</span></td><td>Layanan SaaS, atau berkas konfigurasi</td><td>Layanan CrowdSec, gratis 500 peringatan per bulan</td></tr>
+<tr class="k"><th scope="row">Bahasa panel</th><td><span class="y">Indonesia dan Inggris</span></td><td><span class="u">Tidak ditemukan</span></td><td>17 bahasa, belum ada Indonesia</td><td><span class="u">Tidak ditemukan</span></td><td><span class="u">Tidak ditemukan</span></td></tr>
+<tr><th scope="row">Verifikasi 2 langkah</th><td><span class="y">Ya</span></td><td><span class="y">Ya</span></td><td><span class="y">Ya</span></td><td><span class="p">Berbayar</span></td><td><span class="u">Tidak ditemukan</span></td></tr>
+<tr class="k"><th scope="row">Masuk dengan OIDC atau LDAP</th><td><span class="y">Ya</span></td><td><span class="u">Tidak ditemukan</span></td><td><span class="p">Berbayar (PRO)</span></td><td><span class="u">Tidak ditemukan</span></td><td><span class="u">Tidak ditemukan</span></td></tr>
+<tr><th scope="row">Metrik Prometheus</th><td><span class="y">Ya</span></td><td><span class="u">Tidak ditemukan</span></td><td><span class="p">Berbayar (PRO)</span></td><td><span class="p">Beta, perlu panel SaaS</span></td><td><span class="y">Ya</span></td></tr>
+</tbody></table></div>
+  <button class="semua" id="semua" type="button" aria-expanded="false" aria-controls="tabel" hidden></button>
+  <p class="note legend"><span class="y">ada di versi gratis.</span> &nbsp; <span class="p">ada dengan batasan, atau berbayar.</span> &nbsp; <span class="u">Tidak ditemukan</span>: tidak ada di halaman resmi yang kami baca, belum tentu tidak ada di produknya.</p>
+  <p class="note" style="margin-top:12px;max-width:80ch">Tingkat deteksi antar produk tidak kami adu. SafeLine menerbitkan hasil uji sendiri di repo mereka, dengan contoh yang berbeda, jadi angkanya tidak bisa disandingkan dengan angka kami.</p>
+  <details><summary>Kapan produk lain lebih cocok</summary>
+  <dl class="fit">
+    <div><dt>Aerish WAF</dt><dd>Tim Anda bekerja dalam bahasa Indonesia, punya banyak situs, perlu menyamarkan NIK, atau perlu OIDC dan LDAP yang saat ini gratis.</dd></div>
+    <div><dt>SafeLine</dt><dd>Anda mau produk yang sudah banyak dipakai, servernya kecil, dan situsnya tidak lebih dari 10.</dd></div>
+    <div><dt>BunkerWeb</dt><dd>Anda perlu pilihan pengaturan yang sangat lengkap, dan servernya cukup besar.</dd></div>
+    <div><dt>open-appsec</dt><dd>Anda sudah memakai NGINX, Kong, atau Envoy, dan mau deteksi yang belajar dari lalu lintas situs sendiri.</dd></div>
+    <div><dt>CrowdSec</dt><dd>Anda tidak mau mengganti web server, dan mau memakai daftar penyerang yang dikumpulkan bersama.</dd></div>
+    <div><dt>Cloudflare atau layanan sejenis</dt><dd>Anda perlu menahan DDoS besar. Tidak satu pun WAF di tabel ini bisa menggantikannya. Aerish WAF bisa dipasang di belakangnya.</dd></div>
+  </dl>
+  </details>
+  <details><summary>Sumber, dicek 24 Desember 2026</summary><ul><li>SafeLine: <a href="https://waf.chaitin.com/price">harga dan edisi</a>, <a href="https://docs.waf.chaitin.com/en/GetStarted/Deploy">pemasangan</a>, <a href="https://docs.waf.chaitin.com/en/faq/home">tanya jawab</a>, <a href="https://github.com/chaitin/SafeLine">repo dan lisensi</a></li><li>BunkerWeb: <a href="https://docs.bunkerweb.io/1.6.20/features/">fitur, termasuk tanda PRO</a>, <a href="https://docs.bunkerweb.io/1.6.20/quickstart-guide/">kebutuhan server</a>, <a href="https://docs.bunkerweb.io/1.6.20/integrations/">pemasangan</a>, <a href="https://docs.bunkerweb.io/1.6.20/web-ui/">panel</a>, <a href="https://github.com/bunkerity/bunkerweb">repo dan lisensi</a></li><li>open-appsec: <a href="https://docs.openappsec.io/what-is-open-appsec">ringkasan edisi</a>, <a href="https://docs.openappsec.io/additional-security-engines/rate-limit">batas permintaan</a>, <a href="https://docs.openappsec.io/additional-security-engines/anti-bot">anti-bot</a>, <a href="https://docs.openappsec.io/additional-security-engines/api-schema-enforcement">OpenAPI</a>, <a href="https://docs.openappsec.io/additional-security-engines/data-loss-prevention-dlp-rules">data pribadi</a>, <a href="https://docs.openappsec.io/release-notes">catatan rilis</a>, <a href="https://docs.openappsec.io/setup-instructions/setup-multi-factor-authentication">verifikasi 2 langkah</a>, <a href="https://docs.openappsec.io/prometheus">Prometheus</a>, <a href="https://github.com/openappsec/openappsec">repo dan lisensi</a></li><li>CrowdSec: <a href="https://docs.crowdsec.net/docs/appsec/intro/">WAF</a>, <a href="https://docs.crowdsec.net/docs/appsec/crs/intro/">OWASP CRS</a>, <a href="https://docs.crowdsec.net/docs/appsec/bot_detection/intro/">pemeriksaan bot</a>, <a href="https://docs.crowdsec.net/docs/appsec/rate_limiting/">batas permintaan</a>, <a href="https://docs.crowdsec.net/docs/appsec/api_validation/">OpenAPI</a>, <a href="https://docs.crowdsec.net/docs/appsec/rules_examples/">blokir negara</a>, <a href="https://docs.crowdsec.net/docs/observability/prometheus/">Prometheus</a>, <a href="https://docs.crowdsec.net/u/getting_started/intro">kebutuhan server</a>, <a href="https://docs.crowdsec.net/u/console/premium_upgrade/features_overview/">batas Console gratis</a>, <a href="https://github.com/crowdsecurity/crowdsec">repo dan lisensi</a></li></ul></details>
+  <p style="margin-top:14px"><a href="https://github.com/lunarachema/aerish-waf/blob/main/docs/perbandingan.md">Perbandingan yang sama di repo</a></p>
+</div></section>
+
+<section class="band" id="tanya"><div class="in tj">
+  <div><h2>Yang biasanya ditanyakan</h2><p>Belum terjawab? Tanyakan di <a href="https://github.com/lunarachema/aerish-waf/issues">GitHub</a>.</p></div>
+  <div class="faq">
+    <details open><summary>Bagaimana kalau pelanggan saya ikut terblokir?</summary><p>Di mode Pantau tidak ada yang diblokir, jadi Anda bisa menemukan kekeliruan sebelum pelanggan mengalaminya. Setelah Blokir menyala, setiap penolakan punya nomor referensi. Cari nomor itu di Console, lalu tekan “Ini keliru”.</p></details>
+    <details><summary>Kalau tidak cocok, bagaimana mencopotnya?</summary><p>Arahkan DNS kembali ke server aplikasi, lalu jalankan <code>./aerish uninstall</code>. Aplikasi Anda tidak pernah diubah, dan data WAF tetap tersimpan sampai Anda menghapusnya sendiri.</p></details>
+    <details><summary>Kalau server WAF mati, apakah situs saya ikut mati?</summary><p>Ya. Semua kunjungan lewat server itu, dan belum ada server cadangan otomatis. Untuk pemulihan cepat, arahkan DNS langsung ke aplikasi. Mulailah dari situs yang paling tidak kritis.</p></details>
+    <details><summary>Sudah pakai Cloudflare. Masih perlu?</summary><p>Keduanya bisa dipakai bersama. Cloudflare menahan DDoS besar di luar, Aerish WAF memeriksa isi permintaan di server Anda. Alamat asli pengunjung tetap terbaca dengan satu pengaturan.</p></details>
+    <details><summary>Apakah data pengunjung keluar dari server saya?</summary><p>Tidak ada catatan kunjungan yang dikirim ke kami. WAF mengunduh daftar penyerang publik dan meminta sertifikat ke Let's Encrypt. Catatan baru dikirim ke luar kalau Anda sendiri menyalakan notifikasi atau penerusan log.</p></details>
+    <details><summary>Apakah situs jadi lebih lambat?</summary><p>Setiap permintaan diperiksa dulu, jadi pasti ada tambahan waktu. Kami belum menerbitkan angkanya karena baru diukur di komputer pengembang, bukan di server seperti milik Anda.</p></details>
+    <details><summary>Benar-benar gratis?</summary><p>Kodenya berlisensi AGPL-3.0, dan semua fiturnya gratis selama masa pengembangan. Kalau Anda mengubah kodenya lalu menyediakannya sebagai layanan, perubahan itu wajib dibuka.</p></details>
+    <details><summary>Bisa dibantu memasang atau mengelolanya?</summary><p>Bisa. Tersedia dukungan dan layanan terkelola berbayar. <a href="https://github.com/lunarachema/aerish-waf/issues/new?template=layanan.yml">Tulis kebutuhan Anda di GitHub</a>, tanpa nama domain, alamat server, atau kontak pribadi, karena halamannya bisa dibaca semua orang.</p></details>
+  </div>
+</div></section>
+
+<section class="band soft" id="kurang"><div class="in">
+  <h2>Yang belum siap, supaya Anda tidak kaget</h2>
+  <div class="two">
+  <div><h3>Belum teruji penuh</h3><ul class="plain">
+    <li>Baru dibuka 25 Desember 2026, jadi belum ada pengalaman pemakai lain.</li>
+    <li>Pemasangnya baru diuji di Linux ARM64. Di x86_64, mesinnya sudah berjalan di server kami, tetapi pemasangnya belum dicoba.</li>
+    <li>Kubernetes baru diuji di k3s ARM64, dan belum ada image siap pakai.</li>
+    <li>Kunjungan lewat IPv6 mati sampai dinyalakan, perlu Docker 27, dan baru diuji di jaringan tiruan.</li>
+    <li>Telegram, Slack, Discord, dan Teams belum diuji dengan layanan aslinya.</li>
+    <li>OWASP CRS memakai jalur LTS (4.25.3), bukan yang terbaru (4.32.0), karena perbaikan keamanannya lebih lama.</li>
+  </ul></div>
+  <div><h3>Di luar tugasnya</h3><ul class="plain">
+    <li>Menahan DDoS besar yang memenuhi jalur internet server.</li>
+    <li>Menggantikan perbaikan celah di aplikasi.</li>
+    <li>Memindai virus di berkas unggahan.</li>
+  </ul></div></div>
+</div></section>
+
+<section class="band top end"><div class="in">
+  <h2>Mulai dengan satu situs, di mode Pantau</h2>
+  <p>Dalam beberapa hari Anda tahu apa saja yang mengetuk situs itu, tanpa memblokir siapa pun.</p>
+  <div class="act"><a class="btn" href="#pasang">Lihat cara pasang</a><a class="btn alt" href="https://github.com/lunarachema/aerish-waf">Repo di GitHub</a></div>
+</div></section>
+</main>
+<footer><div class="in"><p>Aerish WAF berlisensi AGPL-3.0, dibuat dengan OWASP Coraza dan OWASP CRS, dan tidak berafiliasi dengan OWASP. Nama produk lain milik pemiliknya masing-masing.</p>
+<a href="https://github.com/lunarachema/aerish-waf/issues">Lapor masalah</a><a href="https://github.com/lunarachema/aerish-waf/security">Lapor celah keamanan</a></div></footer>
+<script>
+{const $=i=>document.getElementById(i);
+// Salin perintah
+{const b=$('copy'),t=$('cmd');
+b.addEventListener('click',async()=>{let ok=true;try{await navigator.clipboard.writeText(t.textContent)}catch{const r=document.createRange();r.selectNodeContents(t);const s=getSelection();s.removeAllRanges();s.addRange(r);ok=false}
+b.textContent=ok?'Tersalin':'Tekan Ctrl+C';setTimeout(()=>b.textContent='Salin',2000)})}
+
+// Pilihan pembanding. Layar sempit mulai dengan satu produk supaya tabelnya muat.
+{const p=$('pick'),t=$('tabel'),nama=[['Semua',0],['SafeLine',3],['BunkerWeb',4],['open-appsec',5],['CrowdSec',6]];
+const s=$('semua'),n=t.querySelectorAll('tbody tr:not(.grp)').length;let penuh=false,kini=0;
+const pilih=c=>{kini=c;t.className='scroll'+(penuh?'':' ringkas')+(c?' duo c'+c:'');s.textContent=penuh?'Tampilkan yang utama saja':`Tampilkan semua ${n} hal`;s.setAttribute('aria-expanded',penuh);[...p.children].forEach((b,i)=>b.setAttribute('aria-pressed',nama[i][1]===c))};
+nama.forEach(([n,c])=>{const b=document.createElement('button');b.type='button';b.textContent=n;b.onclick=()=>pilih(c);p.append(b)});
+s.onclick=()=>{penuh=!penuh;pilih(kini);if(!penuh)$('banding').scrollIntoView()};s.hidden=p.hidden=false;pilih(matchMedia('(max-width:900px)').matches?3:0)}
+
+// Tur Console: di layar lebar satu gambar bergantian, di layar sempit semuanya berurutan.
+{const u=$('tur'),t=[...u.querySelectorAll('.t')],f=[...u.querySelectorAll('figure')];
+const buka=i=>[t,f].forEach(a=>a.forEach((e,k)=>e.classList.toggle('kini',k===i)));
+t.forEach((e,i)=>{const b=e.querySelector('button');b.addEventListener('click',()=>{buka(i);t.forEach((x,k)=>x.querySelector('button').setAttribute('aria-expanded',k===i))})});
+u.classList.add('on');buka(0);const lebar=matchMedia('(min-width:901px)'),atur=()=>t.forEach((x,k)=>{const b=x.querySelector('button');b.tabIndex=lebar.matches?0:-1;lebar.matches?b.setAttribute('aria-expanded',x.classList.contains('kini')):b.removeAttribute('aria-expanded')});lebar.addEventListener('change',atur);atur()}
+
+// Simulasi: semua data di bawah ini tiruan. IP dari rentang dokumentasi (RFC 5737).
+const SERANG=[['Injeksi SQL','GET /products'],['Injeksi SQL','POST /login'],['Penyisipan skrip (XSS)','GET /search'],['Penyisipan skrip (XSS)','POST /api/comments'],['Pencurian berkas','GET /download'],['Pencurian berkas','GET /.env'],['Pencurian berkas','GET /.git/config'],['Eksekusi perintah','GET /ping'],['Alat pemindai celah','GET /'],['Akses ke server internal (SSRF)','GET /fetch'],['Pemuatan berkas dari luar','GET /load']],
+WAJAR=['GET /','GET /produk/batik-tulis','GET /keranjang','POST /checkout','GET /artikel/cara-ukur','GET /api/stok','GET /environment','GET /documents'],
+KIRIM=[['Injeksi SQL','UNION SELECT…','GET /products',1],['Penyisipan skrip (XSS)','<script>…','GET /search',1],['Pencurian berkas','/.env','GET /.env',1],['Alat pemindai celah','sqlmap','GET /',1],['Komentar biasa','"workers union"','POST /api/comments',0]],
+NET=['192.0.2.','198.51.100.','203.0.113.'],N=40,MAX=4,
+acak=a=>a[Math.random()*a.length|0],ip=()=>acak(NET)+(1+Math.random()*253|0),
+kurang=matchMedia('(prefers-reduced-motion:reduce)').matches,fmt=n=>n.toLocaleString('id-ID');
+const sim=$('sim'),cv=$('gate'),g=cv.getContext('2d'),plot=$('plot'),feed=$('feed'),cap=$('cap'),
+hist=Array.from({length:N},()=>({a:0,b:0,m:0})),tot={a:0,b:0,m:0};
+let mode='b',jalan=!kurang,tampak=true,W=0,H=0,titik=[],cincin=[],lalu=0,detik=0,tunggu=0,arus=6,sorot=-1,raf=0,feedLalu=0;
+const HASIL={a:'Lolos',b:'Diblokir',m:'Hanya dicatat'},WARNA={a:'#8fabef',b:'#ff8274',m:'#e8c04f',s:'#ff8274'};
+
+const catat=(e,k,saya,at)=>{const li=document.createElement('li');if(saya)li.className='me';
+const w=document.createElement('span'),c=document.createElement('code'),tm=document.createElement('time'),i=document.createElement('span'),r=document.createElement('span');
+tm.textContent=(at||new Date()).toLocaleTimeString('id-ID',{hour12:false});w.className='w';w.append(e[0],c);c.textContent=e[1];w.title=e[0]+' '+e[1];
+i.className='ip';i.textContent=saya?'dari Anda':ip();r.className='r '+k;r.textContent=HASIL[k];li.append(tm,w,i,r);feed.prepend(li);while(feed.children.length>MAX)feed.lastChild.remove()};
+const angka=()=>{for(const k in tot)$('n-'+k).textContent=fmt(tot[k])};
+const baru=saya=>{const s=saya?saya[3]:Math.random()<.13;return{x:0,y:.16+Math.random()*.68,v:.2+Math.random()*.08,s,saya:!!saya,k:null,e:saya?[saya[0],saya[2]]:s?acak(SERANG):['Kunjungan biasa',acak(WAJAR)]}};
+const putus=(p,at)=>{p.k=p.s?mode:'a';hist[N-1][p.k]++;tot[p.k]++;
+const kini=performance.now();if(p.saya||at||(kini-feedLalu>650&&(p.s||Math.random()<.3))){feedLalu=kini;catat(p.e,p.k,p.saya,at)}
+if(p.saya)$('hasil').className=p.k;if(p.saya)$('hasil').textContent=p.s?(p.k==='b'?`${p.e[0]}: diblokir di gerbang. Aplikasi tidak menerimanya.`:`${p.e[0]}: dicatat, tetapi tetap diteruskan karena situs di mode Pantau.`):'Komentar biasa: lolos. Kata "union" saja bukan serangan.'};
+
+const gambarGrafik=()=>{const w=plot.clientWidth,h=plot.clientHeight;if(!w)return;plot.setAttribute('viewBox',`0 0 ${w} ${h}`);
+const top=Math.max(12,...hist.map(d=>d.a+d.b+d.m)),sl=w/N,bw=Math.max(2,sl-2);let s=`<path d="M0 ${h-.5}H${w}M0 ${h/2|0}.5H${w}" stroke="#2c3b66"/>`;
+hist.forEach((d,i)=>{let y=h-1;[['a','--ok'],['m','--log'],['b','--bad']].forEach(([k,c])=>{if(!d[k])return;const t=d[k]/top*(h-6),q=Math.max(1.5,t-(y<h-1?2:0));y-=t;s+=`<rect x="${(i*sl+1).toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${q.toFixed(1)}" rx="1.5" fill="var(${c})" opacity="${sorot<0||sorot===i?1:.4}"/>`})});
+plot.innerHTML=s;const d=hist[sorot];cap.textContent=d?`${N-1-sorot} detik lalu: ${d.a} lolos, ${d.b} diblokir, ${d.m} dicatat`:'Permintaan per detik'};
+plot.addEventListener('pointermove',e=>{sorot=Math.min(N-1,Math.max(0,e.offsetX/plot.clientWidth*N|0));gambarGrafik()});
+plot.addEventListener('pointerleave',()=>{sorot=-1;gambarGrafik()});
+
+// Gerbang: dinding bermotif kawung dengan perisai Aerish di tengah.
+const perisai=new Path2D('M20 1.5 35.5 7v12.3c0 9.400-6.300 16.200-15.500 19.200C10.800 35.500 4.500 28.700 4.500 19.300V7Z'),huruf=new Path2D('M12.300 28.200 20 10.300l7.700 17.900'),palang=new Path2D('M15.700 22.300h8.600');
+const gambarGerbang=()=>{if(!W)return;g.clearRect(0,0,W,H);const cx=W/2,lb=Math.min(34,W*.045)*1,u=lb;
+g.fillStyle='#17254b';g.fillRect(cx+lb,0,W/2-lb,H);
+g.fillStyle='#22356b';g.fillRect(cx-lb,0,lb*2,H);
+g.fillStyle='#7f97d6';g.globalAlpha=.5;for(let y=-u/2;y<H+u;y+=u)for(let i=0;i<2;i++){const x=cx-lb+u/2+i*u,m=(Math.round(y/u)+i)%2?1:-1;g.beginPath();g.ellipse(x,y+u/2,u*.56,u*.25,m*Math.PI/4,0,7);g.fill()}
+g.globalAlpha=1;g.fillStyle='#e0ab74';g.fillRect(cx-lb-2,0,2,H);g.fillRect(cx+lb,0,2,H);
+for(const p of titik){const x=p.x*W,y=p.y*H,r=p.saya?8:p.s?5.5:4;g.globalAlpha=p.x>.94?Math.max(0,(1-p.x)/.06):1;g.fillStyle=WARNA[p.s?(p.k||(mode==='m'&&p.x>.5?'m':'s')):'a'];
+if(p.saya){g.strokeStyle='#fff';g.lineWidth=2}g.beginPath();if(p.s){g.moveTo(x,y-r);g.lineTo(x+r,y);g.lineTo(x,y+r);g.lineTo(x-r,y);g.closePath()}else g.arc(x,y,r,0,7);g.fill();if(p.saya)g.stroke()}
+for(const c of cincin){g.globalAlpha=1-c.t;g.strokeStyle='#ff8274';g.lineWidth=2.5;g.beginPath();g.arc(c.x*W,c.y*H,5+c.t*20,Math.PI*.5,Math.PI*1.5);g.stroke()}
+g.globalAlpha=1;const s=Math.min(H*.58,104)/40;g.save();g.translate(cx-20*s,H/2-20*s);g.scale(s,s);g.fillStyle='#e6ebf7';g.fill(perisai);g.lineCap=g.lineJoin='round';g.lineWidth=3.3;g.strokeStyle='#1b2a4e';g.stroke(huruf);g.strokeStyle='#b9702f';g.stroke(palang);g.restore()};
+
+const maju=dt=>{arus+=(6-arus)*dt*.3+(Math.random()-.5)*dt*9;arus=Math.min(11,Math.max(3,arus));tunggu-=dt;if(tunggu<=0){titik.push(baru());tunggu=-Math.log(1-Math.random())/arus}
+const pintu=.5-Math.min(34,W*.045)/W-.006;for(const p of titik){p.x+=p.v*dt;if(!p.k&&p.x>=pintu){putus(p);if(p.k==='b')cincin.push({x:pintu,y:p.y,t:0})}}
+titik=titik.filter(p=>p.k!=='b'&&p.x<1);for(const c of cincin)c.t+=dt*2;cincin=cincin.filter(c=>c.t<1);
+detik+=dt;if(detik>=1){detik-=1;hist.push({a:0,b:0,m:0});hist.shift();gambarGrafik();angka()}};
+const bingkai=t=>{raf=0;if(!aktif())return;maju(Math.min(.05,(t-lalu)/1000));lalu=t;gambarGerbang();raf=requestAnimationFrame(bingkai)};
+const aktif=()=>jalan&&tampak&&!document.hidden;
+const atur=()=>{sim.classList.toggle('go',jalan);$('jeda').textContent=jalan?'Jeda':'Putar';if(aktif()&&!raf){lalu=performance.now();raf=requestAnimationFrame(bingkai)}else if(!aktif()&&raf){cancelAnimationFrame(raf);raf=0}};
+$('jeda').onclick=()=>{jalan=!jalan;atur()};
+const ganti=m=>{mode=m;$('m-blokir').setAttribute('aria-pressed',m==='b');$('m-pantau').setAttribute('aria-pressed',m==='m');if(!raf)gambarGerbang()};
+$('m-blokir').onclick=()=>ganti('b');$('m-pantau').onclick=()=>ganti('m');
+KIRIM.forEach(k=>{const b=document.createElement('button'),z=0;b.type='button';b.textContent=k[0].replace(' (XSS)','').replace('Alat pemindai celah','Pemindai celah');b.title=k[1];
+b.onclick=()=>{const p=baru(k);p.v=.5;p.y=.3+Math.random()*.4;if(aktif()){titik.push(p);$('hasil').className='';$('hasil').textContent='Sedang diperiksa…'}else{putus(p);angka();gambarGrafik()}};$('kirim').append(b)});
+// Isi awal, supaya panel tidak kosong dan tetap terbaca saat gerak dimatikan.
+for(const d of hist){const n=4+Math.random()*5|0;for(let i=0;i<n;i++)d[Math.random()<.13?'b':'a']++;tot.a+=d.a;tot.b+=d.b}
+hist.push({a:0,b:0,m:0});hist.shift();
+for(let i=MAX;i;i--){const p=baru();if(i%3){p.s=1;p.e=acak(SERANG)}catat(p.e,p.s?'b':'a',false,new Date(Date.now()-i*2300))}
+for(let i=0;i<26;i++){const p=baru();p.x=Math.random()*.97;if(p.x>.44){p.s=0;p.k='a';p.e=['Kunjungan biasa','GET /']}titik.push(p)}
+angka();
+const ukur=()=>{const d=Math.min(2,devicePixelRatio||1);W=cv.clientWidth;H=cv.clientHeight;cv.width=W*d;cv.height=H*d;g.setTransform(d,0,0,d,0,0);gambarGerbang();gambarGrafik()};
+const amatiUkuran=new ResizeObserver(ukur);amatiUkuran.observe(cv);amatiUkuran.observe(plot);
+const amatiLayar=new IntersectionObserver(e=>{tampak=e.at(-1).isIntersecting;atur()});amatiLayar.observe(sim);
+document.addEventListener('visibilitychange',atur);ukur();atur()}
+</script>
+</body>
+</html>
