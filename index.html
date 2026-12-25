@@ -12,6 +12,10 @@
 <meta property="og:image" content="https://lunarachema.github.io/aerish-waf/img/sosial.png">
 <meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://lunarachema.github.io/aerish-waf/">
+<link rel="alternate" hreflang="id" href="https://lunarachema.github.io/aerish-waf/">
+<link rel="alternate" hreflang="en" href="https://lunarachema.github.io/aerish-waf/en/">
+<link rel="alternate" hreflang="x-default" href="https://lunarachema.github.io/aerish-waf/en/">
 <link rel="icon" href="img/favicon.svg">
 <style>
 @font-face{font-family:Jakarta;font-weight:400;src:url(font/jakarta-400.woff2) format("woff2");font-display:swap}
@@ -25,7 +29,7 @@
 --warn:light-dark(#855300,#e9bd62);--mine:light-dark(#eef2fb,#1d2740);--tan:#e0ab74;
 --pane:#111c38;--rule:#2c3b66;--pale:#c5cfe6;--ok:#5f86e0;--log:#bf9a22;--bad:#d8443c}
 *{box-sizing:border-box;min-width:0}
-html{scroll-behavior:smooth;scroll-padding-top:88px}
+html{scroll-padding-top:88px}
 body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 Jakarta,system-ui,sans-serif;overflow-x:clip}
 .band{padding:clamp(56px,7vw,100px) max(5vw,20px)}
 .in{max-width:1160px;margin:auto}
@@ -47,13 +51,14 @@ button{font:600 15px Jakarta,system-ui,sans-serif;cursor:pointer}
 
 .vh.lompat:focus{position:fixed;left:16px;top:12px;width:auto;height:auto;clip-path:none;z-index:9;background:#fff;color:#1b2a4e;padding:10px 16px;border-radius:8px}
 .atas{position:sticky;top:0;z-index:5;background:var(--navy);color:#fff;padding:0 max(5vw,20px);border-bottom:1px solid #ffffff1f}
-nav{display:flex;align-items:center;gap:0 28px;min-height:68px}
+nav{display:flex;align-items:center;gap:0 28px;min-height:68px;white-space:nowrap}
 nav a{color:#dfe5f3;text-decoration:none;font-weight:500;font-size:16px;padding:12px 0}
 nav a:not(.btn):hover{text-decoration:underline}
 nav .logo{display:flex;align-items:center;gap:10px;font-weight:700;font-size:19px;color:#fff;margin-right:auto}
 .btn{display:inline-flex;align-items:center;justify-content:center;min-height:50px;padding:0 24px;border-radius:8px;font-weight:600;text-decoration:none;background:#fff;color:#1b2a4e;border:1.5px solid #fff}
 .btn:hover{background:#e8edf8}
 .btn.alt{background:transparent;color:#fff;border-color:#8d9bc0}.btn.alt:hover{background:#2d4175}
+nav .bhs{display:inline-flex;align-items:center;justify-content:center;min-width:44px;min-height:44px;font-weight:600}
 nav .btn.kecil{min-height:44px;padding:0 18px;color:#1b2a4e;font-weight:600}
 .act{display:flex;gap:12px;flex-wrap:wrap}
 .soon{margin-top:18px;color:var(--pale);font-size:15px}
@@ -199,16 +204,18 @@ details li{margin-top:8px}details ul{padding-left:20px;font-size:16px}
 footer{padding:34px max(5vw,20px);color:var(--dim);font-size:15px;border-top:1px solid var(--line)}
 footer .in{display:flex;flex-wrap:wrap;gap:8px 28px}
 footer p{margin-right:auto;max-width:62ch}
-@media(max-width:1000px){.open,.proof,.nik,.tj{grid-template-columns:minmax(0,1fr)}.need{grid-template-columns:repeat(2,minmax(0,1fr))}nav a:not(.logo):not(.btn){display:none}}
+@media(max-width:1000px){.open,.proof,.nik,.tj{grid-template-columns:minmax(0,1fr)}.need{grid-template-columns:repeat(2,minmax(0,1fr))}nav a:not(.logo,.btn,.bhs){display:none}}
 @media(max-width:900px){.two,.feat{grid-template-columns:minmax(0,1fr)}}
-@media(max-width:600px){nav{min-height:60px}.chip{order:3}.bar,.try,.nums,.sim output,.feed{padding-left:14px;padding-right:14px}
+@media(max-width:600px){nav{min-height:60px;gap:0 6px}nav .logo{font-size:17px;gap:8px}nav .btn.kecil{padding:0 14px}.chip{order:3}.bar,.try,.nums,.sim output,.feed{padding-left:14px;padding-right:14px}
 .ctl{margin-left:auto}.ctl>button{min-width:62px;padding:0 10px}.bar{gap:8px}
 .gate{height:140px}.nums{grid-template-columns:minmax(0,1fr)}.feed{height:128px}.feed li{grid-template-columns:minmax(0,1fr) auto}.feed time{display:none}
 .tur img{max-height:none;width:100%}.tur img{max-width:340px}.act .btn{padding:0 18px}
 .big b{font-size:32px}.nik dd{gap:0 16px}.nik code{font-size:15px}.fit div{grid-template-columns:minmax(0,1fr);gap:2px}
 .duo table{font-size:14px}.duo :is(th,td){padding:10px 8px}.duo tbody th[scope=row],.duo .grp th{padding-left:0}.duo .grp th{white-space:nowrap;font-size:16px;padding-right:0}}
+@media(max-width:359px){nav .logo{font-size:0}}
 @media(max-width:420px){.bar b{width:100%}.ctl{width:100%;margin:0}.seg,.seg button{flex:1}}
-@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.go .feed li:first-child{animation:none}}
+@media(prefers-reduced-motion:reduce){.go .feed li:first-child{animation:none}}
+@media(prefers-reduced-motion:no-preference){html.halus{scroll-behavior:smooth}}
 </style>
 </head>
 <body>
@@ -216,6 +223,7 @@ footer p{margin-right:auto;max-width:62ch}
 <header class="atas"><nav class="in" aria-label="Utama">
   <a class="logo" href="#"><img src="img/logo.svg" width="32" height="32" alt="">Aerish WAF</a>
   <a href="#cara">Cara kerja</a><a href="#fitur">Fitur</a><a href="#banding">Perbandingan</a><a href="#tanya">Tanya jawab</a>
+  <a class="bhs" id="bahasa" href="en/" hreflang="en" lang="en" aria-label="English">EN</a>
   <a class="btn kecil" href="#pasang">Cara pasang</a>
 </nav></header>
 <main id="isi">
@@ -427,6 +435,11 @@ Aerish WAF berjalan.
 <a href="https://github.com/lunarachema/aerish-waf/issues">Lapor masalah</a><a href="https://github.com/lunarachema/aerish-waf/security">Lapor celah keamanan</a></div></footer>
 <script>
 {const $=i=>document.getElementById(i);
+// Gulir halus hanya untuk klik di dalam halaman, bukan saat halaman dibuka langsung di satu bagian
+addEventListener('load',()=>setTimeout(()=>document.documentElement.classList.add('halus'),300));
+// Pindah bahasa tetap di bagian yang sedang dibaca
+$('bahasa').addEventListener('click',e=>{const s=[...document.querySelectorAll('main>section[id]')].filter(s=>s.getBoundingClientRect().top<innerHeight/2).at(-1);e.currentTarget.hash=s?s.id:''});
+
 // Salin perintah
 {const b=$('copy'),t=$('cmd');
 b.addEventListener('click',async()=>{let ok=true;try{await navigator.clipboard.writeText(t.textContent)}catch{const r=document.createRange();r.selectNodeContents(t);const s=getSelection();s.removeAllRanges();s.addRange(r);ok=false}
