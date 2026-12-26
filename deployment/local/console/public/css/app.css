@@ -172,7 +172,6 @@ hr { height: 1px; margin: 20px 0; border: 0; background: var(--line); }
 .topbar { grid-area: top; position: sticky; top: 0; z-index: 50; display: flex; align-items: center; gap: 8px; height: var(--top-h); padding: 0 12px; border-bottom: 1px solid var(--line); background: var(--surface); }
 .topbar .brand { flex: none; gap: 8px; padding: 4px 8px; color: var(--ink); white-space: nowrap; }
 .topbar .brand img { width: 28px; height: 28px; }
-:root[data-theme="dark"] .topbar .brand img { content: url("/assets/img/logo.svg"); }
 .topbar-context { min-width: 0; padding-left: 12px; border-left: 1px solid var(--line); overflow: hidden; color: var(--ink-2); text-overflow: ellipsis; white-space: nowrap; }
 .topbar-end { display: flex; align-items: center; gap: 4px; min-width: 0; margin-left: auto; }
 .topbar-end > :not(.top-search) { flex: none; }
