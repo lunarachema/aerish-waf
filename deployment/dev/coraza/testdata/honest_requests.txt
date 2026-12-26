@@ -113,6 +113,7 @@ POST /graphql type:application/graphql query { siswa(first: 10, orderBy: {field:
 GET /api/siswa query {"filter[kelas]":"7A","sort":"-created_at","page[size]":"20","include":"wali,nilai"}
 GET /odata/Siswa query {"$filter":"Kelas eq '7A' and Umur gt 12","$select":"Id,Nama","$orderby":"Nama desc","$top":"20"}
 GET /api/data query {"where":"{\"kelas\":\"7A\"}","limit":"10"}
+GET /api/data query {"filters[kelas][$in][0]":"7A","filters[kelas][$in][1]":"7B"}
 POST /api/data json {"filters":{"kelas":{"$in":["7A","7B"]}},"sort":[{"field":"nama","dir":"asc"}]}
 POST /datatables form {"draw":"1","columns[0][data]":"nama","columns[0][search][value]":"","columns[0][search][regex]":"false","order[0][column]":"0","order[0][dir]":"asc","start":"0","length":"10","search[value]":""}
 
@@ -221,6 +222,7 @@ GET /share query {"url":"https://sekolah.sch.id/berita/libur?utm_source=wa&utm_m
 POST /webhook json {"event":"payment.success","data":{"id":"evt_1","amount":150000,"signature":"3f8a0b1c==","redirect_url":"https://toko.example.com/selesai?id=1"}}
 POST /pengaturan json {"smtp_host":"smtp.gmail.com","smtp_pass":"abcd efgh ijkl mnop","from":"\"Admin Sekolah\" <admin@sekolah.sch.id>"}
 POST /login json {"username":"budi","password":"P@$$w0rd!'--;<x>"}
+POST /login form {"username":"budi","password":"$negara#[$5]Kopi"}
 POST /login form {"username":"budi","password":"pass;word|cat&dog"}
 POST /daftar form {"email":"budi+test@gmail.com","password":"1' or 2","telepon":"+62 812-3456-7890"}
 POST /quran json {"arab":"بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ","arti":"Dengan nama Allah Yang Maha Pengasih, Maha Penyayang"}

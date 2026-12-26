@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/textproto"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -128,5 +129,91 @@ func TestManagedRulesAllowOrdinaryImageUpload(t *testing.T) {
 	result := serveCoraza(managedRulesWAF(t), okOrigin(), httptest.NewRecorder(), req, "upload-image-benign")
 	if result.Blocked {
 		t.Fatalf("ordinary image upload was blocked: %#v", result)
+	}
+}
+
+// The values of password fields are taken out of the SQL rules, 942290 among them.
+func TestManagedRulesNoSQLOperators(t *testing.T) {
+	checkManagedForms(t, "10044", []url.Values{
+		{"password": {"[$ne]=1"}},
+		{"password": {" [$GT]"}},
+		{"_token": {`"[$regex]=.*`}},
+	}, []url.Values{
+		{"filters[kelas][$in][0]": {"7A"}, "harga[$lt]": {"5000"}}, // names: 942290 judges them
+		{"password": {"$negara#[$5]Kopi"}},
+		{"harga": {"[$5 off]"}},
+		{"q": {"cara pakai $where di mongodb"}},
+		{"isi": {"$where = []; $function = 'cari'; // [$ne] berarti tidak sama"}},
+	})
+}
+
+func TestManagedRulesPackedObjects(t *testing.T) {
+	java := "rO0ABXNyABFqYXZhLnV0aWwuSGFzaE1hcA=="
+	checkManagedForms(t, "10045", []url.Values{
+		{"state": {java}},
+		{"state": {`"` + java + `"`}},
+		{"state": {"AAEAAAD/////AQAAAAAAAAAMAgAAAE"}},
+		{"state": {`O:8:"stdClass":1:{s:3:"cmd";s:2:"id";}`}},
+		{"state": {`O:+17:"App\Models\Report":0:{}`}},
+		{"state": {`a:2:{i:0;s:1:"x";i:1;O:8:"stdClass":0:{}}`}},
+	}, []url.Values{
+		{"isi": {"Objek Java dalam base64 selalu diawali " + java}},
+		{"isi": {`unserialize('O:8:"stdClass":0:{}') menghasilkan objek kosong`}},
+		{"foto": {"iVBORw0KGgo+rO0ABXNyABFqYXZhLnV0aWwu/rO0ABXNyABFq"}}, // by chance inside a picture
+		{"font": {"AAEAAAARAQAABAAQR0RFRgAA"}},                          // a TrueType font
+		{"menu": {`a:1:{i:0;s:4:"Kopi";}`}},                             // a PHP array without objects
+	})
+
+	for cookie, blocked := range map[string]bool{
+		"session=" + java: true,
+		"session=" + url.QueryEscape(`O:8:"stdClass":1:{s:3:"cmd";s:2:"id";}`):                           true,
+		"__Secure-next-auth.session-token=eyJhbGciOiJkaXIifQ..rO0ABXNyABFq; laravel_session=eyJpdiI6In0": false,
+	} {
+		req := httptest.NewRequest(http.MethodGet, "https://example.test/", nil)
+		req.Header.Set("Cookie", cookie)
+		result := serveCoraza(managedRulesWAF(t), okOrigin(), httptest.NewRecorder(), req, "managed-test")
+		if result.Blocked != blocked || blocked && result.RuleID != "10045" {
+			t.Errorf("cookie %q = %#v, want blocked %v", cookie, result, blocked)
+		}
+	}
+}
+
+// A site that switches a protection off also switches our rules of that kind off.
+func TestManagedRulesFollowProtection(t *testing.T) {
+	off := false
+	for rule, target := range map[string]string{
+		"10044": "/x?password=%5B%24ne%5D%3D1",
+		"10045": "/x?state=rO0ABXNyABFqYXZhLnV0aWwuSGFzaE1hcA==",
+	} {
+		for blocked, protection := range map[bool]protectionCfg{true: {}, false: {SQLi: &off, Injection: &off}} {
+			waf, err := buildSiteWAF(site{Domain: crsTestHost, Mode: "block", Policy: "standard", Protection: protection}, "standard", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequest(http.MethodGet, "https://"+crsTestHost+target, nil)
+			if result := serveCoraza(waf, okOrigin(), httptest.NewRecorder(), req, "managed-test"); result.Blocked != blocked || blocked && result.RuleID != rule {
+				t.Errorf("%s = %#v, want blocked %v by %s", target, result, blocked, rule)
+			}
+		}
+	}
+}
+
+// checkManagedForms sends every form in the address and in the body.
+func checkManagedForms(t *testing.T, rule string, attacks, honest []url.Values) {
+	t.Helper()
+	waf := managedRulesWAF(t)
+	for i, form := range append(attacks, honest...) {
+		inAddress := httptest.NewRequest(http.MethodGet, "https://example.test/x?"+form.Encode(), nil)
+		for place, result := range map[string]detectResult{
+			"address": serveCoraza(waf, okOrigin(), httptest.NewRecorder(), inAddress, "managed-test"),
+			"body":    managedRequest(t, waf, "application/x-www-form-urlencoded", "Aerish-Test/1.0", form.Encode()),
+		} {
+			if i < len(attacks) && (!result.Blocked || result.RuleID != rule) {
+				t.Errorf("%v in the %s = %#v, want rule %s", form, place, result, rule)
+			}
+			if i >= len(attacks) && result.Blocked {
+				t.Errorf("honest %v in the %s was blocked: %#v", form, place, result)
+			}
+		}
 	}
 }

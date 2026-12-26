@@ -73,6 +73,7 @@ type protectionCfg struct {
 // Category -> CRS tag(s):
 //
 //	sqli          -> attack-sqli                         (942xxx)
+//	                 attack-injection-nosql              (our 10044)
 //	xss           -> attack-xss                          (941xxx)
 //	rce           -> attack-rce                          (932xxx)
 //	fileinclusion -> attack-lfi, attack-rfi              (930xxx + 931xxx)
@@ -89,7 +90,7 @@ var protectionTags = []struct {
 	get  func(protectionCfg) *bool
 	tags []string
 }{
-	{"sqli", func(p protectionCfg) *bool { return p.SQLi }, []string{"attack-sqli"}},
+	{"sqli", func(p protectionCfg) *bool { return p.SQLi }, []string{"attack-sqli", "attack-injection-nosql"}},
 	{"xss", func(p protectionCfg) *bool { return p.XSS }, []string{"attack-xss"}},
 	{"rce", func(p protectionCfg) *bool { return p.RCE }, []string{"attack-rce"}},
 	{"fileinclusion", func(p protectionCfg) *bool { return p.FileInclusion }, []string{"attack-lfi", "attack-rfi"}},
