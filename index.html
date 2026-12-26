@@ -366,7 +366,7 @@ Aerish WAF berjalan.
 <tr class="k"><th scope="row">Kebutuhan server</th><td>RAM 2 GB, disk 10 GB</td><td>1 CPU, RAM 1 GB, disk 5 GB</td><td>Disarankan minimal 2 vCPU, RAM 8 GB</td><td><span class="u">Tidak ditemukan</span></td><td>1 CPU, RAM bebas 100 MB, disk 1 GB, di luar web server</td></tr>
 <tr class="k"><th scope="row">Batas jumlah situs</th><td><span class="y">Tidak ada</span></td><td><span class="p">10 aplikasi</span></td><td><span class="u">Tidak ditemukan</span></td><td><span class="u">Tidak ditemukan</span></td><td><span class="u">Tidak ditemukan</span></td></tr>
 <tr><th scope="row">Server ARM64</th><td><span class="y">Ya, sudah diuji</span></td><td><span class="p">Perlu lisensi Pro</span></td><td><span class="y">Ya</span></td><td><span class="p">Tidak ditemukan. Image terbarunya hanya amd64</span></td><td><span class="y">Ya</span></td></tr>
-<tr class="k"><th scope="row">Server x86_64</th><td><span class="p">Mesin sudah berjalan, pemasang belum dicoba</span></td><td><span class="y">Ya</span></td><td><span class="y">Ya</span></td><td><span class="y">Ya</span></td><td><span class="y">Ya</span></td></tr>
+<tr class="k"><th scope="row">Server x86_64</th><td><span class="y">Ya, sudah diuji</span></td><td><span class="y">Ya</span></td><td><span class="y">Ya</span></td><td><span class="y">Ya</span></td><td><span class="y">Ya</span></td></tr>
 <tr><th scope="row">Kubernetes</th><td><span class="p">Ya, image dibangun sendiri</span></td><td><span class="y">Plugin untuk Ingress-NGINX</span></td><td><span class="y">Ya</span></td><td><span class="y">Ya</span></td><td><span class="y">Ya</span></td></tr>
 <tr class="k"><th scope="row">Beberapa server tujuan</th><td><span class="y">Ya</span></td><td><span class="p">Berbayar (Pro)</span></td><td><span class="p">Berbayar (PRO)</span></td><td>Diatur di web server</td><td>Diatur di web server</td></tr>
 <tr class="grp"><th scope="rowgroup">Panel dan tim</th><td></td><td></td><td></td><td></td><td></td></tr>
@@ -412,8 +412,8 @@ Aerish WAF berjalan.
   <div class="two">
   <div><h3>Belum teruji penuh</h3><ul class="plain">
     <li>Baru dibuka 25 Desember 2026, jadi belum ada pengalaman pemakai lain.</li>
-    <li>Pemasangnya baru diuji di Linux ARM64. Di x86_64, mesinnya sudah berjalan di server kami, tetapi pemasangnya belum dicoba.</li>
-    <li>Kubernetes baru diuji di k3s ARM64, dan belum ada image siap pakai.</li>
+    <li>Pemasangnya sudah diuji di server bersih: Ubuntu 22.04, 24.04, dan 26.04, Debian 12 dan 13, dan Rocky Linux 9 (x86_64), serta Ubuntu 24.04 (ARM64). Distribusi lain belum dicoba.</li>
+    <li>Kubernetes sudah diuji di k3s ARM64 dan di cluster kind x86_64 empat node. Cluster dari penyedia cloud belum dicoba, dan belum ada image siap pakai.</li>
     <li>Kunjungan lewat IPv6 mati sampai dinyalakan, perlu Docker 27, dan baru diuji di jaringan tiruan.</li>
     <li>Telegram, Slack, Discord, dan Teams belum diuji dengan layanan aslinya.</li>
     <li>OWASP CRS memakai jalur LTS (4.25.3), bukan yang terbaru (4.32.0), karena perbaikan keamanannya lebih lama.</li>

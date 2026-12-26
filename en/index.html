@@ -362,7 +362,7 @@ Its messages are in Indonesian for now.</pre></div>
 <tr class="k"><th scope="row">Server needs</th><td>2 GB RAM, 10 GB disk</td><td>1 CPU, 1 GB RAM, 5 GB disk</td><td>At least 2 vCPUs and 8 GB RAM recommended</td><td><span class="u">Not found</span></td><td>1 CPU, 100 MB free RAM, 1 GB disk, besides the web server</td></tr>
 <tr class="k"><th scope="row">Limit on sites</th><td><span class="y">None</span></td><td><span class="p">10 applications</span></td><td><span class="u">Not found</span></td><td><span class="u">Not found</span></td><td><span class="u">Not found</span></td></tr>
 <tr><th scope="row">ARM64 servers</th><td><span class="y">Yes, tested</span></td><td><span class="p">Needs a Pro licence</span></td><td><span class="y">Yes</span></td><td><span class="p">Not found. The latest image is amd64 only</span></td><td><span class="y">Yes</span></td></tr>
-<tr class="k"><th scope="row">x86_64 servers</th><td><span class="p">Engine runs, installer not tried yet</span></td><td><span class="y">Yes</span></td><td><span class="y">Yes</span></td><td><span class="y">Yes</span></td><td><span class="y">Yes</span></td></tr>
+<tr class="k"><th scope="row">x86_64 servers</th><td><span class="y">Yes, tested</span></td><td><span class="y">Yes</span></td><td><span class="y">Yes</span></td><td><span class="y">Yes</span></td><td><span class="y">Yes</span></td></tr>
 <tr><th scope="row">Kubernetes</th><td><span class="p">Yes, you build the images</span></td><td><span class="y">Plugin for Ingress-NGINX</span></td><td><span class="y">Yes</span></td><td><span class="y">Yes</span></td><td><span class="y">Yes</span></td></tr>
 <tr class="k"><th scope="row">Several origin servers</th><td><span class="y">Yes</span></td><td><span class="p">Paid (Pro)</span></td><td><span class="p">Paid (PRO)</span></td><td>Set in the web server</td><td>Set in the web server</td></tr>
 <tr class="grp"><th scope="rowgroup">Panel and team</th><td></td><td></td><td></td><td></td><td></td></tr>
@@ -408,8 +408,8 @@ Its messages are in Indonesian for now.</pre></div>
   <div class="two">
   <div><h3>Not fully tested yet</h3><ul class="plain">
     <li>Opened on 25 December 2026, so there is no experience from other users yet.</li>
-    <li>The installer has only been tested on ARM64 Linux. On x86_64 the engine already runs on our own server, but the installer has not been tried.</li>
-    <li>Kubernetes has only been tested on k3s ARM64, and there are no ready-made images yet.</li>
+    <li>The installer has been tested on clean servers: Ubuntu 22.04, 24.04 and 26.04, Debian 12 and 13, Rocky Linux 9 (x86_64), and Ubuntu 24.04 (ARM64). Other distributions have not been tried.</li>
+    <li>Kubernetes has been tested on k3s ARM64 and on a four-node kind cluster on x86_64. Clusters of cloud providers have not been tried, and there are no ready-made images yet.</li>
     <li>Visits over IPv6 are off until you turn them on, need Docker 27, and have only been tested on a simulated network.</li>
     <li>Telegram, Slack, Discord and Teams have not been tested with the real services.</li>
     <li>OWASP CRS follows the LTS line (4.25.3), not the newest (4.32.0), because it gets security fixes for longer.</li>
