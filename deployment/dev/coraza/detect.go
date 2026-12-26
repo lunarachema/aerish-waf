@@ -35,6 +35,7 @@ type detectResult struct {
 	MatchedVars string
 	Detail      string // why a file was refused; words of ours only
 	Aborted     bool   // the answer broke off; the caller must pass that on
+	inAnswer    bool   // nothing in the request matched, only rules about the answer
 }
 
 // detectRecorder captures the upstream response status while passing writes straight
@@ -139,7 +140,7 @@ func (in *inspection) serve(upstream http.Handler, w http.ResponseWriter) detect
 	_, _ = tx.ProcessResponseBody()
 	res := in.result(tx)
 	res.Aborted = aborted
-	if !res.Blocked || res.Status == 0 {
+	if !res.Blocked {
 		res.Status = rec.status
 	}
 	return res
@@ -269,14 +270,16 @@ func (in *inspection) result(tx types.Transaction) detectResult {
 	if in.blocksUpload() {
 		return in.uploadResult()
 	}
-	if stop := tx.Interruption(); stop != nil {
-		res := blockedResult(tx, stop)
-		res.Status = 0 // too late to change what the visitor got
-		return res
-	}
 	res := detectedResult(tx)
+	if stop := tx.Interruption(); stop != nil {
+		// A rule about the answer. The visitor has the answer, so nothing was blocked.
+		res = blockedResult(tx, stop)
+		res.Action, res.Blocked, res.Detected = "detected", false, true
+	}
+	// An attack that is only watched often ends in an error page. What the visitor sent comes
+	// before what was found in that answer.
 	switch {
-	case res.Detected:
+	case res.Detected && !res.inAnswer:
 		return res
 	case in.found != nil:
 		return *in.found
@@ -313,7 +316,7 @@ func detectedResult(tx types.Transaction) detectResult {
 	}
 	return detectResult{
 		Detected: true, Action: "detected", RuleID: sum.ruleID, Threat: sum.threat,
-		Severity: sum.severity, MatchedVars: sum.where,
+		Severity: sum.severity, MatchedVars: sum.where, inAnswer: sum.inAnswer,
 	}
 }
 
@@ -321,7 +324,7 @@ func blockedResult(tx types.Transaction, stop *types.Interruption) detectResult 
 	sum := summarize(tx.MatchedRules())
 	res := detectResult{
 		Status: stop.Status, Blocked: true, Action: "blocked", RuleID: sum.ruleID, Threat: sum.threat,
-		Severity: sum.severity, MatchedVars: sum.where,
+		Severity: sum.severity, MatchedVars: sum.where, inAnswer: sum.inAnswer,
 	}
 	if res.Status == 0 {
 		res.Status = http.StatusForbidden

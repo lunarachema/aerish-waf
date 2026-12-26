@@ -123,6 +123,42 @@ func TestAttacksHiddenByTheShapeOfTheBody(t *testing.T) {
 	}
 }
 
+// An attack that is only watched often ends in an error page. CRS 950100 reports the page, but
+// the log must name what caused it.
+func TestErrorPageDoesNotHideItsCause(t *testing.T) {
+	sh := &siteHandler{waf: policyHandler(t, "monitor", "standard").waf, uploads: compileUploadCheck(uploadCheckCfg{Mode: "monitor"}, "On", func(string, string) {})}
+	pad := "a=" + strings.Repeat("A+", 600<<10) // what follows is inspected on its way to the origin
+	file := string(uploadForm(upload{"foto.jpg", "image/jpeg", "", sampleFiles()["zip"]}))
+	const fileType = "multipart/form-data; boundary=batas"
+	for name, c := range map[string]struct{ path, contentType, body, rule string }{
+		"ordinary form":                  {"/simpan", formType, pad, ""},
+		"late attack":                    {"/simpan", formType, pad + "&q=" + strings.ReplaceAll(sqliText, " ", "+"), "942100"},
+		"watched file":                   {"/simpan", fileType, file, "upload:mismatch"},
+		"search for an admin page":       {"/adminer.php", formType, "a=b", "10030"},
+		"the same with a watched file":   {"/adminer.php", fileType, file, "10030"},
+		"weak hint, far below an attack": {"/simpan?q=%252541", formType, "a=b", "920230"},
+	} {
+		for _, status := range []int{http.StatusOK, http.StatusNotFound, http.StatusBadGateway} {
+			origin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body)
+				w.WriteHeader(status)
+			})
+			req := httptest.NewRequest(http.MethodPost, "https://"+crsTestHost+c.path, strings.NewReader(c.body))
+			req.Header.Set("Content-Type", c.contentType)
+			req.Header.Set("Content-Length", itoa(len(c.body)))
+			req.Header.Set("User-Agent", browser)
+			req.Header.Set("Accept", "*/*")
+			want := c.rule
+			if want == "" && status >= 500 {
+				want = "950100"
+			}
+			if res := sh.inspect(origin, httptest.NewRecorder(), req, "cause"); res.RuleID != want || res.Detected != (want != "") || res.Blocked || res.Status != status {
+				t.Errorf("%s, answer %d: %+v, want %s", name, status, res, want)
+			}
+		}
+	}
+}
+
 func manyValues(n int) string {
 	var b strings.Builder
 	for i := range n {

@@ -1,0 +1,8 @@
+# The Console moves to another node by itself when its data is on a file share (NFS, EFS, SFS Turbo,
+# CFS, NAS). User and group 65532 must be able to write there. The gateways need no storage.
+# An installation that already runs: its claim cannot be changed. Make a new claim on the file share, copy the
+# data, and set console.persistence.existingClaim to its name.
+console:
+  persistence:
+    accessModes: [ReadWriteMany]
+    storageClass: NAME-OF-YOUR-FILE-SHARE-CLASS

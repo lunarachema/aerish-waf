@@ -12,7 +12,7 @@ const { isPrivate } = require('../../geoip');
 const { fail } = require('../fail');
 const { toEvent } = require('./event');
 const { groupName, siteIndex } = require('./sites');
-const { ATTACKS, OLD_NAMES, threatKey } = require('./threats');
+const { ATTACKS, ERROR_PAGE, OLD_NAMES, threatKey } = require('./threats');
 
 const LIMIT_MS = 8000;
 const MAX_ANSWER = 64 * 1024 * 1024;
@@ -157,13 +157,15 @@ async function traffic(from, to, site) {
   }
   return out.requests ? out : null;
 }
-// Per host name, for alerts: [{ host, blocked, attacks, attacks_blocked, top_threat, top_rule, top_ip }]
+// Per host name, for alerts: the rows of lastMinute() in lib/alerts/traffic-watch.js.
 async function lastMinute() {
   const attack = 'threat IN {attacks:Array(String)}';
+  const names = (kind, when) => 'topKIf(1)(threat, ' + when + ')[1] AS ' + kind + '_threat, topKIf(1)(rule_id, ' + when + " AND rule_id != '')[1] AS " + kind + '_rule, topKIf(1)(toString(client_ip), ' + when + ')[1] AS ' + kind + '_ip';
   const rows = await query("SELECT lower(host) AS host, countIf(action = 'blocked') AS blocked, countIf(" + attack + ") AS attacks, countIf(action = 'blocked' AND " + attack + ') AS attacks_blocked, ' +
-    "topK(1)(threat)[1] AS top_threat, topKIf(1)(rule_id, rule_id != '')[1] AS top_rule, topK(1)(toString(client_ip))[1] AS top_ip FROM " + TABLE +
-    " WHERE event_time > now() - INTERVAL 1 MINUTE AND action IN ('blocked', 'detected') GROUP BY host LIMIT 1000", { attacks: list(rawNames([...ATTACKS])) });
-  return rows.map((r) => ({ ...r, top_threat: threatKey(r.top_threat), blocked: Number(r.blocked) || 0, attacks: Number(r.attacks) || 0, attacks_blocked: Number(r.attacks_blocked) || 0 }));
+    names('attack', attack) + ', ' + names('block', "action = 'blocked'") + ' FROM ' + TABLE +
+    " WHERE event_time > now() - INTERVAL 1 MINUTE AND action IN ('blocked', 'detected') AND rule_id != '" + ERROR_PAGE + "' GROUP BY host LIMIT 1000", { attacks: list(rawNames([...ATTACKS])) });
+  const named = (r, kind) => ({ threat: threatKey(r[kind + '_threat']), rule: r[kind + '_rule'], ip: r[kind + '_ip'] });
+  return rows.map((r) => ({ host: r.host, blocked: Number(r.blocked) || 0, attacks: Number(r.attacks) || 0, attacks_blocked: Number(r.attacks_blocked) || 0, attack: named(r, 'attack'), block: named(r, 'block') }));
 }
 async function state() {
   try {

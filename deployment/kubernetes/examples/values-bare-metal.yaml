@@ -1,5 +1,6 @@
 # Own servers without a load balancer: one gateway on every node, on ports 80 and 443 of the node.
-# Point the domains to the nodes.
+# Point the domains to the nodes. Not highly available by itself: visitors of a dead node, or of one that is
+# being updated, get no answer. For that put a load balancer with a health check in front of the nodes.
 gateway:
   kind: DaemonSet
   hostPorts: { enabled: true }

@@ -217,6 +217,14 @@ func (g *gateway) Reconcile(ctx context.Context, _ reconcile.Request) (reconcile
 // wanted returns the content of the two folders, without the sites of the Ingresses.
 func (g *gateway) wanted(ctx context.Context, fromConsole map[string][]byte, live bool, t translation, snap snapshot) (data, certs map[string][]byte, err error) {
 	data, certs = map[string][]byte{}, map[string][]byte{}
+	// Without the Console, lists that the copy does not hold stay as they are: bans, Tor, threats.
+	if !live && g.console != nil {
+		for name := range bundleNames {
+			if old, err := os.ReadFile(filepath.Join(g.cfg.dataDir, filepath.FromSlash(name))); err == nil {
+				data[name] = old
+			}
+		}
+	}
 	for name, content := range g.base {
 		data[name] = content
 	}

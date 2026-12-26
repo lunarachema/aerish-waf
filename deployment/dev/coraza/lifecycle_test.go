@@ -268,6 +268,46 @@ func TestDisconnectIsStillRecorded(t *testing.T) {
 	}
 }
 
+// CRS 950100 reports an application that answers 500. By then the visitor has the answer, so
+// nothing was blocked: the log must not say so, and it is no reason for a ban.
+func TestRulesOnAnswersOnlyRecord(t *testing.T) {
+	logs := t.TempDir()
+	t.Setenv("SECURITY_LOG_DIR", logs)
+	lab := startOriginLab(t, site{Domain: "a.test", Mode: "block", Policy: "standard", Origins: []origin{testOrigin(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/rapor" {
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+		_, _ = io.WriteString(w, "from the application")
+	})}})
+	settings := &engineSettings{}
+	settings.AutoBan.Enabled, settings.AutoBan.Blocks = true, 3
+	lab.e.settings.cur.Store(settings)
+	visit := func(path string) (int, string) {
+		status, body, _ := lab.do("GET", "a.test", path, nil, "X-Forwarded-For", "203.0.113.8", "User-Agent", "Mozilla/5.0", "Accept", "*/*")
+		return status, body
+	}
+	for range 5 {
+		if status, body := visit("/rapor"); status != 500 || body != "from the application" {
+			t.Fatalf("the answer of the application did not arrive: %d %.80q", status, body)
+		}
+	}
+	if status, _ := visit("/"); status != 200 {
+		t.Errorf("the visitor was banned for errors of the application: %d", status)
+	}
+	if status, _ := visit("/?id=1%27%20OR%201=1--%20-"); status != 403 {
+		t.Errorf("attack: %d", status)
+	}
+	day := "-" + time.Now().UTC().Format(logDayLayout) + ".jsonl"
+	if rows := waitAuditRows(t, filepath.Join(logs, "detected"+day), 1); rows[0].RuleID != "950100" || rows[0].StatusCode != 500 || rows[0].Action != "detected" {
+		t.Errorf("recorded: %+v", rows[0])
+	}
+	for _, row := range waitAuditRows(t, filepath.Join(logs, "blocked"+day), 1) {
+		if row.StatusCode != 403 || row.Threat != "sql_injection" {
+			t.Errorf("not blocked, but the log says so: %+v", row)
+		}
+	}
+}
+
 // gopath11, conssites23: only a listed proxy can say that the visitor used HTTPS.
 func TestRedirectCannotBeSkipped(t *testing.T) {
 	o := []origin{testOrigin(t, answer("ok"))}

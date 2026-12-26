@@ -1,6 +1,8 @@
 {{- include "aerish.check" . }}
 {{- $name := include "aerish.fullname" . }}
 {{- $g := .Values.gateway }}
+{{- /* An upgrade with --reuse-values has the values of the old chart, without the newer ones. */}}
+{{- $drain := dig "drainSeconds" 30 $g | int }}
 {{- $image := printf "%s:%s" $g.image.repository (default .Chart.AppVersion $g.image.tag) }}
 {{- if .Values.ingressClass.create }}
 apiVersion: networking.k8s.io/v1
@@ -66,6 +68,16 @@ metadata:
   name: {{ $name }}-console-copy
   labels: {{- include "aerish.labels" (list . "gateway") | nindent 4 }}
 type: Opaque
+{{- range list 1 2 3 }}
+---
+# More room for it: a Secret holds 1 MB.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $name }}-console-copy-{{ . }}
+  labels: {{- include "aerish.labels" (list $ "gateway") | nindent 4 }}
+type: Opaque
+{{- end }}
 {{- else if $g.settings }}
 ---
 apiVersion: v1
@@ -148,7 +160,7 @@ spec:
     rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
     {{- end }}
   {{- end }}
-  minReadySeconds: 5
+  minReadySeconds: {{ dig "minReadySeconds" 5 $g }}
   selector:
     matchLabels: {{- include "aerish.selector" (list . "gateway") | nindent 6 }}
   template:
@@ -164,7 +176,8 @@ spec:
         {{- with $g.podAnnotations }}{{ toYaml . | nindent 8 }}{{ end }}
     spec:
       serviceAccountName: {{ $name }}-gateway
-      terminationGracePeriodSeconds: {{ $g.terminationGracePeriodSeconds }}
+      # After drainSeconds the engine still gives open requests 20 seconds.
+      terminationGracePeriodSeconds: {{ max (int $g.terminationGracePeriodSeconds) (add $drain 25) }}
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets: {{- toYaml . | nindent 8 }}
       {{- end }}
@@ -196,6 +209,10 @@ spec:
             - { name: SECURITY_LOG_STDOUT, value: {{ $g.securityLog.stdout | quote }} }
             - { name: SECURITY_LOG_TOTAL_MB, value: {{ $g.securityLog.totalMB | int | quote }} }
             - { name: SECURITY_LOG_RETENTION_DAYS, value: "7" }
+            - { name: DRAIN_SECONDS, value: "1" }   # the waiting is done by preStop
+            {{- with dig "sharedLimits" "existingSecret" "" $g }}
+            - { name: RATE_LIMIT_REDIS_URL, valueFrom: { secretKeyRef: { name: {{ . }}, key: redis-url } } }
+            {{- end }}
             {{- with $g.extraEnv }}{{ toYaml . | nindent 12 }}{{ end }}
           ports:
             - { name: http, containerPort: 8080{{ if $g.hostPorts.enabled }}, hostPort: {{ $g.hostPorts.http }}{{ end }} }
@@ -213,6 +230,9 @@ spec:
             periodSeconds: 10
             timeoutSeconds: 5
             failureThreshold: 6
+          # Both containers go on for a while, or the pod counts as not ready at once and its node
+          # drops visitors whom a load balancer still sends there.
+          lifecycle: { preStop: { exec: { command: [/coraza-waf, --wait, {{ $drain | quote }}] } } }
           resources: {{- toYaml $g.resources | nindent 12 }}
           securityContext: {{- include "aerish.containerSecurity" . | nindent 12 }}
           volumeMounts:
@@ -267,6 +287,7 @@ spec:
             initialDelaySeconds: 90   # it waits for the API server and for its key first
             periodSeconds: 10
             failureThreshold: 6
+          lifecycle: { preStop: { exec: { command: [/coraza-waf, --wait, {{ $drain | quote }}] } } }
           resources: {{- toYaml .Values.controller.resources | nindent 12 }}
           securityContext: {{- include "aerish.containerSecurity" . | nindent 12 }}
           volumeMounts:
@@ -276,8 +297,8 @@ spec:
             - { name: settings, mountPath: /etc/aerish/settings, readOnly: true }
             {{- end }}
       volumes:
-        - { name: data, emptyDir: {} }
-        - { name: certs, emptyDir: { medium: Memory, sizeLimit: 64Mi } }   # private keys never reach a disk
+        - { name: data, emptyDir: { medium: Memory, sizeLimit: 128Mi } }   # with the copy of the Console's certificates: private keys never reach a disk
+        - { name: certs, emptyDir: { medium: Memory, sizeLimit: 64Mi } }
         - { name: logs, emptyDir: { sizeLimit: {{ add $g.securityLog.totalMB 256 }}Mi } }
         - { name: tmp, emptyDir: { sizeLimit: 256Mi } }
         {{- if and (not .Values.console.enabled) $g.settings }}
@@ -286,8 +307,14 @@ spec:
       {{- with $g.nodeSelector }}
       nodeSelector: {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- with $g.tolerations }}
-      tolerations: {{- toYaml . | nindent 8 }}
+      {{- if or $g.tolerations (eq $g.kind "Deployment") }}
+      tolerations:
+        {{- with $g.tolerations }}{{ toYaml . | nindent 8 }}{{ end }}
+        {{- if and (eq $g.kind "Deployment") (not (regexMatch "node.kubernetes.io/(not-ready|unreachable)" (toJson $g.tolerations))) }}
+        # A pod on a dead node is replaced after half a minute. Kubernetes itself takes five.
+        - { key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 30 }
+        - { key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 30 }
+        {{- end }}
       {{- end }}
       {{- if $g.affinity }}
       affinity: {{- toYaml $g.affinity | nindent 8 }}
@@ -295,6 +322,20 @@ spec:
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
+          {{- if gt (int $g.minNodes) 1 }}
+          whenUnsatisfiable: DoNotSchedule
+          minDomains: {{ $g.minNodes }}
+          nodeTaintsPolicy: Honor
+          {{- else }}
+          whenUnsatisfiable: ScheduleAnyway
+          {{- end }}
+          {{- if semverCompare ">=1.27.0-0" .Capabilities.KubeVersion.Version }}
+          matchLabelKeys: [pod-template-hash]   # an upgrade counts the new pods only
+          {{- end }}
+          labelSelector:
+            matchLabels: {{- include "aerish.selector" (list . "gateway") | nindent 14 }}
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
           whenUnsatisfiable: ScheduleAnyway
           labelSelector:
             matchLabels: {{- include "aerish.selector" (list . "gateway") | nindent 14 }}
@@ -316,7 +357,7 @@ spec:
 {{- end }}
 {{- /* With one replica a budget of one would block every drain of a node. */}}
 {{- $least := ternary $g.autoscaling.minReplicas $g.replicas $g.autoscaling.enabled | int }}
-{{- if and $g.podDisruptionBudget.enabled (eq $g.kind "Deployment") (gt $least ($g.podDisruptionBudget.minAvailable | int)) }}
+{{- if and $g.podDisruptionBudget.enabled (eq $g.kind "Deployment") (gt $least (default 1 $g.podDisruptionBudget.minAvailable | int)) }}
 ---
 apiVersion: policy/v1
 kind: PodDisruptionBudget
@@ -324,7 +365,11 @@ metadata:
   name: {{ $name }}-gateway
   labels: {{- include "aerish.labels" (list . "gateway") | nindent 4 }}
 spec:
-  minAvailable: {{ $g.podDisruptionBudget.minAvailable }}
+  {{- with $g.podDisruptionBudget.minAvailable }}
+  minAvailable: {{ . }}
+  {{- else }}
+  maxUnavailable: {{ $g.podDisruptionBudget.maxUnavailable }}
+  {{- end }}
   selector:
     matchLabels: {{- include "aerish.selector" (list . "gateway") | nindent 6 }}
 {{- end }}

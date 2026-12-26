@@ -101,7 +101,12 @@ gateway:
   # Block page and automatic bans when there is no Console (console.enabled: false). With a
   # Console these are set there. Example: { auto_ban: { enabled: true }, block_page: { org_name: PT Contoh } }
   settings: {}
-  extraEnv: []              # for example RATE_LIMIT_REDIS_URL, CLICKHOUSE_URL
+  # Every pod counts the requests of a visitor for itself, so that with 3 pods a limit is up to three
+  # times as high. With a Redis they count together: a Secret with the entry redis-url, for example
+  # redis://:password@redis.example:6379/0. When Redis is away each pod counts for itself again.
+  sharedLimits:
+    existingSecret: ""
+  extraEnv: []              # for example CLICKHOUSE_URL
   resources:
     requests: { cpu: 200m, memory: 384Mi }
     limits: { memory: 1Gi }
@@ -109,12 +114,21 @@ gateway:
   podLabels: {}
   nodeSelector: {}
   tolerations: []
-  affinity: {}              # empty = spread over the nodes when possible
+  # 1: the pods are spread over the nodes when possible. 2 or more: always over so many nodes; a pod
+  # waits rather than run on fewer nodes. Set 2 in every cluster with at least two nodes for it. To drain a
+  # node, the cluster needs one node more than minNodes, or no more pods than minNodes.
+  minNodes: 1
+  affinity: {}              # replaces the spreading above
   priorityClassName: ""
   podDisruptionBudget:
     enabled: true
-    minAvailable: 1
-  terminationGracePeriodSeconds: 45
+    maxUnavailable: 1       # nodes are emptied one after the other
+    minAvailable: null      # instead of maxUnavailable
+  # A pod that is about to stop serves visitors for so long, until the load balancer has noticed:
+  # the interval of its health check times the failures it waits for, and 10 more.
+  minReadySeconds: 5        # after this a new pod counts and the next old one may leave
+  drainSeconds: 30
+  terminationGracePeriodSeconds: 45   # at least drainSeconds + 25 is used
 
 # ---- The Console -----------------------------------------------------------------------------
 console:

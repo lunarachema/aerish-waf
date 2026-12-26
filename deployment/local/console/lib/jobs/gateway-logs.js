@@ -13,11 +13,18 @@ const fs = require('fs');
 const path = require('path');
 const { engineLogs, engineLogPart } = require('../engine-client');
 const { envNumber, every, later } = require('./util');
+const { STORE } = require('../config');
+const { readJson, writeJson } = require('../json-store');
 
 const DIR = String(process.env.SECURITY_LOG_DIR || '').trim();
 const ENABLED = process.env.GATEWAY_LOGS === 'true' && !!DIR;
 const NAME = /^([a-z]+-(\d{4}-\d{2}-\d{2}))((?:\.\d{1,5})?)\.jsonl$/;
 const DAY = 24 * 60 * 60 * 1000;
+const DROPPED = path.join(path.dirname(STORE), 'gateway-logs-dropped.json'); // copies removed for space: { name: day }, not fetched again
+const OF_THE_ENGINE_HERE = /^[a-z]+-\d{4}-\d{2}-\d{2}\.\d+\.jsonl$/; // it cleans up after itself
+let dropped = null;
+const removed = () => { if (!dropped) dropped = readJson(DROPPED, {}); return dropped; };
+const oldestDay = (now = Date.now()) => new Date(now - envNumber('SECURITY_LOG_RETENTION_DAYS', 90, 1) * DAY).toISOString().slice(0, 10);
 const PARTS_AT_ONCE = 16; // of one file in one round, so that no pod waits for another
 
 function localName(name, node) {
@@ -45,7 +52,7 @@ async function copyAll() {
     seen.add(node);
     for (const f of files) {
       const own = localName(f.name, node);
-      if (!own) continue;
+      if (!own || NAME.exec(f.name)[2] < oldestDay() || removed()[own]) continue;
       try { await copyFile(address, f.name, f.size, path.join(DIR, own)); } catch (_) { return; } // the pod is going away
     }
   }));
@@ -53,21 +60,23 @@ async function copyAll() {
 
 // The engine cleans up its own folder; the copies are cleaned up here, with the same limits.
 function cleanUp(now = Date.now()) {
-  const days = envNumber('SECURITY_LOG_RETENTION_DAYS', 90, 1);
   const max = envNumber('SECURITY_LOG_TOTAL_MB', 2048, 1) * 1024 * 1024;
-  const oldest = new Date(now - days * DAY).toISOString().slice(0, 10); const today = new Date(now).toISOString().slice(0, 10);
+  const oldest = oldestDay(now); const today = new Date(now).toISOString().slice(0, 10);
   const files = [];
   for (const name of fs.readdirSync(DIR)) {
     const m = /^[a-z]+-(\d{4}-\d{2}-\d{2})\..+\.jsonl$/.exec(name);
-    if (m) files.push({ file: path.join(DIR, name), day: m[1], size: sizeOf(path.join(DIR, name)) });
+    if (m && !OF_THE_ENGINE_HERE.test(name)) files.push({ file: path.join(DIR, name), day: m[1], size: sizeOf(path.join(DIR, name)) });
   }
   files.sort((a, b) => (a.day < b.day ? -1 : 1));
-  let total = files.reduce((n, f) => n + f.size, 0);
+  let changed = false; let total = files.reduce((n, f) => n + f.size, 0);
   for (const f of files) {
     if (f.day >= oldest && (total <= max || f.day >= today)) continue;
     fs.rmSync(f.file, { force: true });
     total -= f.size;
+    if (f.day >= oldest) { removed()[path.basename(f.file)] = f.day; changed = true; }
   }
+  for (const [name, day] of Object.entries(removed())) if (day < oldest) { delete dropped[name]; changed = true; }
+  if (changed) writeJson(DROPPED, dropped);
 }
 
 function start() {

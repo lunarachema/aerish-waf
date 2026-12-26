@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -45,4 +46,18 @@ func runHealthcheck(rawURL string) int {
 		return 1
 	}
 	return 0
+}
+
+// wantWait reports whether this is "--wait 30", and how long. With 0 or a wrong number it still is:
+// a second engine must never start beside the one that is about to stop.
+func wantWait(args []string) (bool, time.Duration) {
+	if len(args) < 2 || args[1] != "--wait" {
+		return false, 0
+	}
+	if len(args) == 3 {
+		if n, err := strconv.Atoi(args[2]); err == nil && n > 0 {
+			return true, time.Duration(n) * time.Second
+		}
+	}
+	return true, 0
 }

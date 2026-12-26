@@ -36,6 +36,7 @@ if (process.argv.includes('--reset-password')) {
   process.exitCode = require('./lib/server-reset').resetCommand(process.argv.slice(2));
   return;
 }
+require('./lib/only-one').onlyOne();
 prepare();
 const server = http.createServer(handle);
 // Slow senders: headers within 20 seconds, the whole request within two minutes.

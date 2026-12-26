@@ -66,7 +66,7 @@ metadata:
     app.kubernetes.io/component: gateway
     app.kubernetes.io/version: "local"
 spec:
-  minAvailable: 1
+  maxUnavailable: 1
   selector:
     matchLabels:
       app.kubernetes.io/name: aerish-waf
@@ -123,6 +123,51 @@ kind: Secret
 metadata:
   namespace: aerish-waf
   name: aerish-waf-console-copy
+  labels:
+    app.kubernetes.io/name: aerish-waf
+    app.kubernetes.io/instance: aerish-waf
+    app.kubernetes.io/component: gateway
+    app.kubernetes.io/version: "local"
+type: Opaque
+
+---
+# Source: aerish-waf/templates/gateway.yaml
+# More room for it: a Secret holds 1 MB.
+apiVersion: v1
+kind: Secret
+metadata:
+  namespace: aerish-waf
+  name: aerish-waf-console-copy-1
+  labels:
+    app.kubernetes.io/name: aerish-waf
+    app.kubernetes.io/instance: aerish-waf
+    app.kubernetes.io/component: gateway
+    app.kubernetes.io/version: "local"
+type: Opaque
+
+---
+# Source: aerish-waf/templates/gateway.yaml
+# More room for it: a Secret holds 1 MB.
+apiVersion: v1
+kind: Secret
+metadata:
+  namespace: aerish-waf
+  name: aerish-waf-console-copy-2
+  labels:
+    app.kubernetes.io/name: aerish-waf
+    app.kubernetes.io/instance: aerish-waf
+    app.kubernetes.io/component: gateway
+    app.kubernetes.io/version: "local"
+type: Opaque
+
+---
+# Source: aerish-waf/templates/gateway.yaml
+# More room for it: a Secret holds 1 MB.
+apiVersion: v1
+kind: Secret
+metadata:
+  namespace: aerish-waf
+  name: aerish-waf-console-copy-3
   labels:
     app.kubernetes.io/name: aerish-waf
     app.kubernetes.io/instance: aerish-waf
@@ -899,7 +944,7 @@ metadata:
 rules:
 - { apiGroups: [coordination.k8s.io], resources: [leases], verbs: [create] }
 - { apiGroups: [coordination.k8s.io], resources: [leases], resourceNames: [aerish-waf-leader], verbs: [get, update, patch] }
-- { apiGroups: [""], resources: [secrets], resourceNames: [aerish-waf-keys, aerish-waf-console-copy], verbs: [get, update] }
+- { apiGroups: [""], resources: [secrets], resourceNames: [aerish-waf-keys, aerish-waf-console-copy, aerish-waf-console-copy-1, aerish-waf-console-copy-2, aerish-waf-console-copy-3], verbs: [get, update] }
 - { apiGroups: [""], resources: [services], resourceNames: [aerish-waf-gateway], verbs: [get] }
 - { apiGroups: [""], resources: [pods], verbs: [list] }
 - { apiGroups: ["", events.k8s.io], resources: [events], verbs: [create, patch] }
@@ -1089,6 +1134,9 @@ spec:
       volumes:
         - { name: data, persistentVolumeClaim: { claimName: aerish-waf-console } }
         - { name: tmp, emptyDir: {} }
+      tolerations:
+        - { key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 60 }
+        - { key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 60 }
 
 ---
 # Source: aerish-waf/templates/gateway.yaml
@@ -1124,7 +1172,8 @@ spec:
         kubectl.kubernetes.io/default-container: waf
     spec:
       serviceAccountName: aerish-waf-gateway
-      terminationGracePeriodSeconds: 45
+      # After drainSeconds the engine still gives open requests 20 seconds.
+      terminationGracePeriodSeconds: 55
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
@@ -1153,6 +1202,7 @@ spec:
             - { name: SECURITY_LOG_STDOUT, value: "false" }
             - { name: SECURITY_LOG_TOTAL_MB, value: "512" }
             - { name: SECURITY_LOG_RETENTION_DAYS, value: "7" }
+            - { name: DRAIN_SECONDS, value: "1" }   # the waiting is done by preStop
           ports:
             - { name: http, containerPort: 8080 }
             - { name: https, containerPort: 8443 }
@@ -1169,6 +1219,9 @@ spec:
             periodSeconds: 10
             timeoutSeconds: 5
             failureThreshold: 6
+          # Both containers go on for a while, or the pod counts as not ready at once and its node
+          # drops visitors whom a load balancer still sends there.
+          lifecycle: { preStop: { exec: { command: [/coraza-waf, --wait, "30"] } } }
           resources:
             limits:
               memory: 1Gi
@@ -1219,6 +1272,7 @@ spec:
             initialDelaySeconds: 90   # it waits for the API server and for its key first
             periodSeconds: 10
             failureThreshold: 6
+          lifecycle: { preStop: { exec: { command: [/coraza-waf, --wait, "30"] } } }
           resources:
             limits:
               memory: 256Mi
@@ -1233,13 +1287,26 @@ spec:
             - { name: data, mountPath: /data }
             - { name: certs, mountPath: /etc/aerish/certs }
       volumes:
-        - { name: data, emptyDir: {} }
-        - { name: certs, emptyDir: { medium: Memory, sizeLimit: 64Mi } }   # private keys never reach a disk
+        - { name: data, emptyDir: { medium: Memory, sizeLimit: 128Mi } }   # with the copy of the Console's certificates: private keys never reach a disk
+        - { name: certs, emptyDir: { medium: Memory, sizeLimit: 64Mi } }
         - { name: logs, emptyDir: { sizeLimit: 768Mi } }
         - { name: tmp, emptyDir: { sizeLimit: 256Mi } }
+      tolerations:
+        # A pod on a dead node is replaced after half a minute. Kubernetes itself takes five.
+        - { key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 30 }
+        - { key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 30 }
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          matchLabelKeys: [pod-template-hash]   # an upgrade counts the new pods only
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: aerish-waf
+              app.kubernetes.io/instance: aerish-waf
+              app.kubernetes.io/component: gateway
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
           whenUnsatisfiable: ScheduleAnyway
           labelSelector:
             matchLabels:

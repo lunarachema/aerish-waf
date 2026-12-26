@@ -78,7 +78,7 @@ func (l *leakReport) addTo(ev *wafEvent, c *dlpRules) {
 		vars = ev.MatchedVars + "; " + vars
 	}
 	ev.MatchedVars = vars
-	if ev.Action == "allowed" {
+	if ev.unnamed() {
 		ev.Threat, ev.Severity, ev.RuleID, ev.Detail = "data_leak", "warning", "", l.what
 		if !l.complete {
 			ev.Detail += "; only the first " + itoa(c.limit>>10) + " KB were checked"

@@ -1,0 +1,27 @@
+# High availability in a cluster of four nodes behind a load balancer (deployment/kubernetes/test/ha.js).
+name: Uji HA
+on:
+  push: { branches: [uji-ha] }
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: { group: "${{ github.workflow }}-${{ github.ref }}", cancel-in-progress: true }
+jobs:
+  kubernetes:
+    name: Kubernetes, 4 nodes, load balancer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - run: kind version; kubectl version --client; helm version --short
+      - run: node deployment/kubernetes/test/ha.js
+
+  everything:
+    name: Kubernetes, all features
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - run: go mod download   # the CRDs of the Gateway API come from here
+        working-directory: deployment/kubernetes/controller
+      - run: node deployment/kubernetes/test/e2e.js

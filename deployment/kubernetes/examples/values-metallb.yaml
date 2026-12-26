@@ -1,0 +1,5 @@
+# Own servers. Needs MetalLB or kube-vip, which gives the Service an address that moves to a living node.
+gateway:
+  replicas: 2   # more only with at least three nodes, or a node cannot be drained
+  minNodes: 2
+  service: { type: LoadBalancer, externalTrafficPolicy: Local }

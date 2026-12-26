@@ -45,8 +45,8 @@ test('a trusted certificate survives saves, scans and test requests, and renews 
     assert.equal((await admin.post('/api/sites/' + s.id + '/issue-cert', { directory: 'staging' })).body.code, 'would_downgrade');
     assert.deepEqual(c.lego.calls(), []); assert.equal(c.live('a.test'), fp(good.cert));
     // On demand without a directory: production, because that is where it came from.
-    const next = ca.issue(['a.test'], 90); c.lego.next(next);
-    const r = await admin.post('/api/sites/' + s.id + '/issue-cert'); assert.equal(r.status, 202, r.text); assert.equal(r.body.site.cert.acme.state, 'requesting');
+    const next = ca.issue(['a.test'], 90); c.lego.next(next); c.lego.hold(); // it must still run when the answer is written
+    const r = await admin.post('/api/sites/' + s.id + '/issue-cert'); assert.equal(r.status, 202, r.text); assert.equal(r.body.site.cert.acme.state, 'requesting'); c.lego.release();
     assert.ok(await until(() => c.live('a.test') === fp(next.cert))); assert.match(c.lego.calls()[0], /--server https:\/\/acme-v02\.api/);
     // The authority answers with something worse: refused, and the pause begins.
     c.lego.next(staging.issue(['a.test'], 90)); await until(async () => (await admin.post('/api/sites/' + s.id + '/issue-cert')).status === 202);
@@ -95,6 +95,18 @@ test('a new site gets its certificate in the background once its name leads here
     assert.equal(r.status, 201, r.text); assert.equal(r.body.site.cert.source, 'self_signed');
     assert.ok(await until(() => c.lego.calls().some((x) => /--domains kedua\.test$/.test(x)))); assert.notEqual(c.live('kedua.test'), fp(second.cert));
     c.lego.release(); assert.ok(await until(() => c.live('kedua.test') === fp(second.cert)));
+  } finally { await c.stop(); }
+});
+
+test('an address among the other names does not spoil the certificate of the names', async () => {
+  // An address is its own answer, as with the resolver of the system.
+  for (const name of ['www.alamat.test', HERE, '192.168.42.14']) dns.names[name] = HERE;
+  const c = await start({ sites: [site('alamat.test', { aliases: [HERE, '192.168.42.14', 'www.alamat.test'] })], env: { ACME_ENABLED: 'true', ACME_DIRECTORY: LE } });
+  try {
+    const pair = ca.issue(['alamat.test', 'www.alamat.test'], 90); c.lego.next(pair);
+    assert.equal((await c.scan()).code, 0); assert.match(c.lego.calls()[0], /--domains alamat\.test --domains www\.alamat\.test$/);
+    assert.equal(c.live('alamat.test'), fp(pair.cert));
+    assert.equal((await c.scan()).code, 0); assert.equal(c.lego.calls().length, 1, 'the addresses are not tried again');
   } finally { await c.stop(); }
 });
 

@@ -1,0 +1,61 @@
+# Installs from the public repository on clean machines, as anyone would, and uses it for a
+# while (tests/server). Slow, so it runs only when asked: push to the branch uji-pasang.
+name: Uji pasang
+on:
+  push: { branches: [uji-pasang] }
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: { group: "${{ github.workflow }}-${{ github.ref }}", cancel-in-progress: true }
+env:
+  SOURCE: --branch ${{ github.ref_name }} https://github.com/${{ github.repository }}.git
+jobs:
+  # On the machine of GitHub itself: 4 CPU, 16 GB RAM, Docker is there.
+  langsung:
+    name: ${{ matrix.title }}
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { title: "Ubuntu 24.04", on: ubuntu-24.04 }
+          - { title: "Ubuntu 26.04", on: ubuntu-26.04 }
+          - { title: "Ubuntu 24.04 on ARM64", on: ubuntu-24.04-arm }
+          - { title: "Cloned with umask 077", on: ubuntu-24.04, umask: "077" }
+    env: { TITLE: "${{ matrix.title }}", UMASK: "${{ matrix.umask }}" }
+    steps:
+      - uses: actions/checkout@v6
+      # A program of GitHub holds 127.0.0.2:443 on some machines.
+      - run: |
+          sudo ss -Hltnp 'sport = :80 or sport = :443'
+          sudo fuser -k 80/tcp 443/tcp || true
+          sleep 2
+          curl -fsSI https://github.com > /dev/null
+          if sudo ss -Hltn 'sport = :80 or sport = :443' | grep .; then exit 1; fi
+      - run: node tests/server/run.js
+
+  # In a clean virtual machine with what the guide asks for at least, and with a real reboot.
+  server:
+    name: ${{ matrix.title }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { title: "Debian 12, 2 GB RAM, oldest kind of CPU", vm: debian12, cpu: kvm64 }
+          - { title: "Debian 13, 3 GB RAM", vm: debian13, memory: 3072, extra: charts }
+          - { title: "Ubuntu 22.04 as root, 2 GB RAM", vm: ubuntu2204, login: root, disk: 13 }
+          - { title: "Ubuntu 24.04 with its own Docker, 2 GB RAM", vm: ubuntu2404 distro, disk: 13, extra: firewall }
+          - { title: "Ubuntu 26.04, 2 GB RAM", vm: ubuntu2604, disk: 14, extra: firewall }
+          - { title: "Rocky Linux 9, 2 GB RAM", vm: rocky9 }
+    env: { TITLE: "${{ matrix.title }}" }
+    steps:
+      - uses: actions/checkout@v6
+      - run: tests/server/vm.sh ${{ matrix.vm }}
+        env: { MEMORY: "${{ matrix.memory || 2048 }}", DISK: "${{ matrix.disk || 12 }}", CPU: "${{ matrix.cpu || 'host' }}", LOGIN: "${{ matrix.login || 'pemilik' }}" }
+      - run: node tests/server/run.js buildx install console protect suites address container https acme care docker reboot upgrade broken ${{ matrix.extra }} ipv6 remove move package
+        env: { SERVER: ssh -F vm/ssh vm, HTTP_PORT: 8080, HTTPS_PORT: 8443, VISITOR: 10.0.2.2 }
+      - run: tail -60 vm/console.log
+        if: failure()

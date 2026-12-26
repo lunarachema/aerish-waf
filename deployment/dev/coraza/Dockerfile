@@ -8,7 +8,12 @@ RUN go mod download
 COPY *.go ./
 COPY crs ./crs
 ARG TARGETARCH
-RUN CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /coraza-waf .
+# On 2 CPU the compiler takes 1 GB of memory. GOFLAGS=-p=1 and GOGC=50 make that 0.6 GB, for a few
+# seconds more. What it compiled is kept, so a build after a small change takes seconds.
+ARG GOFLAGS
+ARG GOGC
+RUN --mount=type=cache,target=/root/.cache/go-build \
+  CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /coraza-waf .
 # Ownership of the log folder: a new named volume takes it over from the image.
 RUN mkdir -p /out/var/log/aerish
 

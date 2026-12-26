@@ -3,7 +3,9 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestWantHealthcheck(t *testing.T) {
@@ -61,5 +63,18 @@ func TestHealthAnswers(t *testing.T) {
 	}
 	if status := lab.get("site.test", "/"); status != 200 {
 		t.Errorf("a draining engine must keep serving, got %d", status)
+	}
+}
+
+func TestWantWait(t *testing.T) {
+	for args, want := range map[string]time.Duration{"--wait 30": 30 * time.Second, "--wait 0": 0, "--wait": 0, "--wait x": 0, "--wait -1": 0} {
+		if on, got := wantWait(append([]string{"coraza-waf"}, strings.Fields(args)...)); !on || got != want {
+			t.Errorf("%s: %v %v, expected %v", args, on, got, want)
+		}
+	}
+	for _, args := range []string{"", "--validate 30"} {
+		if on, _ := wantWait(append([]string{"coraza-waf"}, strings.Fields(args)...)); on {
+			t.Errorf("%q does not start the engine", args)
+		}
 	}
 }

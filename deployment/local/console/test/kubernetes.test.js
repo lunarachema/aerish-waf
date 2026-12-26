@@ -98,6 +98,26 @@ test('gateway pods get the files with the key, and hear of a change at once', as
   } finally { await stop(); }
 });
 
+test('a new or unreadable volume is never handed out as an empty list of sites', async () => {
+  const { c, stop } = await startAll({ files: { 'certs/a.test/fullchain.pem': 'CHAIN' } });
+  const url = '/internal/gateway/files'; const headers = { 'X-Aerish-Key': KEY }; const list = c.file('sites.json');
+  try {
+    const visitor = c.client();
+    fs.rmSync(list, { force: true });
+    const fresh = await visitor.get(url, { headers });
+    assert.equal(fresh.status, 200); assert.equal(fresh.headers['x-aerish-new'], '1');
+    fs.writeFileSync(list, '[]'); // somebody removed the last site
+    const emptied = await visitor.get(url, { headers });
+    assert.equal(emptied.status, 200); assert.equal(emptied.headers['x-aerish-new'], undefined);
+    fs.rmSync(list); fs.symlinkSync('sites.json', list); // cannot be read, for root as well
+    assert.equal((await visitor.get(url, { headers })).status, 503);
+    fs.rmSync(list); fs.writeFileSync(list + '.bak', '[]'); // lost, but there were sites
+    assert.equal((await visitor.get(url, { headers })).status, 503);
+    fs.writeFileSync(list, '[]');
+    assert.equal((await visitor.get(url, { headers })).status, 200);
+  } finally { await stop(); }
+});
+
 test('outside a cluster neither the files nor the page exist', async () => {
   const c = await startConsole({ env: { WAF_CONTROL_KEY: KEY } });
   try {
@@ -118,9 +138,10 @@ test('the logs of every gateway pod are copied line by line, also over a restart
   const at = new Date().toISOString();
   const line = (id) => JSON.stringify({ id, timestamp: at, action: 'blocked', site: 'a.test', client_ip: '192.0.2.' + id, uri: '/?q=' + 'ü'.repeat(id) }) + '\n';
   let log = Buffer.from(line(1) + line(2) + '{"half');
+  const asked = [];
   const engine = await listen((req, res) => {
-    const u = new URL(req.url, 'http://x');
-    if (u.pathname === '/logs') return res.end(JSON.stringify({ node: 'gw-1', files: [{ name, size: log.length }] }));
+    const u = new URL(req.url, 'http://x'); asked.push(u.pathname);
+    if (u.pathname === '/logs') return res.end(JSON.stringify({ node: 'gw-1', files: [{ name, size: log.length }, { name: 'blocked-2020-01-01.jsonl', size: 9 }] }));
     if (u.pathname === '/logs/' + name) return res.end(log.subarray(Number(u.searchParams.get('from'))));
     res.writeHead(404); return res.end();
   });
@@ -131,21 +152,22 @@ test('the logs of every gateway pod are copied line by line, also over a restart
     await until('two whole lines', has(line(1) + line(2)));
     log = Buffer.from(line(1) + line(2) + line(3));
     await until('the third line', has(line(1) + line(2) + line(3)));
+    assert.ok(!asked.includes('/logs/blocked-2020-01-01.jsonl'), 'older than what is kept');
     await c.restart(() => { log = Buffer.from(line(1) + line(2) + line(3) + line(4)); });
     await until('nothing twice after a restart', has(line(1) + line(2) + line(3) + line(4)));
   } finally { await c.stop(); await new Promise((r) => { engine.server.closeAllConnections(); engine.server.close(r); }); }
 });
 
 test('old copies are deleted, today stays', () => {
-  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'aerish-logs-'));
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'aerish-logs-')); const data = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'aerish-logs-data-'));
   const out = require('node:child_process').execFileSync(process.execPath, ['-e', `
     const fs = require('fs'); const p = require('path'); const d = process.env.SECURITY_LOG_DIR; const day = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10);
     for (const [n, node] of [[40, 'a'], [3, 'a'], [2, 'b'], [0, 'a']]) fs.writeFileSync(p.join(d, 'blocked-' + day(n) + '.' + node + '.jsonl'), 'x'.repeat(700000));
-    fs.writeFileSync(p.join(d, 'other.txt'), '');
+    fs.writeFileSync(p.join(d, 'other.txt'), ''); fs.writeFileSync(p.join(d, 'blocked-' + day(3) + '.2.jsonl'), 'x'.repeat(700000)); // of the engine here
     require('./lib/jobs/gateway-logs').cleanUp();
-    console.log(fs.readdirSync(d).length);`], { cwd: path.join(__dirname, '..'), env: { ...process.env, SECURITY_LOG_DIR: dir, SECURITY_LOG_RETENTION_DAYS: '30', SECURITY_LOG_TOTAL_MB: '1' } }).toString().trim();
-  fs.rmSync(dir, { recursive: true });
-  assert.equal(out, '2'); // today and other.txt
+    console.log(fs.readdirSync(d).length + ' ' + Object.keys(JSON.parse(fs.readFileSync(p.dirname(process.env.STORE) + '/gateway-logs-dropped.json'))).length);`], { cwd: path.join(__dirname, '..'), env: { ...process.env, SECURITY_LOG_DIR: dir, STORE: path.join(data, 'sites.json'), SECURITY_LOG_RETENTION_DAYS: '30', SECURITY_LOG_TOTAL_MB: '1' } }).toString().trim();
+  for (const d of [dir, data]) fs.rmSync(d, { recursive: true });
+  assert.equal(out, '3 2'); // today, other.txt and the file of the engine here; two copies are not fetched again
 });
 
 test('the page shows our Ingresses with their protection and problems', async () => {

@@ -5,6 +5,7 @@ package main
 // SQL injections look like code execution.
 
 import (
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -28,6 +29,13 @@ var tagThreats = map[string]string{
 // nodeRules are the JavaScript rules among the CRS rules for generic attacks.
 var nodeRules = map[int]bool{934100: true, 934101: true, 934130: true}
 
+// errorPage is the CRS rule for an answer with status 5xx. The status of the event says that
+// already, so this rule names an event only when nothing else was found.
+const errorPage = "950100"
+
+// unnamed: nothing was found so far that deserves to name the event.
+func (ev *wafEvent) unnamed() bool { return ev.Action == "allowed" || ev.RuleID == errorPage }
+
 // threatOf returns the kind of attack a rule looks for; attack is false for the rules
 // that only prepare or count something and match on every request.
 func threatOf(rule types.RuleMetadata) (threat string, attack bool) {
@@ -50,6 +58,7 @@ func threatOf(rule types.RuleMetadata) (threat string, attack bool) {
 type ruleSummary struct {
 	ruleID, threat, severity string
 	where                    string // "942100 ARGS:q; 942190 ARGS:q"
+	inAnswer                 bool   // nothing in the request matched, only rules about the answer
 }
 
 type attackMatch struct {
@@ -74,6 +83,10 @@ func summarize(rules []types.MatchedRule) ruleSummary {
 	if len(matches) == 0 {
 		return ruleSummary{}
 	}
+	where := matchedVarNames(matches)
+	if more := slices.DeleteFunc(slices.Clone(matches), func(m attackMatch) bool { return strconv.Itoa(m.Rule().ID()) == errorPage }); len(more) > 0 {
+		matches = more
+	}
 	threat := mainThreat(matches)
 	var best *attackMatch
 	for i := range matches {
@@ -83,7 +96,11 @@ func summarize(rules []types.MatchedRule) ruleSummary {
 	}
 	return ruleSummary{
 		ruleID: strconv.Itoa(best.Rule().ID()), threat: threat,
-		severity: best.Rule().Severity().String(), where: matchedVarNames(matches),
+		severity: best.Rule().Severity().String(), where: where,
+		// The same kind has rules about requests: the search for backups and admin pages.
+		inAnswer: !slices.ContainsFunc(matches, func(m attackMatch) bool {
+			return m.threat != "disclosure" || m.Rule().Phase() < types.PhaseResponseHeaders
+		}),
 	}
 }
 

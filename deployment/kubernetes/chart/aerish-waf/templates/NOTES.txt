@@ -30,3 +30,12 @@ First password of the user "{{ .Values.console.user }}" (it has to be changed at
 
 New hosts start in the mode "{{ .Values.controller.siteDefaults.mode }}"{{ if eq (default "monitor" .Values.controller.siteDefaults.mode) "monitor" }}: attacks are recorded but NOT stopped.
 Look at the events for a few days, then block with the annotation waf.aerish.com/mode: block{{ end }}.
+{{- $g := .Values.gateway }}
+{{- if and (gt (max (int $g.replicas) (int $g.autoscaling.maxReplicas)) 1) (not (dig "sharedLimits" "existingSecret" "" $g)) (not (contains "RATE_LIMIT_REDIS_URL" (toJson $g.extraEnv))) }}
+
+Every gateway pod counts rate limits for itself, so with several pods a limit is higher than you set it. For one common count set gateway.sharedLimits.existingSecret (a Redis).
+{{- end }}
+{{- if and (eq $g.kind "Deployment") (lt (int $g.minNodes) 2) }}
+
+High availability: with two or more nodes set gateway.minNodes=2. The gateway pods then never all run on one node. With exactly two nodes keep gateway.replicas=2, or a node cannot be drained.
+{{- end }}

@@ -267,9 +267,9 @@ func (e *engine) refuse(w http.ResponseWriter, r *http.Request, q *reqInfo, no *
 }
 
 // addObserved turns the event of a request that passed into "detected" when a rule that
-// only watches would have refused it.
+// only watches would have refused it. An attack stays the headline.
 func (q *reqInfo) addObserved(ev *wafEvent) {
-	if no := q.observed; no != nil && ev.Action == "allowed" {
+	if no := q.observed; no != nil && ev.unnamed() {
 		ev.Action, ev.Threat, ev.Severity, ev.RuleID, ev.Detail = "detected", no.threat, "warning", no.ruleID, no.reason
 	}
 }

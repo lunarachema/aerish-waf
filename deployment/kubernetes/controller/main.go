@@ -104,9 +104,13 @@ func run(ctx context.Context) error {
 		return err
 	}
 	scheme := newScheme()
+	// Who loses the lease stops and starts again, and its pod gets no visitors meanwhile. Only statuses
+	// wait for a new leader, so a short pause of the API server need not cost a pod.
+	lease, renew, retry := 60*time.Second, 40*time.Second, 5*time.Second
 	mgr, err := ctrl.NewManager(kube, ctrl.Options{
 		Scheme: scheme, Metrics: metricsserver.Options{BindAddress: "0"},
 		LeaderElection: true, LeaderElectionID: cfg.leaseName, LeaderElectionNamespace: cfg.namespace, LeaderElectionReleaseOnCancel: true,
+		LeaseDuration: &lease, RenewDeadline: &renew, RetryPeriod: &retry,
 		Cache: cacheOptions(cfg),
 	})
 	if err != nil {
@@ -143,11 +147,9 @@ func run(ctx context.Context) error {
 				return packed, nil
 			}
 			if cfg.cacheSecret == "" {
-				return nil, errors.New("no copy")
+				return nil, errNoCopy
 			}
-			var s core.Secret
-			err := direct.Get(ctx, types.NamespacedName{Namespace: cfg.namespace, Name: cfg.cacheSecret}, &s)
-			return s.Data[cacheKey], err
+			return loadCopy(ctx, direct, cfg.namespace, cfg.cacheSecret)
 		}
 		g.console = newConsoleSync(cfg.consoleURL, key, cfg.consolePeriod, saved, func() {
 			select {

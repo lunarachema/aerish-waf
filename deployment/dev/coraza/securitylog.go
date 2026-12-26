@@ -41,7 +41,8 @@ const (
 // threat and rule_id that have no line of their own; they happened between repeat_from
 // and repeat_to. request_id, path, status and matched_vars are those of the last one. The
 // number of events is therefore the sum of repeat, counting 1 for a line without it.
-// client_ip and rule_id are empty in a line that sums up too many different ones.
+// client_ip and rule_id are empty in a line that sums up too many different ones. Only the
+// rule of error pages keeps its number (see fold).
 type securityAuditEvent struct {
 	Timestamp   string `json:"timestamp"`
 	RequestID   string `json:"request_id"`
@@ -387,8 +388,12 @@ func (f *floodGuard) fold(rec securityAuditEvent, now time.Time) bool {
 			f.full[rec.Action]++
 			return false
 		}
-		key.client, key.rule = "", ""
-		rec.ClientIP, rec.Country, rec.RuleID = "", "", ""
+		key.client, rec.ClientIP, rec.Country = "", "", ""
+		// When a server is down, thousands of ordinary visitors get an error page. Whoever counts
+		// attacks must be able to tell them apart.
+		if rec.RuleID != errorPage {
+			key.rule, rec.RuleID = "", ""
+		}
 		if g = f.groups[key]; g == nil {
 			g = &floodGroup{seen: floodFullLines}
 			f.groups[key] = g

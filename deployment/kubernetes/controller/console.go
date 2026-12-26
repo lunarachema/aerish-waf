@@ -11,16 +11,23 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"path"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	core "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 )
 
@@ -28,6 +35,7 @@ const (
 	bundlePath   = "/internal/gateway/files"
 	bundleMax    = 64 << 20
 	cacheMax     = 900 << 10 // a Secret holds 1 MiB
+	cacheParts   = 4         // so many Secrets at most; they are a part of the chart
 	cacheKey     = "files.json.gz"
 	consoleGrace = 60 * time.Second // before serving without the sites of the Console
 	consoleFirst = 5 * time.Second
@@ -39,6 +47,7 @@ const (
 type bundle struct {
 	files map[string][]byte
 	etag  string
+	fresh bool // the volume of the Console is new, nobody has saved a site in it
 }
 
 // bundleNames is what may be in a bundle. The names become paths, so nothing else is taken.
@@ -48,9 +57,10 @@ var bundleNames = map[string]bool{
 	"geo/ip-country-ipv6.csv.gz": true,
 }
 
-// cachedNames is the part that goes into the Secret: what was set up by hand. The rest are
-// downloads that can be large and come again.
-var cachedNames = map[string]bool{sitesFile: true, settingsFileName: true, "global-blocklist.json": true}
+// cachedNames is the part that goes into the Secret: what was set up by hand, and bans. The rest
+// are downloads that can be large and come again.
+var cachedNames = map[string]bool{sitesFile: true, settingsFileName: true, "global-blocklist.json": true,
+	"auto-ban-blocklist.conf": true, "tor-exit-nodes.json": true}
 
 func bundleName(name string) bool {
 	if rest, ok := strings.CutPrefix(name, certsPrefix); ok {
@@ -138,6 +148,13 @@ func (c *consoleSync) Start(ctx context.Context) error {
 		if ctx.Err() != nil {
 			return nil
 		}
+		if err == nil && next != nil && next.fresh {
+			if had, unread := c.hadSites(ctx); unread != nil {
+				next, err = nil, fmt.Errorf("the Console has a new volume, and the copy of its sites cannot be read: %w", unread)
+			} else if had {
+				next, err = nil, errNewVolume
+			}
+		}
 		c.report(logger.Info, err)
 		if err == nil {
 			if next != nil {
@@ -164,6 +181,30 @@ func (c *consoleSync) Start(ctx context.Context) error {
 	}
 	return nil
 }
+
+// errNewVolume: a lost volume must not take the sites offline. The Console has a sites.json again as
+// soon as its backup is restored there or a site is saved.
+var errNewVolume = errors.New("the Console has a new, empty volume. The sites it had before stay in use until its backup is restored or a site is saved there")
+
+// An error means: not known. Then nothing of the empty volume is taken over.
+func (c *consoleSync) hadSites(ctx context.Context) (bool, error) {
+	files, _, _ := c.files()
+	if files == nil {
+		var err error
+		files, err = c.fromCache(ctx)
+		if errors.Is(err, errNoCopy) || apierrors.IsNotFound(err) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+	}
+	var sites []json.RawMessage
+	return json.Unmarshal(files[sitesFile], &sites) == nil && len(sites) > 0, nil
+}
+
+// errNoCopy: this cluster never had a site from a Console.
+var errNoCopy = errors.New("there is no copy")
 
 func (c *consoleSync) set(b *bundle, live bool) {
 	c.mu.Lock()
@@ -224,7 +265,7 @@ func (c *consoleSync) fetch(ctx context.Context, etag string, limit time.Duratio
 	if err != nil {
 		return nil, err
 	}
-	return &bundle{files, res.Header.Get("ETag")}, nil
+	return &bundle{files, res.Header.Get("ETag"), res.Header.Get("X-Aerish-New") == "1"}, nil
 }
 
 func (c *consoleSync) fromCache(ctx context.Context) (map[string][]byte, error) {
@@ -237,7 +278,7 @@ func (c *consoleSync) fromCache(ctx context.Context) (map[string][]byte, error) 
 
 func unpackCache(packed []byte) (map[string][]byte, error) {
 	if len(packed) == 0 {
-		return nil, errors.New("empty")
+		return nil, errNoCopy
 	}
 	gz, err := gzip.NewReader(bytes.NewReader(packed))
 	if err != nil {
@@ -269,4 +310,64 @@ func packCache(files map[string][]byte) ([]byte, error) {
 		return nil, err
 	}
 	return b.Bytes(), nil
+}
+
+// The copy lies in one Secret or, with hundreds of certificates, in several. Each says to which copy
+// it belongs, because they cannot be written all at once.
+const (
+	cacheCount = "parts"
+	cacheSum   = "sum"
+)
+
+func copySecret(name string, part int) string {
+	if part == 0 {
+		return name
+	}
+	return fmt.Sprintf("%s-%d", name, part)
+}
+
+func loadCopy(ctx context.Context, c client.Reader, namespace, name string) ([]byte, error) {
+	var packed []byte
+	count, sum := 1, ""
+	for i := 0; i < count; i++ {
+		var s core.Secret
+		if err := c.Get(ctx, types.NamespacedName{Namespace: namespace, Name: copySecret(name, i)}, &s); err != nil {
+			return nil, err
+		}
+		if i == 0 {
+			sum = string(s.Data[cacheSum])
+			if n, err := strconv.Atoi(string(s.Data[cacheCount])); err == nil && n > 1 && n <= cacheParts {
+				count = n
+			}
+		} else if string(s.Data[cacheSum]) != sum {
+			return nil, errors.New("the copy is being written")
+		}
+		packed = append(packed, s.Data[cacheKey]...)
+	}
+	return packed, nil
+}
+
+// saveCopy writes the first part last: until then the old copy, or none, is what a new pod finds.
+func saveCopy(ctx context.Context, read client.Reader, write client.Writer, namespace, name string, packed []byte) error {
+	count := max(1, (len(packed)+cacheMax-1)/cacheMax)
+	if count > cacheParts {
+		return fmt.Errorf("the sites and certificates of the Console are too large to keep a copy of them (%d KB): new gateway pods cannot serve them while the Console is away", len(packed)>>10)
+	}
+	hash := sha256.Sum256(packed)
+	sum := hex.EncodeToString(hash[:])
+	for i := count - 1; i >= 0; i-- {
+		var s core.Secret
+		if err := read.Get(ctx, types.NamespacedName{Namespace: namespace, Name: copySecret(name, i)}, &s); err != nil {
+			return err
+		}
+		part := packed[i*cacheMax : min(len(packed), (i+1)*cacheMax)]
+		if string(s.Data[cacheSum]) == sum && bytes.Equal(s.Data[cacheKey], part) {
+			continue
+		}
+		s.Data = map[string][]byte{cacheKey: part, cacheCount: []byte(strconv.Itoa(count)), cacheSum: []byte(sum)}
+		if err := write.Update(ctx, &s); err != nil {
+			return err
+		}
+	}
+	return nil
 }

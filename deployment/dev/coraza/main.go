@@ -28,6 +28,11 @@ func main() {
 	if on, healthURL := wantHealthcheck(os.Args); on {
 		os.Exit(runHealthcheck(healthURL))
 	}
+	// The image has no shell and no sleep. Kubernetes runs this before it stops a pod.
+	if on, n := wantWait(os.Args); on {
+		time.Sleep(n)
+		return
+	}
 	sitesPath := env("SITES_JSON", "/data/sites.json")
 	defaultPolicy, engineOverride := policyEnv()
 

@@ -18,7 +18,10 @@ const OLD_NAMES = {
 // rules and limits, where a rule exception would change nothing.
 const ATTACKS = new Set(['sql_injection', 'xss', 'rce', 'lfi', 'rfi', 'php', 'java', 'nodejs', 'protocol', 'injection', 'ssrf', 'session_fixation',
   'disclosure', 'scanner', 'reputation', 'semantic', 'upload', 'waf']);
+// CRS 950100, an answer with an error. The engine names an event so only when nothing else was
+// found. A server that is down gives one for every ordinary visit, and nobody attacked.
+const ERROR_PAGE = '950100';
 
 const threatKey = (raw) => { const v = String(raw || '').toLowerCase(); return Object.hasOwn(OLD_NAMES, v) ? OLD_NAMES[v] : v; };
 
-module.exports = { ATTACKS, OLD_NAMES, THREATS, threatKey };
+module.exports = { ATTACKS, ERROR_PAGE, OLD_NAMES, THREATS, threatKey };

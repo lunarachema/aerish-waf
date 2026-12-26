@@ -77,7 +77,8 @@ tetap harus ditambal.
 - **Bukan penahan DDoS besar.** Banjir lalu lintas yang memenuhi jalur internet server perlu ditahan sebelum sampai ke server.
 - **Satu server, satu titik.** Kalau server WAF mati, situs di belakangnya tidak terjangkau. Pembaruan membuat jeda beberapa detik.
 - Kunjungan lewat IPv6 mati sampai dinyalakan dengan `./aerish enable ipv6` (perlu Docker 27). Pasang DNS `AAAA` sesudah itu, bukan sebelumnya. Baru diuji di jaringan tiruan.
-- Pemasangan baru diuji di Linux ARM64, dan Kubernetes di k3s ARM64. Di x86_64, mesinnya sudah berjalan di server kami, tetapi pemasangnya belum dicoba.
+- Pemasangan sudah diuji di server bersih: Ubuntu 22.04, 24.04, dan 26.04, Debian 12 dan 13, dan Rocky Linux 9 (x86_64), serta Ubuntu 24.04 (ARM64). Distribusi lain belum dicoba.
+- Kubernetes sudah diuji di k3s ARM64 dan di cluster kind x86_64 empat node. Cluster dari penyedia cloud belum dicoba.
 - Telegram, Slack, Discord, dan Teams belum diuji dengan layanan aslinya.
 - Jawaban yang dikompres dengan br atau zstd, PDF, dan berkas biner tidak diperiksa untuk data pribadi.
 - `./aerish enable whatsapp` belum bisa dipakai di versi community, karena programnya tidak ikut di repo ini.

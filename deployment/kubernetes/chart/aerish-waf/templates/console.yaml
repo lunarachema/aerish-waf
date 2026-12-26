@@ -72,6 +72,9 @@ spec:
             - { name: WAF_REPLICAS, value: {{ ternary $g.autoscaling.minReplicas $g.replicas $g.autoscaling.enabled | quote }} }
             {{- end }}
             - { name: GATEWAY_FILES, value: "true" }
+            {{- if or $c.persistence.existingClaim (has "ReadWriteMany" $c.persistence.accessModes) }}
+            - { name: SHARED_DATA, value: "true" }   # never two Consoles on one folder
+            {{- end }}
             - { name: GATEWAY_LOGS, value: "true" }
             {{- if $inCluster }}
             - { name: KUBERNETES_UI, value: {{ $c.kubernetesAccess }} }
@@ -128,9 +131,12 @@ spec:
       {{- with $c.nodeSelector }}
       nodeSelector: {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- with $c.tolerations }}
-      tolerations: {{- toYaml . | nindent 8 }}
-      {{- end }}
+      tolerations:
+        {{- with $c.tolerations }}{{ toYaml . | nindent 8 }}{{ end }}
+        {{- if not (regexMatch "node.kubernetes.io/(not-ready|unreachable)" (toJson $c.tolerations)) }}
+        - { key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 60 }
+        - { key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 60 }
+        {{- end }}
       {{- with $c.affinity }}
       affinity: {{- toYaml . | nindent 8 }}
       {{- end }}

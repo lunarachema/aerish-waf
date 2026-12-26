@@ -5,8 +5,8 @@ package main
 // gateway pod writes these.
 
 import (
-	"bytes"
 	"context"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -168,9 +168,20 @@ func publishedAddresses(ctx context.Context, direct client.Reader, cfg config) (
 		if err := direct.List(ctx, &pods, client.InNamespace(cfg.namespace), client.MatchingLabelsSelector{Selector: selector}); err != nil {
 			return nil, err
 		}
+		// The pod of a dead node stays "Running", because nobody there says otherwise. It is not ready.
+		var running []string
 		for _, p := range pods.Items {
-			if p.Status.Phase == core.PodRunning && p.DeletionTimestamp == nil {
+			if p.Status.Phase != core.PodRunning || p.DeletionTimestamp != nil {
+				continue
+			}
+			running = append(running, p.Status.HostIP)
+			if slices.ContainsFunc(p.Status.Conditions, func(c core.PodCondition) bool { return c.Type == core.PodReady && c.Status == core.ConditionTrue }) {
 				add(p.Status.HostIP)
+			}
+		}
+		if len(out) == 0 { // better the old addresses than none
+			for _, ip := range running {
+				add(ip)
 			}
 		}
 	case cfg.publishName.Name != "":
@@ -230,20 +241,5 @@ func (w *statusWriter) keepCopy(ctx context.Context, packed []byte) error {
 	if packed == nil || w.cfg.cacheSecret == "" {
 		return nil
 	}
-	if len(packed) > cacheMax {
-		log.FromContext(ctx).Info("the sites and certificates of the Console are too large for a Secret, there is no copy of them", "kilobytes", len(packed)>>10)
-		return nil
-	}
-	var s core.Secret
-	if err := w.direct.Get(ctx, types.NamespacedName{Namespace: w.cfg.namespace, Name: w.cfg.cacheSecret}, &s); err != nil {
-		return err
-	}
-	if bytes.Equal(s.Data[cacheKey], packed) {
-		return nil
-	}
-	if s.Data == nil {
-		s.Data = map[string][]byte{}
-	}
-	s.Data[cacheKey] = packed
-	return w.client.Update(ctx, &s)
+	return saveCopy(ctx, w.direct, w.client, w.cfg.namespace, w.cfg.cacheSecret, packed)
 }

@@ -52,7 +52,7 @@ const NOT_NEEDED = new Set([
   'certificates.json', 'lego', 'renew-now', 'removed-certs', // the state of requests, not the certificates
   'login-limits.json', 'account-resets', 'forwarding-position.json', 'alert-state.json', 'event-summary', 'selftests.json',
   'changes.json', 'audit.log', 'audit.log.1', 'audit-anchor.json', // a trail belongs to the server it was written on
-  'backups',
+  'backups', 'gateway-logs-dropped.json', 'console.lock',
 ]);
 const ARCHIVE = /^audit-.*\.log$/;
 const LEFTOVER = /\.(bak|tmp|failed)$/;

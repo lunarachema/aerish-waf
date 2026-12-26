@@ -1,6 +1,8 @@
 # Aerish WAF on one server. Managed by ./aerish (install, upgrade, backup, status ...);
 # all choices are in .env, see .env.example. Own additions belong in
 # docker-compose.override.yml, which Compose reads by itself and an upgrade never touches.
+# Our own images are built or loaded on this server. They are never fetched (pull_policy): the
+# name "aerish" on Docker Hub is not ours.
 name: aerish
 
 x-common: &common
@@ -15,7 +17,10 @@ services:
   waf:
     <<: *common
     image: ${AERISH_REGISTRY:-aerish}/coraza-waf:${AERISH_VERSION:-local}
-    build: ../dev/coraza
+    pull_policy: never
+    build:
+      context: ../dev/coraza
+      args: { GOFLAGS: "-p=1", GOGC: "50" }  # less memory: the sites run on this server meanwhile
     environment:
       AERISH_VERSION: "${AERISH_RELEASE:-${AERISH_VERSION:-local}}"
       SITES_JSON: /data/sites.json
@@ -61,6 +66,7 @@ services:
   console:
     <<: *common
     image: ${AERISH_REGISTRY:-aerish}/console:${AERISH_VERSION:-local}
+    pull_policy: never
     build: ../local/console
     init: true  # collects finished helper programs (openssl, lego)
     environment:
@@ -137,6 +143,7 @@ services:
     <<: *common
     profiles: ["traffic"]
     image: ${AERISH_REGISTRY:-aerish}/dashboard:${AERISH_VERSION:-local}
+    pull_policy: never
     build: ../local/dashboard
     init: true
     environment:
@@ -155,6 +162,7 @@ services:
     <<: *common
     profiles: ["whatsapp"]
     image: ${AERISH_REGISTRY:-aerish}/wa-bridge:${AERISH_VERSION:-local}
+    pull_policy: never
     build: ../local/wa-bridge
     environment:
       WA_BRIDGE_TOKEN: "${WA_BRIDGE_TOKEN:-}"

@@ -17,15 +17,15 @@ die()  { printf 'Gagal: %s\n' "$*" >&2; exit 1; }
 # .env is data, never shell code: a password may contain any character.
 get() {
   local v
-  v="$(awk -v k="$1" 'index($0, k "=") == 1 { v = substr($0, length(k) + 2) } END { print v }' "$ENV_FILE" 2>/dev/null || true)"
+  v="$(awk -v k="$1" '{ sub(/\r$/, "") } index($0, k "=") == 1 { v = substr($0, length(k) + 2) } END { print v }' "$ENV_FILE" 2>/dev/null || true)"
   case "$v" in \'*\') v="${v#\'}"; v="${v%\'}" ;; \"*\") v="${v#\"}"; v="${v%\"}" ;; esac
   printf '%s' "${v:-${2:-}}"
 }
 put() { # put KEY VALUE: replaces the line or adds it
   case "$2" in *\'*|*$'\n'*) die "nilai untuk $1 tidak boleh berisi tanda petik tunggal atau baris baru" ;; esac
   K="$1" V="$2" awk 'BEGIN { k = ENVIRON["K"]; line = k "=\x27" ENVIRON["V"] "\x27" }
-    index($0, k "=") == 1 { if (!done) print line; done = 1; next } { print } END { if (!done) print line }' "$ENV_FILE" > "$ENV_FILE.new"
-  mv "$ENV_FILE.new" "$ENV_FILE"
+    index($0, k "=") == 1 { if (!done) print line; done = 1; next } { print } END { if (!done) print line }' "$ENV_FILE" > "$ENV_FILE.new" \
+    && [ -s "$ENV_FILE.new" ] && mv "$ENV_FILE.new" "$ENV_FILE" || die ".env tidak bisa ditulis, isinya tidak diubah. Periksa ruang disk."
 }
 secret() { openssl rand -hex 32 2>/dev/null || od -An -N32 -tx1 /dev/urandom | tr -d ' \n'; }
 
@@ -70,18 +70,30 @@ dc() {
 down_all() { dc --profile traffic --profile whatsapp down --remove-orphans; }  # also what .env no longer names
 # WhatsApp needs a program that not every package contains.
 has_whatsapp() { [ -f ../local/wa-bridge/Dockerfile ] || docker image inspect "$(get AERISH_REGISTRY aerish)/wa-bridge:$(get AERISH_VERSION local)" >/dev/null 2>&1; }
+# The programs in the containers are other users. After a clone or unpacking with umask 077, as on
+# hardened servers, they could not read these folders of the package.
+readable() { local d; for d in "$@"; do [ ! -d "$d" ] || chmod -R a+rX "$d" 2>/dev/null || true; done; }
 image_of() { dc config --images 2>/dev/null | grep "/$1:" | head -1; }
+# Work inside the Console image. A missing image must never be fetched: the name "aerish" on
+# Docker Hub is not ours.
+in_console() { docker run --rm --pull never --network none "$@"; }
 
 # ---- Checks before anything is changed ------------------------------------------
 port_busy() {
   if command -v ss >/dev/null 2>&1; then [ -n "$(ss -Hltn "sport = :$1" 2>/dev/null)" ]
-  elif command -v lsof >/dev/null 2>&1; then lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1
+  elif command -v lsof >/dev/null 2>&1; then [ -n "$(lsof -nP -iTCP:"$1" -sTCP:LISTEN 2>/dev/null | grep LISTEN)" ]
   else return 1; fi
 }
 check_host() {
   command -v docker >/dev/null 2>&1 || die "Docker belum terpasang. Petunjuk: https://docs.docker.com/engine/install/"
   docker info >/dev/null 2>&1 || die "Docker tidak menjawab. Jalankan Docker, atau pakai akun yang boleh memakai Docker."
   docker compose version >/dev/null 2>&1 || die "Docker Compose v2 belum terpasang."
+  # From version 5 on, Compose builds only with Buildx. Finished images are not built here.
+  if [ ! -f images.tar.gz ] && [ "${AERISH_NO_BUILD:-}" != 1 ]; then
+    local v b; v="$(docker compose version --short 2>/dev/null)"; v="${v#v}"
+    b="$(docker buildx version 2>/dev/null | awk '{ sub(/^v/, "", $2); split($2, n, "."); print n[1] * 1000 + n[2] }' || true)"
+    if [ "${v%%.*}" -ge 5 ] 2>/dev/null && [ "${b:-0}" -lt 17 ]; then die "Docker Buildx 0.17 atau lebih baru belum terpasang. Pasang paket docker-buildx-plugin (dari Docker) atau docker-buildx (dari Ubuntu atau Debian), lalu ulangi."; fi
+  fi
   ok "Docker dan Docker Compose tersedia"
   local mem free
   mem="$(docker info --format '{{.MemTotal}}' 2>/dev/null || echo 0)"
@@ -91,6 +103,7 @@ check_host() {
 }
 check_env() {
   [ -f "$ENV_FILE" ] || die "berkas .env belum ada. Jalankan: ./aerish install"
+  [ -r "$ENV_FILE" ] || die "akun $(id -un) tidak boleh membaca .env di folder ini. Pakai akun yang memasangnya, atau sudo."
   [ "$(printf '%s' "$(get CONSOLE_SECRET)" | wc -c)" -ge 32 ] || die "CONSOLE_SECRET di .env kosong atau terlalu pendek (minimal 32 karakter)."
   if has_profile traffic; then
     if [ "$(printf '%s' "$(get CLICKHOUSE_WAF_PASSWORD)" | wc -c)" -lt 16 ] || [ "$(printf '%s' "$(get CLICKHOUSE_DASHBOARD_PASSWORD)" | wc -c)" -lt 16 ]; then
@@ -110,7 +123,7 @@ check_env() {
 prepare_data() {
   local d; d="$(data_dir)"
   mkdir -p "$d"
-  docker run --rm --network none --user 0 --entrypoint sh -v "$d:/d" "$(image_of console)" -c '
+  in_console --user 0 --entrypoint sh -v "$d:/d" "$(image_of console)" -c '
     set -e; cd /d
     mkdir -p console sites certs modsec acme security-logs clickhouse whatsapp
     chmod 755 . console sites certs modsec acme
@@ -119,13 +132,13 @@ prepare_data() {
 }
 
 # ---- Start and verify ------------------------------------------------------------
-engine_status() { # one line about the engine, exit code 1 when it is not serving
+engine_status() { # one line about the engine, exit code 1 when it is not serving; "all": or cannot write its log
   dc exec -T console node -e '
     fetch("http://waf:18081/status", { signal: AbortSignal.timeout(4000) }).then((r) => r.json()).then((s) => {
-      const c = s.config || {}; const bad = (c.site_errors || []).length;
-      console.log("versi " + s.version + ", " + (c.sites || 0) + " situs" + (bad ? ", " + bad + " situs bermasalah" : "") + (c.last_error ? ", pengaturan terakhir ditolak: " + c.last_error : "") + (s.security_log && s.security_log.ok === false ? ", CATATAN KEAMANAN TIDAK BISA DITULIS" : ""));
-      process.exit(bad || c.last_error ? 1 : 0);
-    }).catch((e) => { console.log("tidak menjawab: " + e.message); process.exit(1); });' 2>/dev/null
+      const c = s.config || {}; const bad = (c.site_errors || []).length; const log = (s.security_log || {}).last_error;
+      console.log("versi " + s.version + ", " + (c.sites || 0) + " situs" + (bad ? ", " + bad + " situs bermasalah" : "") + (c.last_error ? ", pengaturan terakhir ditolak: " + c.last_error : "") + (log ? ", CATATAN KEAMANAN TIDAK BISA DITULIS: " + log : ""));
+      process.exit(bad || c.last_error || (log && process.argv[1] === "all") ? 1 : 0);
+    }).catch((e) => { console.log("tidak menjawab: " + e.message); process.exit(1); });' "$@" 2>/dev/null
 }
 # An upgrade leaves a note while it runs, because a lost connection, kill -9 or a power cut give it
 # no chance to clean up: the version to go back to, its number, "build" or "switch", process id.
@@ -152,9 +165,18 @@ start() { # start [more options for "up"]
   # Docker may still be stopping the containers of a switch that was cut off. "up" would take those
   # for healthy, and they stop a moment later. "rm" waits for them. Data is not in the containers.
   if [ -n "$HALF_SWITCHED" ]; then dc rm --stop --force >/dev/null || return 1; fi
+  readable "$(rules_path)" "$(clickhouse_path)"
   dc up -d --remove-orphans --wait --wait-timeout "${WAIT_SECONDS:-180}" "$@" || return 1
   if [ -n "$HALF_SWITCHED" ]; then HALF_SWITCHED=""; rm -f "$NOTE"; fi
   [ "$(get AERISH_VERSION local)" = previous ] || keep_files running || warn "Berkas versi ini tidak bisa disimpan di $PROGRAM. Kembali otomatis mungkin tidak lengkap."
+}
+
+# The log keeps the first password for a long time after it was changed.
+opens() { # opens PASSWORD: is it still the password of the first administrator?
+  printf '%s' "$1" | dc exec -T console node -e '
+    const { AUTH_STORE, CONSOLE_USER } = require("./lib/config"); const { readJson } = require("./lib/json-store"); const { verifyPassword } = require("./lib/passwords");
+    const user = (readJson(AUTH_STORE, {}).users || {})[CONSOLE_USER];
+    verifyPassword(user, require("fs").readFileSync(0, "utf8")).then((ok) => process.exit(ok ? 0 : 1), () => process.exit(1));' >/dev/null 2>&1
 }
 
 console_url() { printf 'http://%s:%s' "$(get CONSOLE_BIND 127.0.0.1)" "$(get CONSOLE_PORT 4000)"; }
@@ -169,26 +191,29 @@ cmd_install() {
   fi
   chmod 600 "$ENV_FILE"
   [ -n "$(get CONSOLE_SECRET)" ] || put CONSOLE_SECRET "$(secret)"
-  if [ -z "$(dc ps -q waf 2>/dev/null || true)" ]; then
-    for p in "$(get WAF_HTTP_PORT 80)" "$(get WAF_HTTPS_PORT 443)" "$(get CONSOLE_PORT 4000)"; do
-      if port_busy "$p"; then die "port $p sudah dipakai program lain. Matikan program itu, atau ganti port di .env."; fi
-    done
-    ok "Port yang diperlukan kosong"
-  fi
+  local p ports=""  # only of the parts that do not run yet
+  [ -n "$(dc ps -q waf 2>/dev/null || true)" ] || ports="$(get WAF_HTTP_PORT 80) $(get WAF_HTTPS_PORT 443)"
+  [ -n "$(dc ps -q console 2>/dev/null || true)" ] || ports="$ports $(get CONSOLE_PORT 4000)"
+  for p in $ports; do
+    if port_busy "$p"; then die "port $p sudah dipakai program lain. Matikan program itu, atau ganti port di .env."; fi
+  done
+  [ -z "$ports" ] || ok "Port yang diperlukan kosong"
   check_env
   say "Menyiapkan program (pertama kali bisa beberapa menit)"
   load_or_build
   prepare_data
-  start || { dc ps; dc logs --tail 40; die "layanan tidak sehat. Catatannya ada di atas."; }
+  start || { dc ps; dc logs --tail 40; die "layanan tidak sehat. Catatannya ada di atas. Sesudah penyebabnya diperbaiki: ./aerish restart, lalu ./aerish install."; }
   say ""
   say "Aerish WAF berjalan."
   say "  Console : $(console_url)"
-  local first; first="$(dc logs --no-log-prefix console 2>/dev/null | grep -o 'First sign-in: .*' | tail -1 || true)"
-  if [ -n "$first" ]; then
-    say "  Masuk   : $(printf '%s' "$first" | sed -E 's/First sign-in: user "([^"]*)", one-time password ([^ ]*).*/pengguna \1, kata sandi sekali pakai \2/')"
+  local first; first="$(dc logs --no-log-prefix console 2>/dev/null | sed -nE 's/.*First sign-in: user "[^"]*", one-time password ([^ ]*).*/\1/p' | tail -1 || true)"
+  if [ -n "$first" ] && opens "$first"; then
+    say "  Masuk   : pengguna $(get CONSOLE_USER admin), kata sandi sekali pakai $first"
     say "            Anda diminta menggantinya saat pertama masuk."
+  else
+    say "  Masuk   : dengan kata sandi Anda. Lupa atau belum punya? ./aerish password"
   fi
-  case "$(get CONSOLE_BIND 127.0.0.1)" in 127.*) say "  Dari komputer Anda: ssh -L 4000:127.0.0.1:$(get CONSOLE_PORT 4000) $(id -un)@<alamat-server>, lalu buka http://127.0.0.1:4000" ;; esac
+  case "$(get CONSOLE_BIND 127.0.0.1)" in 127.*) say "  Dari komputer Anda: ssh -L 4000:127.0.0.1:$(get CONSOLE_PORT 4000) ${SUDO_USER:-$(id -un)}@<alamat-server>, lalu buka http://127.0.0.1:4000" ;; esac
 }
 
 # A release carries finished images (images.tar.gz) and needs no internet; the source is built here.
@@ -207,7 +232,10 @@ load_or_build() {
     docker load -i images.tar.gz >/dev/null || return 1
     [ -z "$release" ] || put AERISH_VERSION "$release"
   elif [ "${AERISH_NO_BUILD:-}" != 1 ]; then
-    dc build || return 1
+    readable ../local/console ../local/dashboard
+    # Notes about the build would give the same program a new identity every time (Docker 29), and
+    # Compose would then stop and replace containers although nothing changed.
+    BUILDX_NO_DEFAULT_ATTESTATIONS=1 dc build || { warn "Program tidak bisa dibuat. Pesan dari Docker ada di atas. Periksa internet dan ruang disk, lalu ulangi."; return 1; }
   fi
   put AERISH_RELEASE "$release"
 }
@@ -249,6 +277,12 @@ cmd_upgrade() {
   dc config -q || die "docker-compose.yml versi baru tidak bisa dibaca."
   load_or_build || die "versi baru tidak bisa disiapkan."
   prepare_data
+  # The new engine reads the rules and the sites once while the old one still serves. What it
+  # refuses here would otherwise cost the visitors more than a minute.
+  if [ -f "$(data_dir)/console/sites.json" ]; then
+    readable "$(rules_path)"
+    local verdict; verdict="$(dc run --rm --no-deps -T waf --validate 2>&1)" || { say "$verdict" | tail -20 >&2; die "mesin versi baru menolak aturan atau situs. Alasannya ada di atas."; }
+  fi
   note "$old" "$release" switch
   say "Mengganti versi. Situs tidak terjangkau beberapa detik."
   if start && engine_status >/dev/null; then
@@ -269,8 +303,13 @@ cmd_backup() {
   local d to; d="$(data_dir)"; to="backups/${1:-$STAMP}"
   mkdir -p "$to"
   # Traffic numbers (clickhouse) and security logs are left out: large, and they expire anyway.
-  docker run --rm --network none --user 0 --entrypoint tar -v "$d:/d:ro" "$(image_of console)" \
-    -C /d -czf - console certs sites modsec acme > "$to/data.tar.gz" || die "cadangan tidak bisa dibuat."
+  # The Console goes on writing. A file that is replaced just now makes tar fail, so it gets more than one try.
+  local try=1 said
+  until said="$(in_console --user 0 --entrypoint tar -v "$d:/d:ro" "$(image_of console)" \
+    -C /d -czf - console certs sites modsec acme 2>&1 > "$to/data.tar.gz")"; do
+    [ "$try" -lt 5 ] || { say "$said" >&2; die "cadangan tidak bisa dibuat."; }
+    try=$((try + 1)); sleep 1
+  done
   cp "$ENV_FILE" "$to/env"
   gzip -t "$to/data.tar.gz" || die "cadangan tidak bisa dibaca kembali."
   ok "Cadangan dibuat: $to ($(du -sh "$to" | cut -f1 | tr -d ' ')). Isinya kunci sertifikat dan kata sandi: simpan di tempat aman, di luar server ini."
@@ -279,24 +318,30 @@ cmd_backup() {
 cmd_restore() {
   local from="${1:-}" d
   if [ -z "$from" ] || [ ! -f "$from/data.tar.gz" ] || [ ! -f "$from/env" ]; then die "pakai: ./aerish restore backups/<tanggal>"; fi
-  gzip -t "$from/data.tar.gz" || die "berkas cadangan rusak."
+  [ -f "$ENV_FILE" ] || die "belum ada pemasangan di folder ini. Jalankan ./aerish install dulu, lalu ulangi."
+  local img version release; img="$(image_of console)"; version="$(get AERISH_VERSION local)"; release="$(get AERISH_RELEASE)"
+  docker image inspect "$img" >/dev/null || die "program Console belum ada di server ini. Jalankan ./aerish install dulu, lalu ulangi."
+  in_console -i --entrypoint tar "$img" -tzf - < "$from/data.tar.gz" 2>/dev/null | grep '^console/' >/dev/null || die "berkas cadangan rusak. Tidak ada yang berubah."
   if [ "${2:-}" != --yes ]; then
     printf 'Pengaturan sekarang diganti dengan cadangan %s. Data sekarang disimpan di folder lain. Lanjutkan? [ketik ya] ' "$from"
     local a; read -r a; [ "$a" = ya ] || die "dibatalkan, tidak ada yang berubah."
   fi
-  local img version release; img="$(image_of console)"; version="$(get AERISH_VERSION local)"; release="$(get AERISH_RELEASE)"
+  { cp "$ENV_FILE" "$ENV_FILE.before-$STAMP" && cp "$from/env" "$ENV_FILE.new"; } || die ".env tidak bisa disalin. Periksa ruang disk. Tidak ada yang berubah."
   down_all
-  [ ! -f "$ENV_FILE" ] || cp "$ENV_FILE" "$ENV_FILE.before-$STAMP"
-  cp "$from/env" "$ENV_FILE"
+  mv "$ENV_FILE.new" "$ENV_FILE"
   put AERISH_VERSION "$version"; put AERISH_RELEASE "$release"  # the settings are old, the program stays the installed one
   d="$(data_dir)"
   mkdir -p "$d"
-  docker run --rm -i --network none --user 0 --entrypoint sh -e T="$STAMP" -v "$d:/d" "$img" -c '
-    set -e; cd /d; mkdir -p "before-restore-$T"
-    for x in console certs sites modsec acme; do [ ! -e "$x" ] || mv "$x" "before-restore-$T/"; done
-    tar -xzf -' < "$from/data.tar.gz" || die "cadangan tidak bisa dibuka."
+  in_console -i --user 0 --entrypoint sh -e T="$STAMP" -v "$d:/d" "$img" -c '
+    set -e; cd /d; old="before-restore-$T"; all="console certs sites modsec acme"; mkdir -p "$old"
+    for x in $all; do [ ! -e "$x" ] || mv "$x" "$old/"; done
+    tar -xzf - || { for x in $all; do rm -rf "$x"; [ ! -e "$old/$x" ] || mv "$old/$x" .; done; rmdir "$old"; exit 1; }' < "$from/data.tar.gz" || {
+    mv "$ENV_FILE.before-$STAMP" "$ENV_FILE"; start || warn "Belum berjalan lagi. Jalankan ./aerish start."
+    die "cadangan tidak bisa dibuka, mungkin disk penuh. Pengaturan semula tetap dipakai."
+  }
   prepare_data
-  start && say "Cadangan dipulihkan. Data sebelumnya ada di $d/before-restore-$STAMP"
+  start || die "cadangan sudah dipulihkan, tetapi program belum berjalan. Catatannya: ./aerish logs. Pengaturan sebelumnya ada di $ENV_FILE.before-$STAMP"
+  say "Cadangan dipulihkan. Data sebelumnya ada di $d/before-restore-$STAMP"
 }
 
 cmd_status() {
@@ -304,7 +349,18 @@ cmd_status() {
   dc ps --format 'table {{.Service}}\t{{.Status}}'
   say ""
   if [ -f "$NOTE" ] && ! upgrade_runs; then warn "Pembaruan terputus. Jalankan ./aerish start untuk kembali ke versi lama."; fi
-  local s rc=0; s="$(engine_status)" || rc=1
+  local s rc=0 states svc parts="waf console"
+  if has_profile traffic; then parts="$parts clickhouse dashboard"; fi
+  if has_profile whatsapp; then parts="$parts wa-bridge"; fi
+  states=$'\n'"$(dc ps -a --format '{{.Service}} {{.State}} {{.Health}}')"
+  for svc in $parts; do
+    case "$states" in
+      *$'\n'"$svc running unhealthy"*) warn "$svc tidak sehat. Catatannya: ./aerish logs $svc"; rc=1 ;;
+      *$'\n'"$svc running"*) ;;
+      *) warn "$svc tidak berjalan. Jalankan ./aerish start, catatannya: ./aerish logs $svc"; rc=1 ;;
+    esac
+  done
+  s="$(engine_status all)" || rc=1
   say "Mesin WAF : ${s:-tidak menjawab}"
   say "Console   : $(console_url)"
   if has_ipv6; then
@@ -376,7 +432,7 @@ cmd_enable() {
       put WA_BRIDGE_URL http://wa-bridge:8090 ;;
     https)
       case "${2:-}" in *@*.*) ;; *) die "pakai: ./aerish enable https email@perusahaan.id" ;; esac
-      put ACME_EMAIL "$2"; put ACME_ENABLED true; load_or_build; start; say "Sertifikat otomatis aktif. Aktifkan per situs di Console."; return ;;
+      put ACME_EMAIL "$2"; put ACME_ENABLED true; load_or_build; start || die "belum berjalan. Pesan dari Docker ada di atas."; say "Sertifikat otomatis aktif. Aktifkan per situs di Console."; return ;;
     ipv6)
       if [ "$(get AERISH_VERSION local)" = previous ]; then die "versi sebelumnya sedang dipakai. Jalankan ./aerish upgrade dulu."; fi
       local v; v="$(docker version --format '{{.Server.Version}}')"
@@ -388,7 +444,8 @@ cmd_enable() {
     *) local more=""; has_whatsapp && more=" | whatsapp"; die "pakai: ./aerish enable traffic$more | ipv6 | https <email>" ;;
   esac
   has_profile "$1" || put COMPOSE_PROFILES "${list:+$list,}$1"
-  load_or_build; prepare_data; start
+  load_or_build; prepare_data
+  start || die "$1 belum berjalan. Catatannya: ./aerish logs. Matikan lagi dengan ./aerish disable $1, lalu coba lagi nanti."
   say "Aktif: $1"
 }
 cmd_disable() {

@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -336,10 +337,19 @@ func TestDisguisedFilesNeverArriveWhole(t *testing.T) {
 // Bodies that make the search for files work as much as possible. The limit is a multiple
 // of what an ordinary body costs without that search, so it also holds on a slow computer.
 func TestCostOfHiddenFiles(t *testing.T) {
-	cost := func(title, body string, rules *uploadRules) time.Duration {
+	// The time of the processor and not of the clock, because the computer may be busy with
+	// something else. The least of several: two, and up to eight while it is more than enough.
+	used := func() time.Duration {
+		var u syscall.Rusage
+		if err := syscall.Getrusage(syscall.RUSAGE_SELF, &u); err != nil {
+			t.Fatal(err)
+		}
+		return time.Duration(u.Utime.Nano() + u.Stime.Nano())
+	}
+	cost := func(title, body string, rules *uploadRules, enough time.Duration) time.Duration {
 		took := time.Hour
-		for range 2 { // the computer may be busy with something else
-			start := time.Now()
+		for try := 0; try < 2 || try < 8 && took > enough; try++ {
+			start := used()
 			r, _ := http.NewRequest("POST", "http://a.test/", strings.NewReader(body))
 			r.Header.Set("Content-Type", jsonType)
 			g := newBodyGuard(r, rules)
@@ -347,13 +357,13 @@ func TestCostOfHiddenFiles(t *testing.T) {
 			if n, err := io.Copy(io.Discard, g); err != nil || n != int64(len(body)) {
 				t.Errorf("%s: %d of %d bytes, %v", title, n, len(body), err)
 			}
-			took = min(took, time.Since(start))
+			took = min(took, used()-start)
 		}
 		return took
 	}
 	value := strings.Repeat("V", 5500)
 	short := `{"a":[` + strings.Repeat(`"TVqQAAMAAAAEAAAA//8AALgAAAA",`, 36000) + `"x"]}`
-	ordinary := cost("ordinary", short, nil)
+	ordinary := cost("ordinary", short, nil, time.Hour)
 	for title, body := range map[string]string{
 		"marks":                `{"a":"` + strings.Repeat("base64,", 150000) + `"}`,
 		"many data:":           `{"a":"` + strings.Repeat("data:image/png;base64,", 50000) + `"}`,
@@ -370,7 +380,7 @@ func TestCostOfHiddenFiles(t *testing.T) {
 		"JSON in JSON":         `{"a":[` + strings.Repeat(`"{\"a\":\"{}\"}",`, 60000) + `1]}`,
 		"quotes in marks":      `{"a":"` + strings.Repeat(`data:;base64,AAAAAAAAAAAAAAAAAAAAAAAAAAAA'`, 25000) + `"}`,
 	} {
-		took := cost(title, body, &uploadRules{block: true})
+		took := cost(title, body, &uploadRules{block: true}, 40*ordinary)
 		t.Logf("%s: %d KB in %v, ordinary %v", title, len(body)>>10, took, ordinary)
 		if took > 40*ordinary {
 			t.Errorf("%s took %v, an ordinary body %v", title, took, ordinary)

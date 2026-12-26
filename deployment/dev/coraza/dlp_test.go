@@ -317,6 +317,62 @@ func TestDLPEventStream(t *testing.T) {
 }
 
 // Long answers: block looks at the beginning, redact at everything, with little memory.
+// Personal data in an answer with an error, and what a rule that only watches would have
+// refused, say more than CRS 950100 does about the status of the answer.
+func TestErrorPageLeavesTheNameToOthers(t *testing.T) {
+	logs := t.TempDir()
+	t.Setenv("SECURITY_LOG_DIR", logs)
+	const start = "data: satu\n\n"
+	read := make(chan bool, 4) // the visitor has the start, so the status can no longer change
+	o := []origin{testOrigin(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = io.WriteString(w, start)
+		_ = http.NewResponseController(w).Flush()
+		select {
+		case <-read:
+		case <-time.After(3 * time.Second):
+		}
+		_, _ = io.WriteString(w, "data: "+leak+"\n\n")
+	})}
+	dlp := func(mode string) dlpCfg { return dlpCfg{Enabled: true, Mode: mode, MaxKB: 64, Detectors: allDetectors} }
+	lab := startOriginLab(t,
+		site{Domain: "monitor.test", Mode: "block", Policy: "standard", Origins: o, Dlp: dlp("monitor")},
+		site{Domain: "block.test", Mode: "block", Policy: "standard", Origins: o, Dlp: dlp("block")},
+		site{Domain: "rate.test", Mode: "block", Policy: "standard", Origins: o, RateRules: []rateRule{{ID: "r1", Enabled: true, Path: "/", Requests: 1, Period: 60, Action: "monitor"}}})
+	for _, host := range []string{"monitor.test", "rate.test", "rate.test", "block.test"} {
+		req, _ := http.NewRequest("GET", "http://"+lab.http+"/", nil)
+		req.Host = host
+		req.Header.Set("User-Agent", "Mozilla/5.0")
+		req.Header.Set("Accept", "*/*")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		first := make([]byte, len(start))
+		_, err = io.ReadFull(res.Body, first)
+		read <- true
+		if rest, _ := io.ReadAll(res.Body); err != nil || res.StatusCode != http.StatusInternalServerError || strings.Contains(string(rest), "31730512") == (host == "block.test") {
+			t.Errorf("%s: %d %v %q", host, res.StatusCode, err, rest)
+		}
+		_ = res.Body.Close()
+	}
+	day := time.Now().UTC().Format(logDayLayout) + ".jsonl"
+	got := map[string]bool{}
+	for _, row := range append(waitAuditRows(t, logs+"/detected-"+day, 3), waitAuditRows(t, logs+"/blocked-"+day, 1)...) {
+		got[strings.Join([]string{row.Host, row.Action, row.Threat, row.RuleID, row.MatchedVars}, " ")] = true
+	}
+	const found = "950100 RESPONSE_STATUS; dlp:nik x1; dlp:credit_card x1; dlp:email x2"
+	for _, want := range []string{
+		"monitor.test detected data_leak  " + found, "block.test blocked data_leak  " + found,
+		"rate.test detected disclosure 950100 950100 RESPONSE_STATUS", "rate.test detected rate_limit rate:r1 950100 RESPONSE_STATUS",
+	} {
+		if !got[want] {
+			t.Errorf("no event %q in %v", want, got)
+		}
+	}
+}
+
 func TestDLPLongAnswers(t *testing.T) {
 	filler := strings.Repeat("baris biasa tanpa data; ", 8000) // 192 KB, the limit is 64 KB
 	o := testOrigin(t, func(w http.ResponseWriter, r *http.Request) {

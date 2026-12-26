@@ -99,7 +99,7 @@ metadata:
 rules:
 - { apiGroups: [coordination.k8s.io], resources: [leases], verbs: [create] }
 - { apiGroups: [coordination.k8s.io], resources: [leases], resourceNames: [{{ $name }}-leader], verbs: [get, update, patch] }
-- { apiGroups: [""], resources: [secrets], resourceNames: [{{ $name }}-keys, {{ $name }}-console-copy], verbs: [get, update] }
+- { apiGroups: [""], resources: [secrets], resourceNames: [{{ $name }}-keys, {{ $name }}-console-copy, {{ $name }}-console-copy-1, {{ $name }}-console-copy-2, {{ $name }}-console-copy-3], verbs: [get, update] }
 - { apiGroups: [""], resources: [services], resourceNames: [{{ $name }}-gateway], verbs: [get] }
 - { apiGroups: [""], resources: [pods], verbs: [list] }
 - { apiGroups: ["", events.k8s.io], resources: [events], verbs: [create, patch] }

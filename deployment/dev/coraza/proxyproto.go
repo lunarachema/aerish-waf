@@ -17,8 +17,9 @@ import (
 )
 
 // proxyReadTimeout bounds the wait for the header. A trusted peer that sends nothing in
-// that time (a pre-opened connection) is treated as a plain connection.
-const proxyReadTimeout = 3 * time.Second
+// that time (a pre-opened connection) is treated as a plain connection. Not shorter: a load
+// balancer may send the header only together with the first data of the visitor.
+const proxyReadTimeout = 10 * time.Second
 
 var v2Signature = []byte{0x0D, 0x0A, 0x0D, 0x0A, 0x00, 0x0D, 0x0A, 0x51, 0x55, 0x49, 0x54, 0x0A}
 var v1Prefix = []byte("PROXY ")

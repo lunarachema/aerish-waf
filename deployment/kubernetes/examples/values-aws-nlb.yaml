@@ -1,0 +1,19 @@
+# Behind a Network Load Balancer of AWS. Needs the AWS Load Balancer Controller.
+# Do not add aws-load-balancer-proxy-protocol here: the health checks would carry it as well and fail,
+# and the address of the visitor arrives without it. Use TCP listeners, not TLS.
+gateway:
+  replicas: 2   # more only with at least three nodes, or a node cannot be drained
+  minNodes: 2
+  service:
+    type: LoadBalancer
+    loadBalancerClass: service.k8s.aws/nlb
+    externalTrafficPolicy: Local
+    annotations:
+      service.beta.kubernetes.io/aws-load-balancer-scheme: internet-facing
+      service.beta.kubernetes.io/aws-load-balancer-nlb-target-type: instance
+      service.beta.kubernetes.io/aws-load-balancer-healthcheck-interval: "10"
+      service.beta.kubernetes.io/aws-load-balancer-healthcheck-healthy-threshold: "2"
+      service.beta.kubernetes.io/aws-load-balancer-healthcheck-unhealthy-threshold: "2"
+      # A zone without a pod still gets visitors, and running uploads are not cut when a pod leaves.
+      service.beta.kubernetes.io/aws-load-balancer-attributes: load_balancing.cross_zone.enabled=true
+      service.beta.kubernetes.io/aws-load-balancer-target-group-attributes: preserve_client_ip.enabled=true,target_health_state.unhealthy.connection_termination.enabled=false

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -215,6 +216,29 @@ func TestSecurityLogSumsUpFloods(t *testing.T) {
 	}
 	if lines > 50 || events != 5001 || !other {
 		t.Fatalf("%d lines for %d events, other attacker seen: %v", lines, events, other)
+	}
+}
+
+// A server that is down meets more visitors than the log has lines for. The summary still says
+// that they only got an error page.
+func TestSummaryOfErrorPagesKeepsTheRule(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 11, 26, 9, 30, 0, 0, time.UTC)
+	a := testAudit(dir, 50<<20, &now)
+	for i := range 2 * floodGroups {
+		a.write(wafEvent{Action: "detected", Host: "a.test", ClientIP: fmt.Sprintf("10.0.%d.%d", i>>8, i&255), RuleID: errorPage, Threat: "disclosure"})
+	}
+	for i := range 70 {
+		a.write(wafEvent{Action: "detected", Host: "a.test", ClientIP: "10.1.0." + itoa(i), RuleID: "10030", Threat: "disclosure"})
+	}
+	now = now.Add(time.Minute)
+	a.tick()
+	events := map[string]int64{}
+	for _, row := range readAuditRows(t, filepath.Join(dir, "detected-2026-11-26.jsonl")) {
+		events[row.RuleID] += max(row.Repeat, 1)
+	}
+	if events[errorPage] != 2*floodGroups || events[""] != 70 || len(events) != 2 {
+		t.Errorf("events by rule: %v", events)
 	}
 }
 

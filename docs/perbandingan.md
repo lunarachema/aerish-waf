@@ -43,7 +43,7 @@ Kami pembuat Aerish WAF, jadi periksa lagi hal yang penting bagi Anda. Ada yang 
 | Kebutuhan server | RAM 2 GB, disk 10 GB | 1 CPU, RAM 1 GB, disk 5 GB | Disarankan minimal 2 vCPU, RAM 8 GB | Tidak ditemukan | 1 CPU, RAM bebas 100 MB, disk 1 GB, di luar web server |
 | Batas jumlah situs | Tidak ada | 10 aplikasi | Tidak ditemukan | Tidak ditemukan | Tidak ditemukan |
 | Server ARM64 | Ya, sudah diuji | Perlu lisensi Pro | Ya | Tidak ditemukan. Image terbarunya hanya amd64 | Ya |
-| Server x86_64 | Mesin sudah berjalan, pemasang belum dicoba | Ya | Ya | Ya | Ya |
+| Server x86_64 | Ya, sudah diuji | Ya | Ya | Ya | Ya |
 | Kubernetes | Ya, image dibangun sendiri | Plugin untuk Ingress-NGINX | Ya | Ya | Ya |
 | Beberapa server tujuan | Ya | Berbayar (Pro) | Berbayar (PRO) | Diatur di web server | Diatur di web server |
 
@@ -70,9 +70,9 @@ Kami pembuat Aerish WAF, jadi periksa lagi hal yang penting bagi Anda. Ada yang 
 ## Kekurangan Aerish WAF sekarang
 
 - Baru dibuka 25 Desember 2026, jadi belum ada komunitas dan pengalaman pemakai lain.
-- Pemasangan baru diuji di Linux ARM64. Di x86_64, mesinnya sudah berjalan di server kami, tetapi pemasangnya belum dicoba.
+- Pemasangan sudah diuji di server bersih: Ubuntu 22.04, 24.04, dan 26.04, Debian 12 dan 13, dan Rocky Linux 9 (x86_64), serta Ubuntu 24.04 (ARM64). Distribusi lain belum dicoba.
 - Aturan OWASP CRS-nya versi 4.25.3 LTS, bukan yang terbaru (4.32.0). Jalur LTS dipilih karena mendapat perbaikan keamanan lebih lama.
-- Kubernetes baru diuji di k3s ARM64, dan belum ada image siap pakai.
+- Kubernetes sudah diuji di k3s ARM64 dan di cluster kind x86_64 empat node. Cluster dari penyedia cloud belum dicoba, dan belum ada image siap pakai.
 - Kunjungan lewat IPv6 mati sampai dinyalakan, perlu Docker 27, dan baru diuji di jaringan tiruan.
 - Telegram, Slack, Discord, dan Teams belum diuji dengan layanan aslinya.
 - Satu server, satu titik. Kalau server WAF mati, situs di belakangnya tidak terjangkau.

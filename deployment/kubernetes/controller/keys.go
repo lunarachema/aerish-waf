@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"regexp"
 	"time"
@@ -25,8 +26,14 @@ var keyForm = regexp.MustCompile(`^[0-9a-f]{48}$`)
 func controlKey(ctx context.Context, c client.Client, id types.NamespacedName) (string, error) {
 	for {
 		var s core.Secret
-		if err := c.Get(ctx, id, &s); err != nil {
-			return "", fmt.Errorf("the Secret %s: %w", id, err)
+		if err := c.Get(ctx, id, &s); apierrors.IsNotFound(err) || apierrors.IsForbidden(err) || ctx.Err() != nil {
+			return "", fmt.Errorf("the Secret %s: %w", id, errors.Join(err, ctx.Err()))
+		} else if err != nil { // the API server is away; ending here would only make the pauses longer
+			select {
+			case <-ctx.Done():
+			case <-time.After(2 * time.Second):
+			}
+			continue
 		}
 		if key := string(s.Data[controlKeyName]); keyForm.MatchString(key) {
 			return key, nil

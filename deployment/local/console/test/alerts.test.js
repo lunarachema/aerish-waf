@@ -189,14 +189,29 @@ test('dash6, dash22: ordinary visitors are no attack, and the text says what rea
   const clean = createCounter();
   for (let i = 0; i < 300; i += 1) clean.add(line('https_redirect', 'redirect'), NOW);
   for (const t of ['browser_challenge', 'bypass', 'client_protection', 'geo_block', 'rate_limit']) for (let i = 0; i < 100; i += 1) clean.add(line(t, t === 'browser_challenge' ? 'challenged' : 'blocked'), NOW);
-  w.check(clean.lastMinute(NOW), NOW); assert.equal(m.said.length, 0, 'the owner\'s own rules are not attacks');
+  const errors = (counter, n) => { for (let i = 0; i < n; i += 1) counter.add(line('disclosure', i % 2 ? 'detected' : 'blocked', { rule_id: '950100', client_ip: '198.51.100.7' }), NOW); };
+  errors(clean, 400);
+  w.check(clean.lastMinute(NOW), NOW); assert.equal(m.said.length, 0, 'the owner\'s own rules are not attacks, and a server that answers with errors is not attacked');
   const bad = createCounter(); for (let i = 0; i < 299; i += 1) bad.add(line('sql_injection', 'detected'), NOW); bad.add(line('injection-php', 'blocked', { rule_id: '1', client_ip: '1.1.1.1' }), NOW);
-  bad.add(line('sql_injection', 'detected', { timestamp: new Date(NOW - 3600000).toISOString() }), NOW);
+  bad.add(line('sql_injection', 'detected', { timestamp: new Date(NOW - 3600000).toISOString() }), NOW); errors(bad, 400);
   w.check(bad.lastMinute(NOW), NOW);
   const [event, p] = m.said[0]; assert.equal(event, 'attack_spike'); assert.deepEqual([p.site, p.count, p.blocked, p.detected, p.top_rule, p.top_ip], ['a.test', 300, 1, 299, '942100', '203.0.113.9']);
   const text = compose([{ event, key: 'a.test', state: 'problem', severity: 'warning', payload: p, at: new Date(NOW).toISOString() }], normalizeConfig({ language: 'en' })).text;
   assert.match(text, /Many attacks on a\.test/); assert.match(text, /300 attacks in one minute: 1 were blocked, 299 were only recorded and reached the website/);
   w.check([], NOW + 11 * 60000); assert.equal(m.said[1][0], 'attack_spike solved');
+  // The search for backups and admin pages has the same kind as an error page, but it is an attack.
+  const scan = createCounter(); for (let i = 0; i < 300; i += 1) scan.add(line('disclosure', 'detected', { rule_id: i % 2 ? '10009' : '10030' }), NOW);
+  w.check(scan.lastMinute(NOW), NOW); assert.deepEqual([m.said[2][0], m.said[2][1].count, m.said[2][1].detected], ['attack_spike', 300, 300]);
+});
+test('an alert names the rule and the address of what it counted, not of something else in the same minute', () => {
+  const m = memory(); const cfg = { thresholds: { attack_spike_per_min: 200, block_rate_per_min: 350 } }; const c = createCounter();
+  const add = (n, host, ...rest) => { for (let i = 0; i < n; i += 1) c.add({ ...line(...rest), host }, NOW); };
+  add(250, 'a.test', 'sql_injection', 'detected'); add(400, 'a.test', 'rate_limit', 'blocked', { rule_id: 'rl-1', client_ip: '203.0.113.7' });
+  add(150, 'x.other', 'xss', 'detected', { rule_id: '941100', client_ip: '203.0.113.8' }); add(300, 'y.other', 'geo_block', 'blocked', { rule_id: '', client_ip: '203.0.113.6' }); add(60, 'y.other', 'lfi', 'blocked', { rule_id: '930120', client_ip: '203.0.113.5' });
+  createTrafficWatcher({ ...m, config: () => cfg, siteName: (x) => (x === 'a.test' ? x : '') }).check(c.lastMinute(NOW), NOW);
+  assert.deepEqual(m.said.map(([event, p]) => [event, p.site, p.count, p.top_threat, p.top_rule, p.top_ip]), [
+    ['attack_spike', 'a.test', 250, 'sql_injection', '942100', '203.0.113.9'], ['block_threshold', 'a.test', 400, 'rate_limit', 'rl-1', '203.0.113.7'],
+    ['attack_spike', 'unknown addresses', 210, 'xss', '941100', '203.0.113.8'], ['block_threshold', 'unknown addresses', 360, 'geo_block', '930120', '203.0.113.6']]);
 });
 test('conssites24, dash5, deploydocs28: a spike is noticed without ClickHouse, from the log of the engine', async () => {
   const h = await hook(); const day = new Date().toISOString().slice(0, 10); const name = 'log/detected-' + day + '.jsonl';
@@ -213,11 +228,12 @@ test('the same from ClickHouse when there is no log folder', async () => {
   const h = await hook(); const asked = [];
   const ch = await listen((req, res) => { const b = []; req.on('data', (d) => b.push(d)); req.on('end', () => {
     const sql = Buffer.concat(b).toString(); res.writeHead(200);
-    if (/INTERVAL 1 MINUTE/.test(sql)) { asked.push(new URL(req.url, 'http://x').searchParams.get('param_attacks')); return res.end(JSON.stringify({ host: 'a.test', blocked: '10', attacks: '400', attacks_blocked: '10', top_threat: 'sql_injection', top_rule: '942100', top_ip: '203.0.113.9' }) + '\n'); }
+    if (/INTERVAL 1 MINUTE/.test(sql)) { asked.push(new URL(req.url, 'http://x').searchParams.get('param_attacks'), sql); return res.end(JSON.stringify({ host: 'a.test', blocked: '10', attacks: '400', attacks_blocked: '10', attack_threat: 'injection-php', attack_rule: '933100', attack_ip: '203.0.113.9', block_threat: 'geo', block_rule: '', block_ip: '203.0.113.7' }) + '\n'); }
     return res.end(JSON.stringify({ last: Date.now(), n: 1 }) + '\n'); }); }); ch.server.unref();
   const c = await startConsole({ env: { ...FAST, SECURITY_LOG_DIR: '', CLICKHOUSE_URL: 'http://127.0.0.1:' + ch.port }, files: { 'sites.json': [site('a', 'a.test')], 'alert-config.json': settings(h) } });
-  assert.ok(await until(() => h.of('attack_spike').length === 1), c.output); assert.equal(h.of('attack_spike')[0].data.detected, 390);
-  assert.match(asked[0], /'sql_injection'/); assert.doesNotMatch(asked[0], /https_redirect|geo_block|bypass/);
+  assert.ok(await until(() => h.of('attack_spike').length === 1), c.output); const [{ data }] = h.of('attack_spike'); assert.deepEqual([data.detected, data.top_threat, data.top_rule, data.top_ip], [390, 'php', '933100', '203.0.113.9']);
+  assert.match(asked[0], /'sql_injection'/); assert.match(asked[0], /'disclosure'/); assert.doesNotMatch(asked[0], /https_redirect|geo_block|bypass/);
+  assert.match(asked[1], /AND rule_id != '950100' GROUP BY host/, 'error pages are no attacks');
   await c.stop();
 });
 test('consui24: without any events the two alerts are shown as not available, with the reason', async () => {

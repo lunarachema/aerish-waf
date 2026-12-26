@@ -24,7 +24,7 @@ pengunjung ─► Service (LoadBalancer) ─► pod gateway ─► pod aplikasi
 - Perubahan pod aplikasi langsung diikuti tanpa memuat ulang aturan WAF.
 - Gateway berjalan tanpa root, disk hanya baca, dan kunci privat hanya ada di memori.
 
-**Yang diperlukan:** Kubernetes 1.25 ke atas, penyimpanan (PVC) 10 GB untuk Console, dan load balancer
+**Yang diperlukan:** Kubernetes 1.25 ke atas (1.27 untuk `gateway.minNodes`), penyimpanan (PVC) 10 GB untuk Console, dan load balancer
 atau node yang bisa dijangkau dari internet.
 
 ## 1. Siapkan image
@@ -80,7 +80,8 @@ kubectl -n aerish-waf logs deployment/aerish-waf-console | grep "one-time passwo
 Lalu buka <http://localhost:4000> dengan pengguna `admin`.
 
 Semua pilihan ada di [values.yaml](chart/aerish-waf/values.yaml). Contoh siap pakai:
-[server sendiri tanpa load balancer](examples/values-bare-metal.yaml),
+[server sendiri dengan MetalLB atau kube-vip](examples/values-metallb.yaml),
+[port 80 dan 443 langsung di node](examples/values-bare-metal.yaml),
 [semua dari Git tanpa Console](examples/values-gitops.yaml).
 
 ## 3. Publikasikan aplikasi
@@ -171,7 +172,7 @@ seorang pengunjung harus tetap di versi yang sama.
 | `canary`, `canary-weight`, `-weight-total`, `-by-header`, `-by-header-value`, `-by-header-pattern`, `-by-cookie` | Lihat Canary |
 | `ignore-unsupported` | `true`: tetap layani walau ada anotasi pengaman yang tidak didukung |
 
-Selebihnya (aturan sendiri, pemeriksaan browser, sandi bocor, dan lain-lain) ada di **WafPolicy**:
+Selebihnya (aturan sendiri, pemeriksaan browser, dan lain-lain) ada di **WafPolicy**:
 [wafpolicy.yaml](examples/wafpolicy.yaml). Urutan yang menang: WafPolicy, anotasi, `controller.siteDefaults`.
 
 ## Pindah dari ingress-nginx
@@ -184,6 +185,48 @@ Anotasi `nginx.ingress.kubernetes.io/` berikut dibaca langsung: `ssl-redirect`, 
 Pasang keduanya berdampingan, ganti `ingressClassName` satu Ingress demi satu, lalu pindahkan DNS.
 Anotasi yang tidak didukung muncul sebagai event. Kalau anotasi itu **pengaman** (`auth-tls-*`,
 `auth-snippet`, digest, `*-snippet`, `ssl-passthrough`), path-nya dijawab 503: lebih baik tertutup daripada terbuka tanpa kata sandi.
+
+## Ketersediaan tinggi
+
+Beberapa pod gateway di beberapa node, di belakang load balancer. Dengan dua node atau lebih:
+
+```yaml
+gateway:
+  replicas: 2
+  minNodes: 2        # pod gateway tidak pernah berkumpul di satu node
+```
+
+Dengan tiga node atau lebih, `replicas` boleh lebih banyak. Kalau jumlah node sama dengan `minNodes`, `replicas` dan
+`autoscaling.maxReplicas` jangan lebih dari `minNodes`: node tidak akan bisa dikosongkan.
+
+| Kejadian | Yang terjadi |
+|---|---|
+| Pembaruan, node dikosongkan, pod dikurangi | Pod yang pergi tetap melayani `gateway.drainSeconds` (30) detik, sampai load balancer berhenti mengirim pengunjung. Perlu Kubernetes 1.26 atau lebih baru |
+| Node mati mendadak | Load balancer masih mengirim pengunjung ke sana selama jarak x jumlah gagal pemeriksaannya, ditambah batas waktu tiap pemeriksaan. Pod pengganti dibuat setelah sekitar satu setengah menit |
+| Console mati | Pengunjung tidak terganggu. Pengaturan tidak bisa diubah, dan sertifikat Console tidak diperpanjang, sampai ia jalan lagi |
+| Data Console hilang | Situsnya tetap dilayani. **Pulihkan cadangan dulu**: situs pertama yang disimpan di Console kosong menggantikan semua situs lama |
+
+**Load balancer.** `drainSeconds` harus lebih lama dari jarak x jumlah gagal pemeriksaan kesehatannya, misalnya 10 detik
+x 2. Contoh untuk AWS: [values-aws-nlb.yaml](examples/values-aws-nlb.yaml). Di penyedia lain atur dengan anotasi Service milik mereka:
+listener TCP, `externalTrafficPolicy: Local`, pemeriksaan ke `healthCheckNodePort` (dipilih sendiri oleh penyedia), dan
+jangan putus koneksi yang sedang berjalan ke node yang tidak sehat. HTTPS berakhir di load balancer (ALB)? Isi subnet-nya di
+`gateway.httpTrustedProxies`.
+
+**Penyimpanan.** Pod gateway tidak menyimpan apa pun. Hanya Console yang perlu disk, dan disk jaringan biasa (ReadWriteOnce)
+cukup. Kalau node Console mati, disk itu baru pindah setelah beberapa menit, dan disk lokal node tidak pernah pindah. Supaya pindah
+sendiri: berkas bersama (NFS), lihat [values-shared-storage.yaml](examples/values-shared-storage.yaml). Console baru tidak mulai
+selama yang lama masih menulis di sana, dan yang lama berhenti kalau sudah digantikan. Dengan disk biasa,
+**setelah node itu pasti mati**:
+
+```bash
+kubectl taint nodes NAMA-NODE node.kubernetes.io/out-of-service=nodeshutdown:NoExecute
+```
+
+Hapus tanda itu saat node kembali (perintah yang sama dengan `-` di akhir). `console.replicas` tidak ada: dua Console akan
+saling menimpa.
+
+**Batas laju bersama.** Isi `gateway.sharedLimits.existingSecret` dengan Secret berisi `redis-url`. Redis mati tidak
+menghentikan situs; tiap pod menghitung sendiri selama itu.
 
 ## Kalau ada masalah
 
@@ -223,7 +266,8 @@ kubectl get events -A --field-selector type=Warning
 
 Sesi lengket, sertifikat klien lewat anotasi (`auth-tls-*`; pakai `settings.mtls` di WafPolicy), salinan lalu lintas
 (mirror), TCP/UDP selain HTTP, dan pemeriksaan jawaban gRPC. `rewrite-target` tidak bisa menambah query (`?`). Batas jumlah situs pada lisensi belum menghitung host dari Ingress.
-Batas laju dihitung per pod, kecuali `RATE_LIMIT_REDIS_URL` diisi lewat `gateway.extraEnv`.
+Batas laju dihitung per pod, kecuali `gateway.sharedLimits.existingSecret` menunjuk ke Redis. `conn-limit` dan blokir
+otomatis selalu dihitung per pod.
 
 ## Menghapus
 
@@ -242,3 +286,4 @@ PVC Console dan jenis WafPolicy sengaja ditinggalkan supaya tidak ada data yang 
 | `build-manifest.sh` | Membuat `manifests/aerish-waf.yaml` dari chart; `--check` dipakai CI |
 | `files/site-settings.schema.json` | Field WafPolicy, dibuat dari mesin: `UPDATE_SCHEMA=1 go test -run WafPolicySchema .` di `deployment/dev/coraza` |
 | [test/e2e.js](test/e2e.js) | Seluruh produk di cluster k3s sementara, sekitar empat menit |
+| [test/ha.js](test/ha.js) | Empat node di belakang load balancer: pembaruan, node dikosongkan, node mati, API server mati |

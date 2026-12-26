@@ -68,7 +68,8 @@ These are our own tests with common attacks, not a guarantee.
 - It does not stop volumetric DDoS that fills the server's connection.
 - One server is a single point of failure, and an upgrade interrupts traffic for a few seconds.
 - Visitors over IPv6 are off until you run `./aerish enable ipv6` (needs Docker 27). Add the `AAAA` record after that, not before. Tested on a simulated network only.
-- Installation has been tested on ARM64 Linux only, and Kubernetes on k3s ARM64. On x86_64 the engine already runs on our own server, but the installer has not been tried.
+- The installer has been tested on clean servers: Ubuntu 22.04, 24.04 and 26.04, Debian 12 and 13, Rocky Linux 9 (x86_64), and Ubuntu 24.04 (ARM64). Other distributions have not been tried.
+- Kubernetes has been tested on k3s ARM64 and on a four-node kind cluster on x86_64. Clusters of cloud providers have not been tried.
 - Telegram, Slack, Discord and Teams have not been tested with the real services yet.
 - `./aerish enable whatsapp` does not work in the community version; that program is not in this repository.
 

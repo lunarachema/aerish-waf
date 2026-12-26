@@ -147,6 +147,29 @@ var heartbeatCrashPCExclusion = []string{
 // $(id) is still checked, and so are brackets in parameters, bodies and cookies.
 const bracketPathExclusion = `SecRule REQUEST_FILENAME "!@rx [$<>\x60\x22\x27\x5c]" "id:10000021,phase:1,pass,nolog,t:none,ctl:ruleRemoveTargetById=932130;REQUEST_FILENAME,ctl:ruleRemoveTargetById=932240;REQUEST_FILENAME"`
 
+// nextPageCodeExclusion: when a visitor goes to another page of a Next.js site, the browser asks
+// for it with ?_rsc=<code>. The code is a hash that Next.js makes: up to 5 characters of base36 in
+// older versions, 12 bytes in base64url in newer ones. Now and then it looks like SQL, mostly once
+// 10134 has decoded it: about 1 in 3,000 of the new ones was refused, and always again for the
+// same step from page to page (for example /admin/cart).
+// The rules for SQL and scripts that read the arguments skip _rsc while it is there once and has
+// exactly one of these two shapes. Everything else in it, and the address as a whole, is still
+// checked. Phase 2, so that a field of the same name in the body counts too, and in front of CRS.
+var nextPageCodeExclusion = []string{
+	`SecRule &ARGS:_rsc "@eq 1" "id:10000022,phase:2,pass,nolog,t:none,chain"`,
+	`SecRule ARGS:_rsc "@rx \A(?:[0-9a-z]{1,5}|[0-9A-Za-z_-]{16})\z" "t:none,ctl:ruleRemoveTargetByTag=attack-sqli;ARGS:_rsc,ctl:ruleRemoveTargetByTag=attack-xss;ARGS:_rsc"`,
+}
+
+// nextFileExclusion: Next.js names its files after their content. Since it builds with Turbopack
+// that is a digit and 12 characters of a-z, 0-9, "_" and "-". In one name of 900 there is a "--"
+// where libinjection reads SQL with a comment. CRS 942101 (policy standard and strict) then
+// refused the file and with it every page that needs it, until the next release (for example
+// /_next/static/chunks/0-rtjjt--jeyu.js); with 460 files that is two releases in five.
+// Only this rule leaves out only the path, while all of it is made of plain names in the folder
+// of these files: without a quote, blank, bracket, "=" or "%" the most that is left of SQL is a
+// number with a comment behind it. No name may start with a dot, so the path stays in the folder.
+const nextFileExclusion = `SecRule REQUEST_FILENAME "@rx \A/_next/static(?:/[0-9A-Za-z_-][0-9A-Za-z_.-]*)+\z" "id:10000023,phase:1,pass,nolog,t:none,ctl:ruleRemoveTargetById=942101;REQUEST_BASENAME,ctl:ruleRemoveTargetById=942101;REQUEST_FILENAME"`
+
 // siteWAFDirectives creates the immutable SecLang program for one site's
 // effective policy. The exact string is also the cache key: sites with identical
 // directives safely share one coraza.WAF because NewTransaction is concurrency-safe.
@@ -185,6 +208,8 @@ func siteWAFDirectives(s site, defaultPolicy, engineOverride string) string {
 	lines = append(lines, rceVariants...)
 	lines = append(lines, heartbeatCrashPCExclusion...)
 	lines = append(lines, bracketPathExclusion)
+	lines = append(lines, nextPageCodeExclusion...)
+	lines = append(lines, nextFileExclusion)
 	lines = append(lines, "SecArgumentsLimit "+strconv.Itoa(2*mostSuspicious+queryArguments))
 	lines = append(lines, bodyProblemRules()...)
 	lines = append(lines, "Include @owasp_crs/*.conf")

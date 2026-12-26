@@ -22,6 +22,7 @@
 // ---------------------------------------------------------------------------
 const crypto = require('crypto');
 const fs = require('fs');
+const net = require('net');
 const path = require('path');
 const { auditLog } = require('./audit');
 const certs = require('./certs');
@@ -43,7 +44,8 @@ const ONLY = new Set(String(process.env.CERT_RENEW_DOMAINS || '').split(',').map
 
 const isStaging = (directory) => /staging/i.test(directory);
 const iso = (ms) => new Date(ms).toISOString();
-const plainAliases = (site) => (Array.isArray(site.aliases) ? site.aliases : []).filter((a) => !a.startsWith('*.')); // wildcards need DNS validation
+// Wildcards need DNS validation, and an address refused by the authority would take the names down with it.
+const plainAliases = (site) => (Array.isArray(site.aliases) ? site.aliases : []).filter((a) => !a.startsWith('*.') && !net.isIP(a));
 
 // Is the program there? Looked up in PATH without starting anything.
 function legoAvailable() {

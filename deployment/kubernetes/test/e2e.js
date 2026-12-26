@@ -255,7 +255,7 @@ async function tests() {
   });
 }
 // Asks again and again instead of waiting inside kubectl, which would stop this process.
-const wait = (ns, name) => until('the rollout of ' + name, () => { const d = get('-n', ns, 'deployment', name); const s = d.status; return s.observedGeneration === d.metadata.generation && s.updatedReplicas === d.spec.replicas && s.replicas === d.spec.replicas && s.availableReplicas === d.spec.replicas; }, 120);
+const wait = (ns, name) => until('the rollout of ' + name, () => { const d = get('-n', ns, 'deployment', name); const s = d.status; return s.observedGeneration === d.metadata.generation && s.updatedReplicas === d.spec.replicas && s.replicas === d.spec.replicas && s.availableReplicas === d.spec.replicas; }, 300);
 
 (async () => {
   let made = false;

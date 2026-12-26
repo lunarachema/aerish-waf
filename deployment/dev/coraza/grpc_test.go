@@ -837,20 +837,27 @@ func TestCleartextHTTP2SlowOpening(t *testing.T) {
 	lab := startOriginLab(t, site{Domain: "a.test", Origins: []origin{testOrigin(t, answer("ok"))}})
 	lab.e.timeouts.header = 300 * time.Millisecond
 	lab.http = lab.serve(lab.e.dataServer(""), lab.e.plainListener)
+	// This test comes from a trusted address, so the wait for a PROXY header comes first.
+	limit := proxyReadTimeout + lab.e.timeouts.header + 2*time.Second
+	var slow sync.WaitGroup
 	for _, sent := range []string{"", "PRI * HTTP/2.0\r\n", "GET /"} {
-		c, err := net.Dial("tcp", lab.http)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, _ = io.WriteString(c, sent)
-		_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
-		_, err = io.ReadAll(c)
-		var timeout net.Error
-		if errors.As(err, &timeout) && timeout.Timeout() {
-			t.Errorf("%q: still open", sent)
-		}
-		_ = c.Close()
+		slow.Go(func() {
+			c, err := net.Dial("tcp", lab.http)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer c.Close()
+			_, _ = io.WriteString(c, sent)
+			_ = c.SetReadDeadline(time.Now().Add(limit))
+			_, err = io.ReadAll(c)
+			var timeout net.Error
+			if errors.As(err, &timeout) && timeout.Timeout() {
+				t.Errorf("%q: still open", sent)
+			}
+		})
 	}
+	slow.Wait()
 	// A slow start does not shorten the life of a good connection.
 	tr := &http.Transport{Protocols: new(http.Protocols)}
 	tr.Protocols.SetUnencryptedHTTP2(true)
