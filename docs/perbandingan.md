@@ -74,7 +74,7 @@ Kami pembuat Aerish WAF, jadi periksa lagi hal yang penting bagi Anda. Ada yang 
 - Aturan OWASP CRS-nya versi 4.25.3 LTS, bukan yang terbaru (4.32.0). Jalur LTS dipilih karena mendapat perbaikan keamanan lebih lama.
 - Kubernetes sudah diuji di k3s ARM64 dan di cluster kind x86_64 empat node. Cluster dari penyedia cloud belum dicoba, dan belum ada image siap pakai.
 - Kunjungan lewat IPv6 mati sampai dinyalakan, perlu Docker 27, dan baru diuji di jaringan tiruan.
-- Telegram, Slack, Discord, dan Teams belum diuji dengan layanan aslinya.
+- Slack, Discord, dan Teams belum diuji dengan layanan aslinya. Telegram sudah.
 - Satu server, satu titik. Kalau server WAF mati, situs di belakangnya tidak terjangkau.
 
 ## Bukan pembanding langsung
