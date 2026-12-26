@@ -488,7 +488,7 @@ plot.addEventListener('pointermove',e=>{sorot=Math.min(N-1,Math.max(0,e.offsetX/
 plot.addEventListener('pointerleave',()=>{sorot=-1;gambarGrafik()});
 
 // Gerbang: dinding bermotif kawung dengan perisai Aerish di tengah.
-const perisai=new Path2D('M20 1.5 35.5 7v12.3c0 9.400-6.300 16.200-15.500 19.200C10.800 35.500 4.500 28.700 4.500 19.300V7Z'),huruf=new Path2D('M12.300 28.200 20 10.300l7.700 17.900'),palang=new Path2D('M15.700 22.300h8.600');
+const perisai=new Path2D('M20 1.5 35.5 7v12.3c0 9.400-6.300 16.200-15.500 19.200C10.800 35.500 4.500 28.700 4.500 19.300V7Z'),kiri=new Path2D('M204.500 42 252 154 143 420.500H307L340 469H26.500Z'),kanan=new Path2D('M204.500 42H307L425 320H322ZM222 341.500H432L485 469H381L349 393 200 391Z');
 const gambarGerbang=()=>{if(!W)return;g.clearRect(0,0,W,H);const cx=W/2,lb=Math.min(34,W*.045)*1,u=lb;
 g.fillStyle='#17254b';g.fillRect(cx+lb,0,W/2-lb,H);
 g.fillStyle='#22356b';g.fillRect(cx-lb,0,lb*2,H);
@@ -497,7 +497,7 @@ g.globalAlpha=1;g.fillStyle='#e0ab74';g.fillRect(cx-lb-2,0,2,H);g.fillRect(cx+lb
 for(const p of titik){const x=p.x*W,y=p.y*H,r=p.saya?8:p.s?5.5:4;g.globalAlpha=p.x>.94?Math.max(0,(1-p.x)/.06):1;g.fillStyle=WARNA[p.s?(p.k||(mode==='m'&&p.x>.5?'m':'s')):'a'];
 if(p.saya){g.strokeStyle='#fff';g.lineWidth=2}g.beginPath();if(p.s){g.moveTo(x,y-r);g.lineTo(x+r,y);g.lineTo(x,y+r);g.lineTo(x-r,y);g.closePath()}else g.arc(x,y,r,0,7);g.fill();if(p.saya)g.stroke()}
 for(const c of cincin){g.globalAlpha=1-c.t;g.strokeStyle='#ff8274';g.lineWidth=2.5;g.beginPath();g.arc(c.x*W,c.y*H,5+c.t*20,Math.PI*.5,Math.PI*1.5);g.stroke()}
-g.globalAlpha=1;const s=Math.min(H*.58,104)/40;g.save();g.translate(cx-20*s,H/2-20*s);g.scale(s,s);g.fillStyle='#e6ebf7';g.fill(perisai);g.lineCap=g.lineJoin='round';g.lineWidth=3.3;g.strokeStyle='#1b2a4e';g.stroke(huruf);g.strokeStyle='#b9702f';g.stroke(palang);g.restore()};
+g.globalAlpha=1;const s=Math.min(H*.58,104)/40;g.save();g.translate(cx-20*s,H/2-20*s);g.scale(s,s);g.fillStyle='#12807f';g.fill(perisai);g.translate(8.05,5.947);g.scale(0.0465,0.0465);g.fillStyle='#fff';g.fill(kiri);g.fillStyle='#a9ded9';g.fill(kanan);g.restore()};
 
 const maju=dt=>{arus+=(6-arus)*dt*.3+(Math.random()-.5)*dt*9;arus=Math.min(11,Math.max(3,arus));tunggu-=dt;if(tunggu<=0){titik.push(baru());tunggu=-Math.log(1-Math.random())/arus}
 const pintu=.5-Math.min(34,W*.045)/W-.006;for(const p of titik){p.x+=p.v*dt;if(!p.k&&p.x>=pintu){putus(p);if(p.k==='b')cincin.push({x:pintu,y:p.y,t:0})}}
