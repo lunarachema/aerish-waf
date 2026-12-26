@@ -190,27 +190,11 @@ func pageLanguage(r *http.Request, setting string) string {
 // contain no text from the visitor, so inline code cannot be injected.
 const pageCSP = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 
-// pageStyle is shared with the browser check (challenge.go).
-const pageStyle = `:root{color-scheme:light dark;--bg:#f4f6f8;--card:#fff;--text:#17212b;--soft:#51606f;--line:#d9e0e6;--accent:#0b63ce}
-@media(prefers-color-scheme:dark){:root{--bg:#10161d;--card:#18212b;--text:#e8eef4;--soft:#a3b1bf;--line:#2c3947;--accent:#6fb1ff}}
-*{box-sizing:border-box}
-body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px;background:var(--bg);color:var(--text);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-main{width:100%;max-width:520px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:28px}
-.org{margin:0 0 18px;color:var(--soft);font-size:14px}
-h1{margin:0 0 10px;font-size:24px;line-height:1.25}
-p{margin:0 0 12px}
-a{color:var(--accent)}
-dl{margin:20px 0 0;padding-top:16px;border-top:1px solid var(--line);font-size:14px}
-dt{color:var(--soft)}
-dd{margin:0 0 10px;overflow-wrap:anywhere}
-code{font:15px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
-button{margin-left:8px;padding:4px 10px;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--accent);font:inherit;font-size:13px;cursor:pointer}
-button[hidden]{display:none}`
-
-func pageHead(lang, title string) string {
+// pageHead starts a page: the picture, then the text until pageFoot.
+func pageHead(lang, title string, status int) string {
 	return "<!doctype html>\n<html lang=\"" + lang + "\"><head><meta charset=\"utf-8\">\n" +
 		"<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<meta name=\"robots\" content=\"noindex\">\n" +
-		"<title>" + html.EscapeString(title) + "</title>\n<style>" + pageStyle + "</style></head>\n<body><main>\n"
+		"<title>" + html.EscapeString(title) + "</title>\n<style>" + pageStyle + "</style></head>\n<body><main>" + pageScene(status, lang) + "\n<div class=\"text\">\n"
 }
 
 func errorPageHTML(status int, lang string, text pageText, id string, s *engineSettings) string {
@@ -220,16 +204,16 @@ func errorPageHTML(status int, lang string, text pageText, id string, s *engineS
 	}
 	esc := html.EscapeString
 	var b strings.Builder
-	b.WriteString(pageHead(lang, text.title))
+	b.WriteString(pageHead(lang, text.title, status))
 	if s.BlockPage.OrgName != "" {
 		b.WriteString("<p class=\"org\">" + esc(s.BlockPage.OrgName) + "</p>\n")
 	}
-	b.WriteString("<h1>" + esc(text.title) + "</h1>\n<p>" + esc(text.message) + "</p>\n<p>" + esc(text.advice) + "</p>\n")
+	b.WriteString("<p class=\"code\">" + strconv.Itoa(status) + "</p>\n<h1>" + esc(text.title) + "</h1>\n<p>" + esc(text.message) + "</p>\n<p>" + esc(text.advice) + "</p>\n")
 	if s.BlockPage.Note != "" {
 		b.WriteString("<p>" + esc(s.BlockPage.Note) + "</p>\n")
 	}
 	b.WriteString("<dl><dt>" + labels["ref"] + "</dt><dd><code id=\"ref\">" + esc(id) + "</code><button id=\"copy\" type=\"button\" hidden>" + labels["copy"] + "</button></dd>\n")
-	b.WriteString("<dt>" + labels["time"] + "</dt><dd>" + time.Now().UTC().Format("2006-01-02 15:04:05") + " UTC (" + strconv.Itoa(status) + ")</dd>\n")
+	b.WriteString("<dt>" + labels["time"] + "</dt><dd>" + time.Now().UTC().Format("2006-01-02 15:04:05") + " UTC</dd>\n")
 	if s.BlockPage.Contact != "" {
 		b.WriteString("<dt>" + labels["contact"] + "</dt><dd>" + esc(s.BlockPage.Contact) + "</dd>\n")
 	}
@@ -238,7 +222,7 @@ func errorPageHTML(status int, lang string, text pageText, id string, s *engineS
 		b.WriteString("<p><a href=\"" + esc(link) + "\" rel=\"noreferrer\">" + labels["help"] + "</a></p>\n")
 	}
 	// The button appears only where it works: the clipboard needs JavaScript and HTTPS.
-	b.WriteString("</main>\n<script>(function(){var b=document.getElementById('copy');if(!navigator.clipboard)return;b.hidden=false;" +
+	b.WriteString(pageFoot(lang) + "\n<script>(function(){var b=document.getElementById('copy');if(!navigator.clipboard)return;b.hidden=false;" +
 		"b.onclick=function(){navigator.clipboard.writeText(document.getElementById('ref').textContent).then(function(){b.textContent='" + labels["copied"] + "'})}})()</script>\n</body></html>\n")
 	return b.String()
 }

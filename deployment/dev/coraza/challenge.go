@@ -344,11 +344,11 @@ func checkPageHTML(lang string, text checkText, reference, ticket, next string) 
 	if lang == "id" {
 		label = "Nomor referensi"
 	}
-	return pageHead(lang, text.Title) +
+	return pageHead(lang, text.Title, http.StatusOK) +
 		"<h1>" + text.Title + "</h1>\n<p id=\"msg\">" + text.Message + "</p>\n<p id=\"state\" role=\"status\"></p>\n" +
 		"<noscript><p><strong>" + text.NoScript + "</strong></p></noscript>\n" +
 		"<p><button id=\"go\" type=\"button\" style=\"margin:0;padding:8px 16px;font-size:16px\" hidden></button></p>\n" +
-		"<dl><dt>" + label + "</dt><dd><code>" + reference + "</code></dd></dl>\n</main>\n<script>var C=" + strings.TrimSpace(string(cfg)) + ";" + checkScript + "</script>\n</body></html>\n"
+		"<dl><dt>" + label + "</dt><dd><code>" + reference + "</code></dd></dl>\n" + pageFoot(lang) + "\n<script>var C=" + strings.TrimSpace(string(cfg)) + ";" + checkScript + "</script>\n</body></html>\n"
 }
 
 // checkScript uses only old JavaScript and brings its own SHA-256, because browsers offer

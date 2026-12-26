@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -336,8 +337,8 @@ func TestAnswersToBlockedVisitors(t *testing.T) {
 		headers          []string
 		want             []string
 	}{
-		{"Indonesian page", "a.test", "/closed", 403, []string{"Accept", "text/html", "Accept-Language", "id-ID,id;q=0.9,en;q=0.8"}, []string{"Permintaan ditolak", "Sekolah &lt;Contoh&gt;", "admin@a.test"}},
-		{"English page", "a.test", "/closed", 403, []string{"Accept", "text/html", "Accept-Language", "en-US"}, []string{"Request blocked"}},
+		{"Indonesian page", "a.test", "/closed", 403, []string{"Accept", "text/html", "Accept-Language", "id-ID,id;q=0.9,en;q=0.8"}, []string{"Permintaan ditolak", "nggak kena!", "Dilindungi <b>Aerish WAF</b>", "Sekolah &lt;Contoh&gt;", "admin@a.test"}},
+		{"English page", "a.test", "/closed", 403, []string{"Accept", "text/html", "Accept-Language", "en-US"}, []string{"Request blocked", "missed me!", "Protected by <b>Aerish WAF</b>"}},
 		{"JSON", "a.test", "/closed", 403, []string{"Accept", "application/json"}, []string{`"error":"blocked"`, `"reference":"`}},
 		{"form posted by a script", "a.test", "/closed", 403, []string{"Content-Type", "application/json", "Accept", "*/*"}, []string{`"error":"blocked"`}},
 		{"origin down", "a.test", "/", 502, []string{"Accept", "text/html", "Accept-Language", "en"}, []string{"Site unavailable"}},
@@ -352,13 +353,27 @@ func TestAnswersToBlockedVisitors(t *testing.T) {
 				t.Errorf("%s: %q is missing in %.300s", c.name, want, body)
 			}
 		}
-		for _, secret := range []string{"path_rule", "10.", "127.0.0.1", "/closed"} {
-			if strings.Contains(body, secret) {
-				t.Errorf("%s: the answer reveals %q", c.name, secret)
-			}
+		if secret := regexp.MustCompile(`path_rule|\b10\.\d+\.\d|127\.0\.0\.1|/closed`).FindString(body); secret != "" {
+			t.Errorf("%s: the answer reveals %q", c.name, secret)
 		}
 		if s, b, _ := lab.do("HEAD", c.host, c.path, nil, c.headers...); s != c.status || b != "" {
 			t.Errorf("%s HEAD: %d %q", c.name, s, b)
+		}
+	}
+}
+
+// The Console shows the owner what a blocked visitor sees. UPDATE_PICTURES=1 writes the files again.
+func TestConsoleShowsTheSamePicture(t *testing.T) {
+	for _, lang := range []string{"id", "en"} {
+		name := filepath.Join("..", "..", "local", "console", "public", "img", "blocked-"+lang+".svg")
+		want := strings.Replace(pageScene(http.StatusForbidden, lang), `<svg class="scene"`, `<svg xmlns="http://www.w3.org/2000/svg"`, 1) + "\n"
+		if os.Getenv("UPDATE_PICTURES") != "" {
+			if err := os.WriteFile(name, []byte(want), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got, err := os.ReadFile(name); err != nil || string(got) != want {
+			t.Errorf("%s is not the picture of the block page (%v)", name, err)
 		}
 	}
 }

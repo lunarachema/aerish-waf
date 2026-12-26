@@ -1,5 +1,5 @@
 // System: health of the parts, then the settings that belong to the whole installation.
-import { $, api, badge, busy, can, card, confirmDialog, fill, fmtBytes, fmtDate, fmtDateTime, fmtNum, h, icon, kv, notice, t, tabbed, table, timeEl, toast, toggle, tServer, tx, titled } from './ui.js';
+import { $, api, badge, busy, can, card, confirmDialog, fill, fmtBytes, fmtDate, fmtDateTime, fmtNum, h, icon, kv, lang, notice, t, tabbed, table, timeEl, toast, toggle, tServer, tx, titled } from './ui.js';
 import { check, field, input, number, select, setting, showErrors, textarea } from './forms.js';
 
 const admin = can('admin');
@@ -43,7 +43,9 @@ async function organisation(box) {
   Object.values(f).forEach((el) => el.addEventListener('input', see)); see();
   const four = toggle((s.approval || {}).required, t('A second administrator must approve risky changes'), (v) => put(box, '/api/settings', { approval: { required: v } }, organisation));
   fill(box, card(t('Your organisation'), t('Shown to visitors who are blocked, and at the top of reports.'), null, h('div.card-body', h('div.grid-2', h('div.form', field({ label: t('Name of your organisation'), name: 'org_name', control: f.org_name }), field({ label: t('Who helps blocked visitors?'), name: 'contact', control: f.contact, help: t('An email address or phone number.') }), field({ label: t('Help page'), name: 'support_url', control: f.support_url, optional: true }), field({ label: t('Language of the block page'), name: 'block_page.language', control: f.language }), field({ label: t('Your own sentence'), name: 'block_page.note', control: f.note, optional: true }), h('div', save)),
-    h('div', { 'aria-hidden': 'true' }, h('p.small.muted', { style: 'margin-bottom:8px' }, t('This is what a blocked visitor sees')), h('div', { style: 'padding:26px 22px;border:1px solid var(--line);border-radius:12px;background:var(--surface-2);text-align:center' }, h('div.stack-s', h('p.small', org), h('h3', t('Request blocked')), h('p', t('The security system of this site refused your request.')), h('p', t('If you think this request was normal, contact the site owner and mention the reference number below.')), h('p.mono', 'a1b2c3d4e5f6'), h('p', who), note)))))),
+    h('div', { 'aria-hidden': 'true' }, h('p.small.muted', { style: 'margin-bottom:8px' }, t('This is what a blocked visitor sees')), h('div', { style: 'border:1px solid var(--line);border-radius:16px;background:var(--surface);overflow:hidden' }, h('img', { src: '/assets/img/blocked-' + lang + '.svg', alt: '', style: 'display:block;width:100%' }),
+      h('div.stack-s', { style: 'padding:20px 22px' }, h('p.small', org), h('h3', t('Request blocked')), h('p', t('The security system of this site refused your request.')), h('p', t('If you think this request was normal, contact the site owner and mention the reference number below.')), note, h('p.mono', 'a1b2c3d4e5f6'), h('p', who)),
+      h('p.small.muted', { style: 'margin:0;padding:10px 22px;border-top:1px solid var(--line)' }, t('Protected by'), ' ', h('b', 'Aerish WAF'))))))),
   card(t('Four-eyes principle'), null, null, h('div.card-body', setting({ title: t('A second administrator must approve risky changes'), help: t('Applies when protection is turned off or reduced, an exception is added or a site is deleted. You need at least two administrators.'), control: four }))));
 }
 async function forwarding(box) {
