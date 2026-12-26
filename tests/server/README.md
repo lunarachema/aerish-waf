@@ -33,10 +33,11 @@ THROWAWAY=1 node tests/server/run.js install console protect
 | `address`, `container` | the address of a visitor from outside; an application in a container |
 | `https`, `acme` | an own certificate; an automatic one, from Pebble instead of Let's Encrypt |
 | `care` | `backup`, `restore` with good and broken files, `password`, `stop`, `start`, `status` |
+| `second` | a second copy is refused; with a name of its own it runs next to the first, also with its backup |
 | `docker`, `reboot` | the sites are protected again by themselves |
 | `upgrade`, `broken` | a new version; four broken ones, each of which has to give way to the old one |
 | `charts`, `ipv6`, `firewall` | `./aerish enable traffic` and `ipv6`; ufw |
-| `remove`, `move`, `package` | `uninstall`; a new server with the old backup; a release without internet |
+| `remove`, `move`, `package` | `uninstall`; a new server with the old backup; a release without internet, and one for another processor |
 
 A push to the branch `uji-pasang` runs all of it on GitHub, on four systems of GitHub itself and in six
 virtual machines with as little memory as the guide asks for.

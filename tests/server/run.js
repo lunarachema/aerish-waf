@@ -169,6 +169,8 @@ const PARTS = {
     need('the application runs', await until(async () => (await value('curl -s http://127.0.0.1:3000/')).startsWith('the shop answers')));
     const t = await admin.post('/api/tools/test-origin', { scheme: 'http', host: 'host.docker.internal', port: 3000, domain: SITE });
     check('the Console reaches it at host.docker.internal', t.body && t.body.reachable, t.text);
+    const self = await admin.post('/api/sites', { domain: SITE, origins: [{ scheme: 'http', host: '127.0.0.1', port: 3000 }] });
+    check('127.0.0.1 is refused as its address, and the answer names the right one', self.status >= 400 && self.status < 500 && self.text.includes('host.docker.internal'), self.status + ' ' + self.text);
     site = await addSite(SITE, 'host.docker.internal', 3000);
     same('a new site only watches', site.mode, 'monitor');
     need('visitors get the application', await until(async () => (await visit(SITE, '/')).text.startsWith('the shop answers')), await status(SITE, '/'));
@@ -289,6 +291,32 @@ const PARTS = {
     same('./aerish install repairs that', (await aerish('install', { quiet: true })).code, 0); await aerish('restart', { quiet: true });
     need('the site is protected again', await until(guarded)); await sleep(2000); same('status is content again', (await aerish('status')).code, 0);
     await enter();
+  },
+
+  // A second copy on the same server leaves the first installation alone. With a name of its own it
+  // runs next to it, even with a backup of the first one. That backup is made in part "care".
+  async second() {
+    const first = folder; const backup = `"$HOME/${first}/deployment/server/backups/uji"`; const now = await containers(); folder = 'kedua';
+    const alone = async (title) => same('the first installation goes on: ' + title, (await containers()) === now && await guarded(), true);
+    const there = (p) => value(`curl -s -g -o /dev/null -w '%{http_code}' -m 10 -A Mozilla/5.0 -H 'Host: ${SITE}' 'http://127.0.0.1:18081${p}'`);
+    const project = () => value(here() + ' && docker compose config | sed -n "s/^name: //p"');
+    try {
+      need('git clone', (await clone(folder)).code === 0);
+      for (const c of ['install', 'upgrade', 'stop', 'uninstall', 'restore ' + backup + ' --yes']) {
+        const r = await aerish(c); check('./aerish ' + c.split(' ')[0] + ' in a second copy is refused', r.code !== 0 && r.out.includes(`sudah terpasang di`) && r.out.includes(`/${first}/deployment/server.`), 'exit code ' + r.code + ', it says: ' + r.out.slice(-300));
+      }
+      same('and leaves nothing behind', await value(here() + ' && git status --porcelain --ignored'), ''); await alone('after the refusals');
+      need('the second one gets a name and ports of its own', (await sh(here() + ` && cp .env.example .env && sed -i 's/^WAF_HTTP_PORT=.*/WAF_HTTP_PORT=18081/; s/^WAF_HTTPS_PORT=.*/WAF_HTTPS_PORT=18444/; s/^CONSOLE_PORT=.*/CONSOLE_PORT=14000/' .env && printf 'COMPOSE_PROJECT_NAME=aerish-uji\nAERISH_REGISTRY=aerish-uji\n' >> .env`)).code === 0);
+      const r = await measured('A second installation next to the first', () => aerish('install', { seconds: 1800 }));
+      need('./aerish install ends well', r.code === 0, r.out.slice(-600)); same('it has the name of its own', await project(), 'aerish-uji'); await alone('after the second installation');
+      same('a backup of the first one can be restored in it', (await aerish('restore ' + backup + ' --yes')).code, 0);
+      same('it keeps its own name', await project(), 'aerish-uji'); await alone('after the restore');
+      check('both protect the site, each on its own port', await until(async () => (await there('/')) === '200' && (await there(ATTACK)) === '403', 60), (await there('/')) + ' ' + (await there(ATTACK)));
+      same('./aerish uninstall removes the second one', (await aerish('uninstall')).code + ' ' + await value('docker ps -aq --filter label=com.docker.compose.project=aerish-uji | wc -l'), '0 0'); await alone('after the removal');
+    } finally {
+      await sh(`docker ps -aq --filter label=com.docker.compose.project=aerish-uji | xargs -r docker rm -f; docker image ls --format '{{.Repository}}:{{.Tag}}' 'aerish-uji/*' | xargs -r docker image rm`, { quiet: true });
+      folder = first;
+    }
   },
 
   async docker() {
@@ -421,11 +449,20 @@ const PARTS = {
     folder = 'paket'; root = null; const version = await value('cat "$HOME/pindah/deployment/server/VERSION"');
     need('the package can be made', (await sh(`cd && git clone -q ${SOURCE} ${folder} && ${here()} && export CONSOLE_SECRET=${secret()} AERISH_VERSION=${version} && docker compose build -q &&
       docker save $(docker compose config --images) | gzip > images.tar.gz && sha256sum images.tar.gz > images.tar.gz.sha256 && ls -l images.tar.gz && docker image ls -q 'aerish/*' | sort -u | xargs docker image rm -f > /dev/null`, { seconds: 1800 })).code === 0);
+    // The same release for the other kind of processor. Its images hold no program, only the names.
+    const other = { amd64: 'arm64', arm64: 'amd64' }[await value('docker version --format "{{.Server.Arch}}"')]; const names = `aerish/console:${version} aerish/coraza-waf:${version}`;
+    need('and one for ' + other, (await sh(here() + ` && mv images.tar.gz benar.tar.gz && mkdir -p /tmp/lain && echo uji > /tmp/lain/uji && printf 'FROM scratch\nCOPY uji /\n' > /tmp/lain/Dockerfile &&
+      for i in ${names}; do docker build -q --platform linux/${other} -t $i /tmp/lain || exit 1; done && docker save ${names} | gzip > lain.tar.gz && [ "$(docker image inspect -f '{{.Architecture}}' ${names} | sort -u)" = ${other} ] && docker image rm ${names}`)).code === 0);
+    const take = (name) => sh(here() + ` && ln -sf ${name}.tar.gz images.tar.gz && sha256sum images.tar.gz > images.tar.gz.sha256`);
+    const refused = async (title) => { await take('lain'); const x = await aerish('install'); check('a package for ' + other + ' is refused ' + title, x.code !== 0 && x.out.includes('untuk prosesor ' + other), 'exit code ' + x.code + ', it says: ' + x.out.slice(-300)); await take('benar'); };
     await sh(SUDO + 'for h in registry-1.docker.io auth.docker.io proxy.golang.org dl-cdn.alpinelinux.org github.com; do echo "127.0.0.1 $h" | $S tee -a /etc/hosts > /dev/null; done');
+    await refused('on a new server'); same('and nothing was started', await containers(), '');
     const r = await measured('Installation from finished images', () => aerish('install')); need('./aerish install ends well', r.code === 0, r.out.slice(-600));
     need('the Console answers', await openConsole()); await firstSignIn(oneTime(r.out)); await signIn();
     const v = await versions(); same('the number of the release is shown', v.console + ' ' + v.engine, version + ' ' + version);
     await addSite(SITE, 'host.docker.internal', 3000, { mode: 'block' }); check('the site is protected', await until(guarded));
+    const now = await containers(); await refused('while the same release runs'); same('and changes nothing', await containers(), now);
+    await aerish('stop', { quiet: true }); same('./aerish start still finds the right images', (await aerish('start')).code, 0); check('the site is protected', await until(guarded, 60));
     same('./aerish uninstall', (await aerish('uninstall', { quiet: true })).code, 0);
   },
 };

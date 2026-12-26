@@ -45,8 +45,8 @@ dan `CONSOLE_TRUSTED_PROXIES` dengan alamat proxy itu.
 ## Lindungi situs pertama
 
 1. Di Console, tambahkan domain dan alamat aplikasinya. Aplikasi di server yang sama memakai
-   alamat `host.docker.internal`. Aplikasi di kontainer: hubungkan ke jaringan `aerish_edge` dan
-   isi namanya di `APP_CONTAINERS`.
+   alamat `host.docker.internal`, bukan `127.0.0.1`. Aplikasi di kontainer: hubungkan ke jaringan
+   `aerish_edge` dan isi namanya di `APP_CONTAINERS`.
    Aplikasi di server yang sama tidak terjangkau kalau hanya mendengarkan di `127.0.0.1`, atau
    kalau ufw aktif. Untuk ufw: `sudo ufw allow from 172.16.0.0/12 to any port 3000 proto tcp`
    (ganti 3000 dengan port aplikasi; 172.16.0.0/12 adalah alamat jaringan Docker).
@@ -103,6 +103,15 @@ beberapa WAF di belakang load balancer.
 
 Dari kode sumber, program dibuat di server yang sama dan perlu RAM kosong sekitar 700 MB. Di server
 2 GB yang ramai, tambahkan swap dulu supaya situs tidak ikut kehabisan memori.
+
+**Dua folder di satu server.** `./aerish` menolak bekerja dari salinan kedua, karena salinan itu akan
+mengambil alih pemasangan yang pertama. Kalau folder kedua memang penggantinya, pindahkan `.env`,
+`data/`, `backups/`, dan `docker-compose.override.yml` (kalau ada) ke sana.
+
+Kalau Anda mau dua pemasangan terpisah, siapkan dulu yang kedua: `cp .env.example .env`, lalu isi di
+`.env` itu `COMPOSE_PROJECT_NAME` dan `AERISH_REGISTRY` dengan satu nama baru, misalnya `aerish-uji`,
+serta port lain di `WAF_HTTP_PORT`, `WAF_HTTPS_PORT`, dan `CONSOLE_PORT`. Jaringannya lalu bernama
+`aerish-uji_edge`. Cadangan pemasangan pertama boleh dipulihkan di sini: nama dan port tetap yang ini.
 
 **Pengunjung lewat IPv6** (`./aerish enable ipv6`) perlu Docker 27 atau lebih baru dan server yang
 punya alamat IPv6. Jaringan Docker dibuat ulang, jadi situs tidak terjangkau beberapa detik. Aplikasi

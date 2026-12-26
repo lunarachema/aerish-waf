@@ -14,6 +14,7 @@
   "This document lists no path with a method, so every request would be refused.": "Dokumen ini tidak berisi jalur dengan metode, sehingga semua permintaan akan ditolak.",
   "This document lists {count} operations. At most {max} are possible.": "Dokumen ini berisi {count} operasi. Paling banyak {max}.",
   "Upload the OpenAPI document first. Without it every request would be refused.": "Unggah dulu dokumen OpenAPI. Tanpa itu semua permintaan akan ditolak.",
+  "For the WAF, {address} is the WAF itself, not this server. If your application runs on this server, enter host.docker.internal.": "Bagi WAF, {address} adalah WAF itu sendiri, bukan server ini. Kalau aplikasi Anda ada di server ini, isi host.docker.internal.",
   "The WAF must not send visitors to {address}: it leads to this machine itself or to its cloud settings. If this is really your application, add it to ALLOWED_PRIVATE_ORIGINS.": "WAF tidak boleh meneruskan pengunjung ke {address}: alamat itu mengarah ke mesin ini sendiri atau ke pengaturan cloud-nya. Kalau ini memang aplikasi Anda, tambahkan ke ALLOWED_PRIVATE_ORIGINS.",
   "The name {host} cannot be found in the DNS from here. Check the spelling, or enter the IP address.": "Nama {host} tidak ditemukan di DNS dari sini. Periksa ejaannya, atau isi alamat IP.",
   "This address belongs to the WAF itself. Enter the address of your application.": "Alamat ini milik WAF sendiri. Isi alamat aplikasi Anda.",

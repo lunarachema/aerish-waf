@@ -147,7 +147,7 @@ async function startConsole({ env = {}, files = {}, engine: engineOpts } = {}) {
       WAF_CONTROL_URL: 'http://127.0.0.1:' + engine.port, STORE: path.join(dir, 'data/sites.json'),
       SITES_DIR: path.join(dir, 'sites'), CERTS_DIR: path.join(dir, 'certs'), MODSEC_DIR: path.join(dir, 'modsec'), ACME_DIR: path.join(dir, 'acme'), LEGO_DATA: path.join(dir, 'data/lego'),
       SECURITY_LOG_DIR: path.join(dir, 'log'), CONSOLE_USER: 'admin', CONSOLE_PASSWORD: PASSWORD, CONSOLE_SECRET: crypto.randomBytes(24).toString('hex'),
-      COOKIE_SECURE: 'false', ALLOW_PRIVATE_ORIGINS: 'true', DASHBOARD_UPSTREAM: 'http://127.0.0.1:9', CONSOLE_LANG: 'en',
+      COOKIE_SECURE: 'false', ALLOW_PRIVATE_ORIGINS: 'true', ALLOWED_PRIVATE_ORIGINS: 'localhost,127.0.0.0/8', DASHBOARD_UPSTREAM: 'http://127.0.0.1:9', CONSOLE_LANG: 'en',
       TOR_EXIT_LIST_URL: 'http://127.0.0.1:9/', VPN_DC_FEED_URLS: 'http://127.0.0.1:9/', THREAT_INTEL_FEEDS: 'http://127.0.0.1:9/',
       ...env,
   };

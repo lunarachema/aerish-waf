@@ -73,6 +73,23 @@ has_whatsapp() { [ -f ../local/wa-bridge/Dockerfile ] || docker image inspect "$
 # The programs in the containers are other users. After a clone or unpacking with umask 077, as on
 # hardened servers, they could not read these folders of the package.
 readable() { local d; for d in "$@"; do [ ! -d "$d" ] || chmod -R a+rX "$d" 2>/dev/null || true; done; }
+# All folders use the project name "aerish", so a second copy would take over the containers of the
+# first and start them with its own, empty settings. A folder that is gone was moved: that is fine.
+project() { printf '%s' "${COMPOSE_PROJECT_NAME:-$(get COMPOSE_PROJECT_NAME "$(cat docker-compose.yml docker-compose.override.yml 2>/dev/null | sed -n 's/^name: *//p' | tail -1)")}"; }
+only_this_folder() {
+  local there up unsure
+  while read -r there; do
+    if [ -z "$there" ] || [ "$there" -ef "$PWD" ]; then continue; fi
+    unsure=""
+    if [ -d "$there" ] && [ -x "$there" ]; then [ -e "$there/$ENV_FILE" ] || continue
+    else # gone, or inside a folder that this account may not open?
+      up="$there"; while [ ! -e "$up" ] && [ "$up" != / ]; do up="$(dirname "$up")"; done
+      if [ "$up" != "$there" ] && [ -x "$up" ]; then continue; fi
+      unsure=" Akun ini tidak boleh melihat folder itu. Kalau isinya sudah Anda pindahkan ke sini, jalankan sekali dengan sudo."
+    fi
+    die "Aerish WAF sudah terpasang di $there. Jalankan ./aerish di folder itu. Mau dua pemasangan di server ini, atau folder ini penggantinya? Baca \"Dua folder di satu server\" di README.md.$unsure"
+  done <<< "$(docker ps -a --filter "label=com.docker.compose.project=$(project)" --format '{{.Label "com.docker.compose.project.working_dir"}}' 2>/dev/null | sort -u || true)"
+}
 image_of() { dc config --images 2>/dev/null | grep "/$1:" | head -1; }
 # Work inside the Console image. A missing image must never be fetched: the name "aerish" on
 # Docker Hub is not ours.
@@ -229,7 +246,22 @@ load_or_build() {
   fi
   if [ -f images.tar.gz ]; then
     [ ! -f images.tar.gz.sha256 ] || sha256sum -c images.tar.gz.sha256 >/dev/null || die "images.tar.gz rusak atau berubah."
-    docker load -i images.tar.gz >/dev/null || return 1
+    local loaded img made here before id registry
+    before="$(docker image ls --no-trunc --format '{{.Repository}}:{{.Tag}} {{.ID}}' 2>/dev/null || true)"
+    loaded="$(docker load -i images.tar.gz | sed -n 's/^Loaded image: //p')" || return 1
+    here="$(docker version --format '{{.Server.Arch}}' 2>/dev/null || true)"
+    while read -r img; do
+      made="$(docker image inspect -f '{{.Architecture}}' "$img" 2>/dev/null || true)"
+      if [ -n "$made" ] && [ -n "$here" ] && [ "$made" != "$here" ]; then
+        # A package with the number of the version that runs has just taken over its names: give them back.
+        while read -r img id; do case $'\n'"$loaded"$'\n' in *$'\n'"$img"$'\n'*) docker tag "$id" "$img" || true ;; esac; done <<< "$before"
+        die "paket ini untuk prosesor $made, sedangkan server ini $here. Ambil paket untuk $here."
+      fi
+    done <<< "$loaded"
+    registry="$(get AERISH_REGISTRY aerish)"  # an installation with a name of its own has its own image names
+    while read -r img; do
+      case "$img" in aerish/*) [ "$registry" = aerish ] || docker tag "$img" "$registry/${img#aerish/}" || return 1 ;; esac
+    done <<< "$loaded"
     [ -z "$release" ] || put AERISH_VERSION "$release"
   elif [ "${AERISH_NO_BUILD:-}" != 1 ]; then
     readable ../local/console ../local/dashboard
@@ -319,7 +351,8 @@ cmd_restore() {
   local from="${1:-}" d
   if [ -z "$from" ] || [ ! -f "$from/data.tar.gz" ] || [ ! -f "$from/env" ]; then die "pakai: ./aerish restore backups/<tanggal>"; fi
   [ -f "$ENV_FILE" ] || die "belum ada pemasangan di folder ini. Jalankan ./aerish install dulu, lalu ulangi."
-  local img version release; img="$(image_of console)"; version="$(get AERISH_VERSION local)"; release="$(get AERISH_RELEASE)"
+  local img version release registry name k; img="$(image_of console)"; version="$(get AERISH_VERSION local)"; release="$(get AERISH_RELEASE)"
+  registry="$(get AERISH_REGISTRY)"; name="$(project)"
   docker image inspect "$img" >/dev/null || die "program Console belum ada di server ini. Jalankan ./aerish install dulu, lalu ulangi."
   in_console -i --entrypoint tar "$img" -tzf - < "$from/data.tar.gz" 2>/dev/null | grep '^console/' >/dev/null || die "berkas cadangan rusak. Tidak ada yang berubah."
   if [ "${2:-}" != --yes ]; then
@@ -330,6 +363,12 @@ cmd_restore() {
   down_all
   mv "$ENV_FILE.new" "$ENV_FILE"
   put AERISH_VERSION "$version"; put AERISH_RELEASE "$release"  # the settings are old, the program stays the installed one
+  [ "$(get AERISH_REGISTRY)" = "$registry" ] || put AERISH_REGISTRY "$registry"
+  # The backup of another installation: this one keeps its own name and place, or it would take over that one.
+  if [ "$(project)" != "$name" ]; then
+    put COMPOSE_PROJECT_NAME "$name"
+    for k in WAF_BIND WAF_BIND6 WAF_HTTP_PORT WAF_HTTPS_PORT CONSOLE_BIND CONSOLE_PORT DATA_DIR; do put "$k" "$(ENV_FILE="$ENV_FILE.before-$STAMP" get "$k")"; done
+  fi
   d="$(data_dir)"
   mkdir -p "$d"
   in_console -i --user 0 --entrypoint sh -e T="$STAMP" -v "$d:/d" "$img" -c '
@@ -497,6 +536,7 @@ Aerish WAF
 TEXT
 }
 
+case "${1:-help}" in install|upgrade|backup|restore|status|enable|disable|password|uninstall|logs|start|stop|restart) only_this_folder ;; esac
 case "${1:-help}" in install|upgrade|backup|restore|enable|disable|uninstall|start|stop|restart) recover ;; esac
 case "${1:-help}" in
   install|upgrade|backup|restore|status|enable|disable|password|uninstall) c="$1"; shift; "cmd_$c" "$@" ;;

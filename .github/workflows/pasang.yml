@@ -55,7 +55,7 @@ jobs:
       - uses: actions/checkout@v6
       - run: tests/server/vm.sh ${{ matrix.vm }}
         env: { MEMORY: "${{ matrix.memory || 2048 }}", DISK: "${{ matrix.disk || 12 }}", CPU: "${{ matrix.cpu || 'host' }}", LOGIN: "${{ matrix.login || 'pemilik' }}" }
-      - run: node tests/server/run.js buildx install console protect suites address container https acme care docker reboot upgrade broken ${{ matrix.extra }} ipv6 remove move package
+      - run: node tests/server/run.js buildx install console protect suites address container https acme care second docker reboot upgrade broken ${{ matrix.extra }} ipv6 remove move package
         env: { SERVER: ssh -F vm/ssh vm, HTTP_PORT: 8080, HTTPS_PORT: 8443, VISITOR: 10.0.2.2 }
       - run: tail -60 vm/console.log
         if: failure()

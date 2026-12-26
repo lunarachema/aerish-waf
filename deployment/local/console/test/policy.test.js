@@ -9,7 +9,7 @@ const { selfSigned } = require('./stubs');
 
 const base = (domain, extra) => ({ domain, tls: 'off', mode: 'block', origins: [{ scheme: 'http', host: '10.0.0.1', port: '80' }], ...extra });
 let c; let admin; let ca;
-before(async () => { ca = selfSigned('ca.test'); c = await startConsole({ env: { ALLOW_PRIVATE_ORIGINS: 'false', ORIGIN_DNS_TIMEOUT_MS: '700' } }); admin = await c.login(); });
+before(async () => { ca = selfSigned('ca.test'); c = await startConsole({ env: { ALLOW_PRIVATE_ORIGINS: 'false', ALLOWED_PRIVATE_ORIGINS: '', ORIGIN_DNS_TIMEOUT_MS: '700' } }); admin = await c.login(); });
 after(() => c.stop());
 let n = 0;
 const make = async (extra) => { n += 1; const r = await admin.post('/api/sites', base('s' + n + '.test', extra)); assert.equal(r.status, 201, r.text); return r.body.site; };
@@ -133,6 +133,22 @@ test('origins: private networks are fine, the server itself and the WAF are not'
   const a = await d.login();
   for (const o of ['127.0.0.1:8088', 'aplikasi-dalam:80', 'a.dalam.invalid:80']) { const x = await a.post('/api/sites', base(crypto.randomUUID().slice(0, 8) + '.test', { origins: [o] })); assert.equal(x.status, 201, x.text); }
   assert.equal((await a.post('/api/sites', base('y.test', { origins: ['127.0.0.1:' + d.engine.port] }))).status, 400);
+  await d.stop();
+});
+
+// The package of the installer allows private addresses, and with them it took 127.0.0.1: a site
+// that could never work, because in its container the WAF would ask itself.
+for (const [cli, word] of [['./aerish', /host\.docker\.internal/], ['', /ALLOWED_PRIVATE_ORIGINS/]]) test('with private addresses allowed, this machine itself is still refused ' + (cli ? 'with' : 'without') + ' the installer', async () => {
+  const d = await startConsole({ env: { ALLOWED_PRIVATE_ORIGINS: '', AERISH_CLI: cli }, files: { 'sites.json': [{ id: 'lama', domain: 'lama.test', mode: 'monitor', tls: 'off', origins: [{ scheme: 'http', host: '127.0.0.1', port: 3000 }] }] } });
+  const a = await d.login();
+  for (const origin of ['127.0.0.1:3000', '127.9.9.9:80', 'localhost:3000', 'app.localhost:80', '0.0.0.0:80']) {
+    const r = await a.post('/api/sites', base('x.test', { origins: [origin] }));
+    assert.deepEqual([r.status, r.body.field], [400, 'origins[0].host'], origin + r.text); assert.match(r.body.error, word);
+    assert.ok(JSON.parse(fs.readFileSync(require('node:path').join(__dirname, '../i18n/id/server-policy.json'), 'utf8'))[r.body.key], 'translated');
+  }
+  for (const [i, origin] of ['10.0.0.5:80', '172.17.0.1:3000', '192.168.1.10:8080'].entries()) assert.equal((await a.post('/api/sites', base('lan' + i + '.test', { origins: [origin] }))).status, 201, origin);
+  const tried = await a.post('/api/tools/test-origin', { scheme: 'http', host: '127.0.0.1', port: 3000 }); assert.deepEqual([tried.status, tried.body.code], [400, 'forbidden']);
+  const kept = await a.patch('/api/sites/lama', { mode: 'block' }); assert.equal(kept.status, 200, 'a stored site stays editable: ' + kept.text);
   await d.stop();
 });
 

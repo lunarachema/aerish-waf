@@ -19,6 +19,7 @@ echo "$*" >> "$LOG"
 COMPOSE_USED=docker-compose.yml; case "$*" in *" -f "*) COMPOSE_USED="$(printf '%s' "$*" | sed 's/.* -f \\([^ ]*previous[^ ]*\\).*/\\1/')" ;; esac
 case "$*" in
   "info --format"*) echo 4000000000 ;;
+  "version --format {{.Server.Arch}}") echo amd64 ;;
   "version --format"*) echo "\${DOCKER_VERSION:-29.2.1}" ;;
   "compose version --short") echo "\${COMPOSE_VERSION:-2.40.3}" ;;
   "buildx version") [ -z "$NO_BUILDX" ] && echo "github.com/docker/buildx v\${BUILDX_VERSION:-0.30.1} abc" ;;
@@ -38,6 +39,11 @@ case "$*" in
     ! grep -qs RUSAK "$AERISH_RULES_PATH"/*.conf || { echo "FAIL  toko.example: rule RUSAK"; exit 1; }; echo "OK: 1 site(s) valid" ;;
   "inspect -f {{.Config.Image}}"*) echo "aerish/coraza-waf:local" ;;
   "inspect -f {{.Image}}"*) echo sha256:old ;;
+  "ps -a --filter label=com.docker.compose.project="*) cat "$LOG.elsewhere" 2>/dev/null ;;
+  "image ls --no-trunc"*) printf 'aerish/console:2.0.0 sha256:dulu1\\naerish/coraza-waf:2.0.0 sha256:dulu2\\nmysql:8 sha256:lain\\n' ;;
+  "load -i"*) echo "Loaded image: aerish/console:2.0.0"; echo "Loaded image: aerish/coraza-waf:2.0.0" ;;
+  "image inspect -f {{.Architecture}} aerish/coraza-waf:2.0.0") echo "\${ARCH:-amd64}" ;;
+  "image inspect -f {{.Architecture}}"*) echo amd64 ;;
   "image inspect"*wa-bridge*) [ -n "$WA_IMAGE" ] ;;
   "image inspect"*) [ -f "$LOG.hash" ] ;;
   *" ps -a --format {{.Service}} {{.State}}"*) cat "$LOG.parts" 2>/dev/null || printf 'waf running healthy\\nconsole running healthy\\n' ;;
@@ -131,6 +137,54 @@ test('finished images are used under their version', () => {
   const s = setup({ version: '2.0.0' }); fs.writeFileSync(path.join(s.dir, 'images.tar.gz'), 'x');
   passed(s.run(['install']));
   assert.equal(s.env('AERISH_VERSION'), '2.0.0'); assert.equal(s.env('AERISH_RELEASE'), '2.0.0'); assert.doesNotMatch(s.calls(), /compose build/);
+});
+
+test('finished images for another processor are refused, and an upgrade keeps the version that runs', () => {
+  const s = setup({ version: '2.0.0' }); fs.writeFileSync(path.join(s.dir, 'images.tar.gz'), 'x');
+  let r = s.run(['install'], { ARCH: 'arm64' });
+  assert.equal(r.status, 1); assert.match(r.stderr, /untuk prosesor arm64, sedangkan server ini amd64/); assert.doesNotMatch(s.calls(), / up -d/); assert.equal(s.env('AERISH_VERSION'), 'local');
+  passed(s.run(['install'])); s.release('2.1.0');
+  r = s.run(['upgrade'], { ARCH: 'arm64' });
+  assert.equal(r.status, 1); assert.match(r.stderr, /prosesor arm64[^]*Versi lama tetap berjalan/); assert.equal(s.env('AERISH_VERSION'), 'previous'); assert.equal(s.env('AERISH_RELEASE'), '2.0.0'); assert.equal(s.site(), 'up');
+  // The package has the number of the version that runs: its images get their names back.
+  assert.match(s.calls(), /^tag sha256:dulu1 aerish\/console:2\.0\.0$/m); assert.match(s.calls(), /^tag sha256:dulu2 aerish\/coraza-waf:2\.0\.0$/m); assert.doesNotMatch(s.calls(), /^tag sha256:lain/m);
+});
+
+test('two installations: finished images get the names of this one, and a backup of the other does not bring its name', () => {
+  const s = setup({ version: '2.0.0' }); fs.writeFileSync(path.join(s.dir, 'images.tar.gz'), 'x');
+  fs.copyFileSync(path.join(s.dir, '.env.example'), path.join(s.dir, '.env')); s.append('.env', 'COMPOSE_PROJECT_NAME=aerish-uji\nAERISH_REGISTRY=aerish-uji\nWAF_HTTP_PORT=8081\nCONSOLE_PORT=4001\nDATA_DIR=./data-uji\n');
+  passed(s.run(['install'])); assert.match(s.calls(), /^tag aerish\/console:2\.0\.0 aerish-uji\/console:2\.0\.0$/m);
+  s.file('isi/console/sites.json', '[]'); assert.equal(spawnSync('tar', ['-czf', s.file('server/backups/lain/data.tar.gz', ''), '-C', s.file('isi'), 'console']).status, 0);
+  s.file('server/backups/lain/env', "CONSOLE_USER='dari-cadangan'\nWAF_HTTP_PORT=80\nDATA_DIR=/srv/pertama\nCONSOLE_SECRET=" + 'k'.repeat(40) + '\n');
+  passed(s.run(['restore', 'backups/lain', '--yes']));
+  assert.deepEqual(['COMPOSE_PROJECT_NAME', 'AERISH_REGISTRY', 'WAF_HTTP_PORT', 'CONSOLE_PORT', 'DATA_DIR', 'CONSOLE_USER'].map(s.env), ['aerish-uji', 'aerish-uji', '8081', '4001', './data-uji', 'dari-cadangan']);
+  // Its own backup brings back everything, the port too.
+  s.file('server/backups/sendiri/env', "COMPOSE_PROJECT_NAME='aerish-uji'\nWAF_HTTP_PORT=8099\nCONSOLE_SECRET=" + 'k'.repeat(40) + '\n'); fs.copyFileSync(s.file('server/backups/lain/data.tar.gz'), s.file('server/backups/sendiri/data.tar.gz'));
+  passed(s.run(['restore', 'backups/sendiri', '--yes'])); assert.deepEqual([s.env('WAF_HTTP_PORT'), s.env('AERISH_REGISTRY')], ['8099', 'aerish-uji']);
+});
+
+// Every folder uses the project name "aerish": install in a second copy found no busy port, because
+// the containers of the first one were "its own", and replaced them with an empty WAF.
+test('a second copy on the same server leaves the first one alone', () => {
+  const s = setup(); const first = path.dirname(s.file('pertama/.env', 'x')); s.answer('elsewhere', first + '\n');
+  for (const args of [['install'], ['upgrade'], ['start'], ['stop'], ['restart'], ['status'], ['backup'], ['enable', 'traffic'], ['uninstall']]) {
+    const r = s.run(args); assert.equal(r.status, 1, args[0]); assert.ok(r.stderr.includes('sudah terpasang di ' + first), args[0] + r.stderr);
+  }
+  assert.ok(!fs.existsSync(path.join(s.dir, '.env'))); assert.doesNotMatch(s.calls(), /compose (?!version)|^(run|tag|rm|stop)/m, 'nothing was asked of the containers');
+  assert.equal(s.run(['help']).status, 0);
+  assert.match(s.calls(), /label=com\.docker\.compose\.project=aerish /);
+  // An installation with a name of its own asks for that one.
+  s.append('.env', "COMPOSE_PROJECT_NAME='aerish-uji'\n"); s.run(['status']); assert.match(s.calls(), /project=aerish-uji /);
+});
+
+test('the same folder, a folder that was moved, and one whose settings were moved are no second copy', () => {
+  const s = setup(); passed(s.run(['install']));
+  fs.symlinkSync(s.dir, s.file('tautan')); const empty = path.dirname(s.file('kosong/README.md', ''));
+  for (const where of [s.dir, s.file('tautan'), s.file('sudah/pindah/server'), empty, '']) { s.answer('elsewhere', where + '\n'); passed(s.run(['start'])); }
+  // Inside a folder of another account nothing can be seen: rather ask than take over.
+  if (process.getuid && process.getuid() === 0) return;
+  const closed = path.dirname(s.file('root/server/.env', 'x')); fs.chmodSync(path.dirname(closed), 0o600);
+  try { s.answer('elsewhere', closed + '\n'); const r = s.run(['start']); assert.equal(r.status, 1); assert.match(r.stderr, /sudah terpasang[^]*jalankan sekali dengan sudo/); } finally { fs.chmodSync(path.dirname(closed), 0o700); }
 });
 
 test('WhatsApp is offered only when its program is there', () => {

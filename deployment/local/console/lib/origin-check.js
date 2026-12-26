@@ -7,7 +7,8 @@
 //
 // Exceptions: ALLOWED_PRIVATE_ORIGINS and the older ORIGIN_HOST_ALLOWLIST list names,
 // *.names, addresses or ranges. ALLOW_PRIVATE_ORIGINS=true allows every address, but not
-// the WAF's own services. Checked is the address a name leads to now; the DNS could change
+// the WAF's own services and not 127.0.0.1: the WAF runs in a container, so there it would
+// ask itself. Checked is the address a name leads to now; the DNS could change
 // later, so this is no complete protection against a hostile name server.
 // ---------------------------------------------------------------------------
 const dns = require('dns').promises;
@@ -23,6 +24,7 @@ const forbidden = ipMatcher([
   '0.0.0.0/8', '127.0.0.0/8', '169.254.0.0/16', '192.0.0.0/24', '224.0.0.0/4', '240.0.0.0/4', '100.100.100.200',
   '::', '::1', 'fe80::/10', 'ff00::/8', 'fd00:ec2::254',
 ]);
+const itself = ipMatcher(['0.0.0.0/8', '127.0.0.0/8', '::', '::1']);
 const LISTED = ORIGIN_HOST_ALLOWLIST.concat(String(process.env.ALLOWED_PRIVATE_ORIGINS || '').toLowerCase().split(/[\s,]+/).filter(Boolean));
 const listedAddress = ipMatcher(LISTED.map(normalizeIpOrCidr).filter(Boolean));
 const listedName = (host) => LISTED.some((x) => x === host || (x.startsWith('*.') && host.endsWith(x.slice(1))));
@@ -54,9 +56,12 @@ async function checkOriginAddress({ host, port }) {
   const addresses = await addressesOf(name);
   if (listedName(name)) return { ok: true, addresses };
   if (await isOwn(name, addresses, Number(port))) return refuse('own', 'This address belongs to the WAF itself. Enter the address of your application.');
-  const local = name === 'localhost' || name.endsWith('.localhost') ? name : addresses.find((a) => forbidden(a) && !listedAddress(a));
-  if (local && !ALLOW_PRIVATE_ORIGINS) {
-    return refuse('forbidden', 'The WAF must not send visitors to {address}: it leads to this machine itself or to its cloud settings. If this is really your application, add it to ALLOWED_PRIVATE_ORIGINS.', { address: local === name ? host : host + ' (' + local + ')' });
+  const local = name === 'localhost' || name.endsWith('.localhost') ? name : addresses.find((a) => (ALLOW_PRIVATE_ORIGINS ? itself : forbidden)(a) && !listedAddress(a));
+  if (local) {
+    const address = local === name ? host : host + ' (' + local + ')';
+    // The installer gives the containers this name for the server they run on.
+    if (AERISH_CLI && (local === name && !net.isIP(name) || itself(local))) return refuse('forbidden', 'For the WAF, {address} is the WAF itself, not this server. If your application runs on this server, enter host.docker.internal.', { address });
+    return refuse('forbidden', 'The WAF must not send visitors to {address}: it leads to this machine itself or to its cloud settings. If this is really your application, add it to ALLOWED_PRIVATE_ORIGINS.', { address });
   }
   // One word is usually the name of a container; the installer lists those in APP_CONTAINERS.
   if (!addresses.length && !name.includes('.') && !AERISH_CLI) return refuse('unresolved', 'The name {host} is not known here. Enter an IP address or a full name such as app.example.com. If it is a container, start it in a network that the WAF is part of. If it starts later, add {host} to ALLOWED_PRIVATE_ORIGINS in the .env file and restart the Console.', { host });
