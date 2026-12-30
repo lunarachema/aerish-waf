@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Aerish WAF: pasang, perbarui, cadangkan, dan periksa di satu server.
-# ./aerish help   menampilkan semua perintah.
+# Aerish WAF: install, upgrade, back up and check it on one server.
+# ./aerish help   shows all commands. The texts are in pesan/ (id.sh, en.sh).
 set -euo pipefail
 cd "$(dirname "$0")"
 umask 077
@@ -9,9 +9,12 @@ ENV_FILE=.env
 STAMP="$(date +%Y%m%d-%H%M%S)"
 
 say()  { printf '%s\n' "$*"; }
-ok()   { printf '  [ok]    %s\n' "$*"; }
-warn() { printf '  [awas]  %s\n' "$*" >&2; }
-die()  { printf 'Gagal: %s\n' "$*" >&2; exit 1; }
+# The others take the name of a text in pesan/ and its values: m port_taken 80
+m()    { local k="M_$1" f; shift; f="${!k:-$k}"; printf -- "$f" "$@"; }
+tell() { m "$@"; printf '\n'; }
+ok()   { printf '  [ok]    %s\n' "$(m "$@")"; }
+warn() { printf '  %s  %s\n' "$M_mark" "$(m "$@")" >&2; }
+die()  { printf '%s %s\n' "$M_failed" "$(m "$@")" >&2; exit 1; }
 
 # ---- .env ---------------------------------------------------------------------
 # .env is data, never shell code: a password may contain any character.
@@ -22,11 +25,12 @@ get() {
   printf '%s' "${v:-${2:-}}"
 }
 put() { # put KEY VALUE: replaces the line or adds it
-  case "$2" in *\'*|*$'\n'*) die "nilai untuk $1 tidak boleh berisi tanda petik tunggal atau baris baru" ;; esac
+  case "$2" in *\'*|*$'\n'*) die put_value "$1" ;; esac
   K="$1" V="$2" awk 'BEGIN { k = ENVIRON["K"]; line = k "=\x27" ENVIRON["V"] "\x27" }
     index($0, k "=") == 1 { if (!done) print line; done = 1; next } { print } END { if (!done) print line }' "$ENV_FILE" > "$ENV_FILE.new" \
-    && [ -s "$ENV_FILE.new" ] && mv "$ENV_FILE.new" "$ENV_FILE" || die ".env tidak bisa ditulis, isinya tidak diubah. Periksa ruang disk."
+    && [ -s "$ENV_FILE.new" ] && mv "$ENV_FILE.new" "$ENV_FILE" || die env_write
 }
+has_line() { grep -q "^$1=" "$ENV_FILE" 2>/dev/null; }
 secret() { openssl rand -hex 32 2>/dev/null || od -An -N32 -tx1 /dev/urandom | tr -d ' \n'; }
 
 data_dir() {
@@ -34,11 +38,45 @@ data_dir() {
   case "$d" in /*) printf '%s' "$d" ;; *) printf '%s/%s' "$PWD" "${d#./}" ;; esac
 }
 has_ipv6() { [ "$(get AERISH_IPV6)" = true ]; }
+has_metrics() { [ "$(get AERISH_METRICS)" = true ]; }
 has_profile() { case ",$(get COMPOSE_PROFILES)," in *",$1,"*) return 0 ;; *) return 1 ;; esac; }
+
+# ---- Language ------------------------------------------------------------------
+# AERISH_LANG in .env, written at the first install: that of the shell, id* or else English. An
+# .env without the line is from before there was a choice and stays Indonesian.
+shell_lang() {
+  case "${LC_ALL:-${LC_MESSAGES:-${LANG:-}}}" in [iI][dD]|[iI][dD][_.@-]*|[iI]ndonesian*) printf id ;; *) printf en ;; esac
+}
+UI=""
+load_texts() {
+  local v f; v="$(get AERISH_LANG)"
+  if [ -z "$v" ] && [ -r "$ENV_FILE" ] && ! has_line AERISH_LANG; then v=id; fi
+  v="${v:-${AERISH_LANG:-$(shell_lang)}}"
+  case "$v" in [iI][dD]) UI=id ;; *) UI=en ;; esac
+  for f in "pesan/$UI.sh" "$PROGRAM/running/pesan/$UI.sh"; do
+    [ -r "$f" ] || continue
+    # shellcheck source=pesan/id.sh
+    . "$f"
+    case "$v" in [iI][dD]|[eE][nN]) ;; *) warn lang_unknown "$v" ;; esac
+    return 0
+  done
+  printf '%s\n' "Gagal: folder pesan/ tidak ada. Salin lagi semua berkas paket ini." "Failed: the folder pesan/ is missing. Copy all files of this package again." >&2; exit 1
+}
+# The time zone of this server, for the times in the Console. Empty = not known.
+machine_zone() {
+  local z; z="$(readlink /etc/localtime 2>/dev/null || true)"
+  case "$z" in
+    *zoneinfo/*) z="${z##*zoneinfo/}" ;;
+    *) z="$(timedatectl show -p Timezone --value 2>/dev/null || true)"; [ -n "$z" ] || z="$(head -n 1 /etc/timezone 2>/dev/null || true)" ;;
+  esac
+  z="${z#posix/}"; z="${z#right/}"
+  case "$z" in ''|*[!A-Za-z0-9_+/-]*) ;; *) printf '%s' "$z" ;; esac
+}
 
 # ---- Files of the version that works ----------------------------------------------
 # New files are copied over the old ones before "upgrade" runs. So the files that containers
-# read (rules, compose file, ClickHouse settings) are kept after every healthy start:
+# read (rules, compose file, ClickHouse settings) are kept after every healthy start, together
+# with this command and its texts, for somebody who copies them back by hand:
 #   running    of the version that runs now
 #   previous   what a failed upgrade goes back to, together with the images "previous"
 PROGRAM=backups/.program
@@ -48,23 +86,26 @@ clickhouse_path() { if on_previous; then printf '%s' "$PWD/$PROGRAM/previous/cli
 keep_files() { # keep_files running|previous: copies the files in this folder
   local to="$PROGRAM/$1"
   { rm -rf "$to.new" && mkdir -p "$to.new" && cp docker-compose*.yml "$to.new/" && rm -f "$to.new/docker-compose.override.yml" && cp -R ../local/waf "$to.new/waf"; } || return 1
+  cp -R aerish pesan "$to.new/" || return 1
   [ ! -d ../single-vm-edge/clickhouse ] || cp -R ../single-vm-edge/clickhouse "$to.new/clickhouse" || return 1
   # Readable for the programs in the containers, which are other users.
   chmod -R a+rX "$to.new" && rm -rf "$to" && mv "$to.new" "$to"
 }
 
-# The rule files are mounted. Their hash is a setting of the container, so changed rules
-# always lead to a new container instead of waiting for the next restart.
+# The rule files and those of ClickHouse are mounted. Their hash is a setting of the container, so
+# changed ones always lead to a new container instead of waiting for the next restart.
 rules_hash() { find "$(rules_path)" -type f -name '*.conf' -exec cksum {} + 2>/dev/null | sort | cksum | cut -d' ' -f1; }
+clickhouse_hash() { find "$(clickhouse_path)" -type f -exec cksum {} + 2>/dev/null | sort | cksum | cut -d' ' -f1; }
 dc() {
   local files=() from=.
   if on_previous; then from="$PROGRAM/previous"; fi
-  if on_previous || has_ipv6; then
+  if on_previous || has_ipv6 || has_metrics; then
     files=(--project-directory "$PWD" --env-file "$ENV_FILE" -f "$from/docker-compose.yml")
     if has_ipv6 && [ -f "$from/docker-compose.ipv6.yml" ]; then files+=(-f "$from/docker-compose.ipv6.yml"); fi
+    if has_metrics && [ -f "$from/docker-compose.metrics.yml" ]; then files+=(-f "$from/docker-compose.metrics.yml"); fi
     [ ! -f docker-compose.override.yml ] || files+=(-f docker-compose.override.yml)
   fi
-  AERISH_RULES_HASH="$(rules_hash)" AERISH_RULES_PATH="$(rules_path)" AERISH_CLICKHOUSE_PATH="$(clickhouse_path)" \
+  AERISH_LANG="$UI" AERISH_RULES_HASH="$(rules_hash)" AERISH_RULES_PATH="$(rules_path)" AERISH_CLICKHOUSE_PATH="$(clickhouse_path)" AERISH_CLICKHOUSE_HASH="$(clickhouse_hash)" \
     docker compose ${files[@]+"${files[@]}"} "$@"
 }
 down_all() { dc --profile traffic --profile whatsapp down --remove-orphans; }  # also what .env no longer names
@@ -85,9 +126,9 @@ only_this_folder() {
     else # gone, or inside a folder that this account may not open?
       up="$there"; while [ ! -e "$up" ] && [ "$up" != / ]; do up="$(dirname "$up")"; done
       if [ "$up" != "$there" ] && [ -x "$up" ]; then continue; fi
-      unsure=" Akun ini tidak boleh melihat folder itu. Kalau isinya sudah Anda pindahkan ke sini, jalankan sekali dengan sudo."
+      unsure="$(m other_folder_hidden)"
     fi
-    die "Aerish WAF sudah terpasang di $there. Jalankan ./aerish di folder itu. Mau dua pemasangan di server ini, atau folder ini penggantinya? Baca \"Dua folder di satu server\" di README.md.$unsure"
+    die other_folder "$there" "$unsure"
   done <<< "$(docker ps -a --filter "label=com.docker.compose.project=$(project)" --format '{{.Label "com.docker.compose.project.working_dir"}}' 2>/dev/null | sort -u || true)"
 }
 image_of() { dc config --images 2>/dev/null | grep "/$1:" | head -1; }
@@ -102,37 +143,58 @@ port_busy() {
   else return 1; fi
 }
 check_host() {
-  command -v docker >/dev/null 2>&1 || die "Docker belum terpasang. Petunjuk: https://docs.docker.com/engine/install/"
-  docker info >/dev/null 2>&1 || die "Docker tidak menjawab. Jalankan Docker, atau pakai akun yang boleh memakai Docker."
-  docker compose version >/dev/null 2>&1 || die "Docker Compose v2 belum terpasang."
+  command -v docker >/dev/null 2>&1 || die no_docker
+  docker info >/dev/null 2>&1 || die docker_silent
+  docker compose version >/dev/null 2>&1 || die no_compose
   # From version 5 on, Compose builds only with Buildx. Finished images are not built here.
   if [ ! -f images.tar.gz ] && [ "${AERISH_NO_BUILD:-}" != 1 ]; then
     local v b; v="$(docker compose version --short 2>/dev/null)"; v="${v#v}"
     b="$(docker buildx version 2>/dev/null | awk '{ sub(/^v/, "", $2); split($2, n, "."); print n[1] * 1000 + n[2] }' || true)"
-    if [ "${v%%.*}" -ge 5 ] 2>/dev/null && [ "${b:-0}" -lt 17 ]; then die "Docker Buildx 0.17 atau lebih baru belum terpasang. Pasang paket docker-buildx-plugin (dari Docker) atau docker-buildx (dari Ubuntu atau Debian), lalu ulangi."; fi
+    if [ "${v%%.*}" -ge 5 ] 2>/dev/null && [ "${b:-0}" -lt 17 ]; then die no_buildx; fi
   fi
-  ok "Docker dan Docker Compose tersedia"
+  ok docker_there
   local mem free
   mem="$(docker info --format '{{.MemTotal}}' 2>/dev/null || echo 0)"
-  if [ "${mem:-0}" -gt 0 ] && [ "$mem" -lt 1800000000 ]; then warn "RAM hanya $((mem / 1048576)) MB. Sebaiknya paling sedikit 2 GB."; fi
+  if [ "${mem:-0}" -gt 0 ] && [ "$mem" -lt 1800000000 ]; then warn little_memory "$((mem / 1048576))"; fi
   free="$(df -Pk . | awk 'NR == 2 { print int($4 / 1048576) }')"
-  if [ "$free" -lt 5 ]; then warn "Ruang disk tersisa $free GB. Sebaiknya paling sedikit 10 GB."; else ok "Ruang disk tersisa $free GB"; fi
+  if [ "$free" -lt 5 ]; then warn little_disk "$free"; else ok disk_free "$free"; fi
 }
+# The programs fall back to their defaults. Here somebody sees it who has just changed .env.
+NUMBERS="WAF_HTTP_PORT WAF_HTTPS_PORT CONSOLE_PORT METRICS_PORT SESSION_TTL_HOURS SECURITY_LOG_RETENTION_DAYS SECURITY_LOG_MAX_MB
+  SECURITY_LOG_TOTAL_MB SHUTDOWN_TIMEOUT_SECONDS DRAIN_SECONDS BODY_MEMORY_MB LARGE_BODY_WAIT_SECONDS MAX_CONNECTIONS MAX_INSPECTIONS
+  INSPECTION_WAIT_MS CLIENT_IDLE_SECONDS CLIENT_MIN_BODY_RATE RESPONSE_CACHE_MB RATE_LIMIT_REDIS_TIMEOUT_MS CLICKHOUSE_BUFFER_MB
+  AUDIT_RETENTION_DAYS REVISIONS_SITE_MB REVISIONS_MAX BACKUP_MAX_MB LOGIN_MAX_FAILS LOGIN_LOCKOUT_MINUTES LOGIN_FAIL_WINDOW_MINUTES
+  API_TOKEN_TTL_DAYS API_TOKEN_MAX_TTL_DAYS CERT_RENEW_THRESHOLD_DAYS THREAT_INTEL_REFRESH_HOURS ABUSEIPDB_CONFIDENCE"
+check_values() {
+  local k v
+  for k in $(NAMES="$NUMBERS" awk 'BEGIN { n = split(ENVIRON["NAMES"], a); for (i = 1; i <= n; i++) known[a[i]] = 1 }
+    { sub(/\r$/, ""); i = index($0, "="); k = substr($0, 1, i - 1); v = substr($0, i + 1); sub(/[ \t]+#.*$/, "", v); gsub(/^[\x27" \t]+|[\x27" \t]+$/, "", v)
+      if (k in known) wrong[k] = v != "" && v !~ /^[0-9]+([.][0-9]+)?$/ } END { for (k in wrong) if (wrong[k]) print k }' "$ENV_FILE"); do warn not_a_number "$k"; done
+  for k in AERISH_IPV6 AERISH_METRICS; do
+    v="$(get "$k")"; case "$v" in ''|true|false) ;; *) warn not_a_choice "$k" "$v" "true, false" ;; esac
+  done
+  for k in CONSOLE_LANG DEFAULT_LANG; do
+    v="$(get "$k")"; case "$v" in ''|[iI][dD]|[eE][nN]) ;; *) warn not_a_choice "$k" "$v" "id, en" ;; esac
+  done
+  v="$(get ENGINE_OVERRIDE)"; case "$(lower "$v")" in ''|on) ;; detectiononly|off) warn no_protection "$v" ;; *) warn not_a_choice ENGINE_OVERRIDE "$v" "DetectionOnly, Off, On" ;; esac
+}
+lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 check_env() {
-  [ -f "$ENV_FILE" ] || die "berkas .env belum ada. Jalankan: ./aerish install"
-  [ -r "$ENV_FILE" ] || die "akun $(id -un) tidak boleh membaca .env di folder ini. Pakai akun yang memasangnya, atau sudo."
-  [ "$(printf '%s' "$(get CONSOLE_SECRET)" | wc -c)" -ge 32 ] || die "CONSOLE_SECRET di .env kosong atau terlalu pendek (minimal 32 karakter)."
+  [ -f "$ENV_FILE" ] || die no_env
+  [ -r "$ENV_FILE" ] || die env_unreadable "$(id -un)"
+  [ "$(printf '%s' "$(get CONSOLE_SECRET)" | wc -c)" -ge 32 ] || die short_secret
+  check_values
   if has_profile traffic; then
     if [ "$(printf '%s' "$(get CLICKHOUSE_WAF_PASSWORD)" | wc -c)" -lt 16 ] || [ "$(printf '%s' "$(get CLICKHOUSE_DASHBOARD_PASSWORD)" | wc -c)" -lt 16 ]; then
-      die "kata sandi ClickHouse belum ada. Jalankan: ./aerish enable traffic"
+      die no_clickhouse_password
     fi
   fi
   case "$(get CONSOLE_BIND 127.0.0.1)" in
     127.*|::1) ;;
-    0.0.0.0|::) warn "Console bisa dibuka dari semua jaringan. Aturan ufw tidak menutup port yang dibuka Docker. Pakai 127.0.0.1 atau alamat VPN." ;;
+    0.0.0.0|::) warn console_open ;;
     *) ;;
   esac
-  dc config -q || die "docker-compose.yml atau .env tidak bisa dibaca."
+  dc config -q || die compose_broken
 }
 
 # Folders with the owner each program needs. Files written by containers belong to other
@@ -144,18 +206,21 @@ prepare_data() {
     set -e; cd /d
     mkdir -p console sites certs modsec acme security-logs clickhouse whatsapp
     chmod 755 . console sites certs modsec acme
+    chmod 700 whatsapp # whoever reads its file can write as the linked number
     chown 65532:65532 security-logs && chmod 750 security-logs
-    [ -n "$(ls -A clickhouse)" ] || chown 101:101 clickhouse' || die "folder data di $d tidak bisa disiapkan."
+    [ -n "$(ls -A clickhouse)" ] || chown 101:101 clickhouse' || die data_folder "$d"
 }
 
 # ---- Start and verify ------------------------------------------------------------
-engine_status() { # one line about the engine, exit code 1 when it is not serving; "all": or cannot write its log
+engine_status() { # one line about the engine, exit code 1 when it is not serving; "all": or does not protect, or cannot write its log
   dc exec -T console node -e '
+    const [all, line, ill, refused, noLog, silent, forced] = process.argv.slice(1);
+    const text = (form, ...values) => form.replace(/%[s%]/g, (x) => (x === "%%" ? "%" : String(values.shift())));
     fetch("http://waf:18081/status", { signal: AbortSignal.timeout(4000) }).then((r) => r.json()).then((s) => {
-      const c = s.config || {}; const bad = (c.site_errors || []).length; const log = (s.security_log || {}).last_error;
-      console.log("versi " + s.version + ", " + (c.sites || 0) + " situs" + (bad ? ", " + bad + " situs bermasalah" : "") + (c.last_error ? ", pengaturan terakhir ditolak: " + c.last_error : "") + (log ? ", CATATAN KEAMANAN TIDAK BISA DITULIS: " + log : ""));
-      process.exit(bad || c.last_error || (log && process.argv[1] === "all") ? 1 : 0);
-    }).catch((e) => { console.log("tidak menjawab: " + e.message); process.exit(1); });' "$@" 2>/dev/null
+      const c = s.config || {}; const bad = (c.site_errors || []).length; const log = (s.security_log || {}).last_error; const open = /^(DetectionOnly|Off)$/.test(c.engine_override) && c.engine_override;
+      console.log(text(line, s.version, c.sites || 0) + (bad ? text(ill, bad) : "") + (c.last_error ? text(refused, c.last_error) : "") + (log ? text(noLog, log) : "") + (open ? text(forced, open) : ""));
+      process.exit(bad || c.last_error || ((log || open) && all === "all") ? 1 : 0);
+    }).catch((e) => { console.log(text(silent, e.message)); process.exit(1); });' "${1:-}" "$M_engine" "$M_engine_bad" "$M_engine_refused" "$M_engine_no_log" "$M_engine_silent" "$M_engine_forced" 2>/dev/null
 }
 # An upgrade leaves a note while it runs, because a lost connection, kill -9 or a power cut give it
 # no chance to clean up: the version to go back to, its number, "build" or "switch", process id.
@@ -173,19 +238,67 @@ go_back() { # .env names the old version again
 }
 recover() {
   [ -f "$NOTE" ] || return 0
-  if upgrade_runs; then die "pembaruan masih berjalan (proses $(note_line 4)). Tunggu sampai selesai."; fi
-  warn "Pembaruan sebelumnya terputus. Memakai versi lama."
+  if upgrade_runs; then die upgrade_runs "$(note_line 4)"; fi
+  warn upgrade_was_cut
   go_back
 }
 
+# The Console of before kept the history of all sites in one file. The new one splits it when it starts
+# and renames it, so the old one would show sites without a history. The next upgrade merges both.
+old_history() {
+  local d; d="$(data_dir)/console/site-revisions.json"
+  if [ -e "$d" ] || [ ! -e "$d.migrated" ]; then return 0; fi
+  in_console --user 0 --entrypoint sh -v "$(data_dir)/console:/d" "$(image_of console)" -c '
+    f=/d/site-revisions.json; [ -e lib/revisions.js ] || { cp -p "$f.migrated" "$f.back" && mv "$f.back" "$f"; }' || warn no_old_history
+}
+
+# Compose starts nothing at all when the program of one optional part is missing. One that is not on
+# this server and cannot be had now (Docker Hub is silent) stays out this time: the sites are served.
+LEFT_OUT=""; TRIED=" "
+get_parts() { # get_parts PROFILES
+  local img part svc
+  LEFT_OUT=""
+  [ -n "$1" ] || return 0
+  for img in $(dc --profile traffic --profile whatsapp config --images 2>/dev/null | sort -u); do
+    case "$img" in
+      *clickhouse/clickhouse-server:*) part=traffic; svc="" ;;
+      */dashboard:*) part=traffic; svc=dashboard ;;
+      */wa-bridge:*) part=whatsapp; svc=wa-bridge ;;
+      *) continue ;;
+    esac
+    case ",$1," in *",$part,"*) ;; *) continue ;; esac
+    if docker image inspect "$img" >/dev/null 2>&1; then continue; fi
+    case "$TRIED" in *" $img "*) ;; *)
+      TRIED="$TRIED$img "
+      if [ -z "$svc" ]; then
+        if docker pull "$img" >&2; then continue; fi
+      elif [ ! -f images.tar.gz ] && [ "${AERISH_NO_BUILD:-}" != 1 ] && [ "$(get AERISH_VERSION local)" != previous ]; then
+        if BUILDX_NO_DEFAULT_ATTESTATIONS=1 dc --profile "$part" build "$svc"; then continue; fi
+      fi ;;
+    esac
+    left_out "$part" || LEFT_OUT="$LEFT_OUT $part"
+  done
+}
+left_out() { case "$LEFT_OUT " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
+
 start() { # start [more options for "up"]
+  local up=(up -d --remove-orphans --wait --wait-timeout "${WAIT_SECONDS:-180}" "$@") part list=""
+  get_parts "$(get COMPOSE_PROFILES)"
   # Docker may still be stopping the containers of a switch that was cut off. "up" would take those
   # for healthy, and they stop a moment later. "rm" waits for them. Data is not in the containers.
   if [ -n "$HALF_SWITCHED" ]; then dc rm --stop --force >/dev/null || return 1; fi
+  # A line without a value: from now on not the shell of whoever comes next decides.
+  if has_line AERISH_LANG && [ -z "$(get AERISH_LANG)" ]; then put AERISH_LANG "$UI"; fi
   readable "$(rules_path)" "$(clickhouse_path)"
-  dc up -d --remove-orphans --wait --wait-timeout "${WAIT_SECONDS:-180}" "$@" || return 1
+  if [ "$(get AERISH_VERSION local)" = previous ]; then old_history; fi
+  if [ -z "$LEFT_OUT" ]; then dc "${up[@]}" || return 1
+  else
+    for part in $(get COMPOSE_PROFILES | tr ',' ' '); do left_out "$part" || list="${list:+$list,}$part"; done
+    COMPOSE_PROFILES="$list" dc "${up[@]}" || return 1
+    for part in $LEFT_OUT; do warn part_left_out "$part" "$part"; done
+  fi
   if [ -n "$HALF_SWITCHED" ]; then HALF_SWITCHED=""; rm -f "$NOTE"; fi
-  [ "$(get AERISH_VERSION local)" = previous ] || keep_files running || warn "Berkas versi ini tidak bisa disimpan di $PROGRAM. Kembali otomatis mungkin tidak lengkap."
+  [ "$(get AERISH_VERSION local)" = previous ] || keep_files running || warn keep_failed "$PROGRAM"
 }
 
 # The log keeps the first password for a long time after it was changed.
@@ -199,38 +312,43 @@ opens() { # opens PASSWORD: is it still the password of the first administrator?
 console_url() { printf 'http://%s:%s' "$(get CONSOLE_BIND 127.0.0.1)" "$(get CONSOLE_PORT 4000)"; }
 
 cmd_install() {
-  say "Memeriksa server"
+  tell checking
   check_host
   if [ ! -f "$ENV_FILE" ]; then
     cp .env.example "$ENV_FILE"
     put CONSOLE_SECRET "$(secret)"
-    ok "Berkas .env dibuat, kunci rahasia dibuat acak"
+    ok env_made
   fi
+  # Written down, so that neither changes when somebody else signs in or the server moves.
+  if has_line AERISH_LANG && [ -z "$(get AERISH_LANG)" ]; then put AERISH_LANG "$UI"; ok lang_chosen; fi
+  local zone; zone="$(machine_zone)"
+  if [ -z "$zone" ] && [ "$UI" = en ]; then zone=UTC; fi  # what a server without a time zone runs in; in Indonesian it stays WIB
+  if [ -n "$zone" ] && has_line TZ && [ -z "$(get TZ)" ]; then put TZ "$zone"; ok zone_chosen "$zone"; fi
   chmod 600 "$ENV_FILE"
   [ -n "$(get CONSOLE_SECRET)" ] || put CONSOLE_SECRET "$(secret)"
   local p ports=""  # only of the parts that do not run yet
-  [ -n "$(dc ps -q waf 2>/dev/null || true)" ] || ports="$(get WAF_HTTP_PORT 80) $(get WAF_HTTPS_PORT 443)"
+  [ -n "$(dc ps -q waf 2>/dev/null || true)" ] || ports="$(get WAF_HTTP_PORT 80) $(get WAF_HTTPS_PORT 443)$(! has_metrics || printf ' %s' "$(get METRICS_PORT 18081)")"
   [ -n "$(dc ps -q console 2>/dev/null || true)" ] || ports="$ports $(get CONSOLE_PORT 4000)"
   for p in $ports; do
-    if port_busy "$p"; then die "port $p sudah dipakai program lain. Matikan program itu, atau ganti port di .env."; fi
+    if port_busy "$p"; then die port_taken "$p"; fi
   done
-  [ -z "$ports" ] || ok "Port yang diperlukan kosong"
+  [ -z "$ports" ] || ok ports_free
   check_env
-  say "Menyiapkan program (pertama kali bisa beberapa menit)"
+  tell preparing
   load_or_build
   prepare_data
-  start || { dc ps; dc logs --tail 40; die "layanan tidak sehat. Catatannya ada di atas. Sesudah penyebabnya diperbaiki: ./aerish restart, lalu ./aerish install."; }
+  start || { dc ps; dc logs --tail 40; die unhealthy; }
   say ""
-  say "Aerish WAF berjalan."
-  say "  Console : $(console_url)"
+  tell runs
+  tell console_at "$(console_url)"
   local first; first="$(dc logs --no-log-prefix console 2>/dev/null | sed -nE 's/.*First sign-in: user "[^"]*", one-time password ([^ ]*).*/\1/p' | tail -1 || true)"
   if [ -n "$first" ] && opens "$first"; then
-    say "  Masuk   : pengguna $(get CONSOLE_USER admin), kata sandi sekali pakai $first"
-    say "            Anda diminta menggantinya saat pertama masuk."
+    tell first_login "$(get CONSOLE_USER admin)" "$first"
+    tell first_login_change
   else
-    say "  Masuk   : dengan kata sandi Anda. Lupa atau belum punya? ./aerish password"
+    tell login
   fi
-  case "$(get CONSOLE_BIND 127.0.0.1)" in 127.*) say "  Dari komputer Anda: ssh -L 4000:127.0.0.1:$(get CONSOLE_PORT 4000) ${SUDO_USER:-$(id -un)}@<alamat-server>, lalu buka http://127.0.0.1:4000" ;; esac
+  case "$(get CONSOLE_BIND 127.0.0.1)" in 127.*) tell from_your_computer "$(get CONSOLE_PORT 4000)" "${SUDO_USER:-$(id -un)}" ;; esac
 }
 
 # A release carries finished images (images.tar.gz) and needs no internet; the source is built here.
@@ -239,13 +357,13 @@ cmd_install() {
 load_or_build() {
   local release=""
   # The files here belong to the version that failed: only "upgrade" may use them.
-  if [ "$(get AERISH_VERSION local)" = previous ]; then say "  Tetap memakai versi sebelumnya. Versi baru dipasang dengan ./aerish upgrade."; return 0; fi
+  if [ "$(get AERISH_VERSION local)" = previous ]; then tell stays_previous; return 0; fi
   if [ -f VERSION ]; then
     release="$(tr -d '[:space:]' < VERSION)"
-    case "$release" in ''|*[!A-Za-z0-9._+-]*) die "berkas VERSION tidak berisi nomor versi." ;; esac
+    case "$release" in ''|*[!A-Za-z0-9._+-]*) die no_version ;; esac
   fi
   if [ -f images.tar.gz ]; then
-    [ ! -f images.tar.gz.sha256 ] || sha256sum -c images.tar.gz.sha256 >/dev/null || die "images.tar.gz rusak atau berubah."
+    [ ! -f images.tar.gz.sha256 ] || sha256sum -c images.tar.gz.sha256 >/dev/null || die images_damaged
     local loaded img made here before id registry
     before="$(docker image ls --no-trunc --format '{{.Repository}}:{{.Tag}} {{.ID}}' 2>/dev/null || true)"
     loaded="$(docker load -i images.tar.gz | sed -n 's/^Loaded image: //p')" || return 1
@@ -255,19 +373,19 @@ load_or_build() {
       if [ -n "$made" ] && [ -n "$here" ] && [ "$made" != "$here" ]; then
         # A package with the number of the version that runs has just taken over its names: give them back.
         while read -r img id; do case $'\n'"$loaded"$'\n' in *$'\n'"$img"$'\n'*) docker tag "$id" "$img" || true ;; esac; done <<< "$before"
-        die "paket ini untuk prosesor $made, sedangkan server ini $here. Ambil paket untuk $here."
+        die wrong_processor "$made" "$here" "$here"
       fi
     done <<< "$loaded"
     registry="$(get AERISH_REGISTRY aerish)"  # an installation with a name of its own has its own image names
     while read -r img; do
-      case "$img" in aerish/*) [ "$registry" = aerish ] || docker tag "$img" "$registry/${img#aerish/}" || return 1 ;; esac
+      case "$img" in aerish/*) [ "$registry" = aerish ] || docker tag "$img" "$registry/${img#aerish/}" || return 1; used "$registry/${img#aerish/}" "$(image_id "$img")" ;; esac
     done <<< "$loaded"
     [ -z "$release" ] || put AERISH_VERSION "$release"
   elif [ "${AERISH_NO_BUILD:-}" != 1 ]; then
     readable ../local/console ../local/dashboard
     # Notes about the build would give the same program a new identity every time (Docker 29), and
     # Compose would then stop and replace containers although nothing changed.
-    BUILDX_NO_DEFAULT_ATTESTATIONS=1 dc build || { warn "Program tidak bisa dibuat. Pesan dari Docker ada di atas. Periksa internet dan ruang disk, lalu ulangi."; return 1; }
+    BUILDX_NO_DEFAULT_ATTESTATIONS=1 dc build || { warn build_failed; return 1; }
   fi
   put AERISH_RELEASE "$release"
 }
@@ -278,15 +396,53 @@ load_or_build() {
 upgrade_stopped() {
   [ -f "$NOTE" ] || return 0
   go_back
-  if [ -n "$HALF_SWITCHED" ]; then warn "Pembaruan terputus di tengah pergantian. Situs mungkin tidak terjangkau. Jalankan ./aerish start untuk kembali ke versi lama."
-  else warn "Pembaruan tidak selesai. Versi lama tetap berjalan."; fi
+  if [ -n "$HALF_SWITCHED" ]; then warn switch_cut
+  else warn upgrade_unfinished; fi
 }
+
+# Two versions stay on the disk: the one that runs and the one to go back to. Of the others only names go
+# that this installation has brought or used itself (used), and only while they still stand for the same image
+# and no container has it: another installation or whoever gave an image a name of their own keeps it. When the
+# "new" version was the old one once more, the way back stays what it was: it would lead to where we are.
+clean_up() {
+  local own now name img id tag same=1 waf back free; own="$(get AERISH_REGISTRY aerish)"; now="$(get AERISH_VERSION local)"
+  [ -d "$PROGRAM/older" ] && diff -r "$PROGRAM/previous" "$PROGRAM/running" >/dev/null 2>&1 || same=""
+  for name in $PARTS; do
+    [ -z "$(image_id "$own/$name:older")" ] || [ "$(image_id "$own/$name:previous")" = "$(image_id "$own/$name:$now")" ] || same=""
+  done
+  for name in $PARTS; do
+    [ -n "$(image_id "$own/$name:older")" ] || continue
+    [ -z "$same" ] || docker tag "$own/$name:older" "$own/$name:previous"
+    docker image rm "$own/$name:older" >/dev/null 2>&1 || true
+  done
+  if [ -n "$same" ]; then rm -rf "$PROGRAM/previous" && mv "$PROGRAM/older" "$PROGRAM/previous"; else rm -rf "$PROGRAM/older"; fi
+  [ -s "$USED" ] || return 0
+  waf="$(image_id "$own/coraza-waf:$now")"; back="$(image_id "$own/coraza-waf:previous")"
+  while read -r img id; do # a version goes as a whole: the package brings all programs, also those that never ran here
+    tag="${img##*:}"
+    case "$img" in "$own/coraza-waf:$now"|"$own/coraza-waf:previous") continue ;; "$own/coraza-waf:"*) ;; *) continue ;; esac
+    if [ "$id" = "$waf" ] || [ "$id" = "$back" ] || [ "$(image_id "$img")" != "$id" ]; then continue; fi
+    free=1
+    for name in $PARTS; do
+      id="$(image_id "$own/$name:$tag")"
+      [ -z "$id" ] || [ -z "$(docker ps -aq --filter "ancestor=$id" 2>/dev/null || echo unknown)" ] || free=""
+    done
+    for name in $PARTS; do [ -z "$free" ] || ! ours "$own/$name:$tag" || docker image rm "$own/$name:$tag" >/dev/null 2>&1 || true; done
+  done < "$USED"
+  while read -r img id; do if [ "$(image_id "$img")" = "$id" ]; then printf '%s %s\n' "$img" "$id"; fi; done < "$USED" > "$USED.new" && mv "$USED.new" "$USED"
+}
+USED="$PROGRAM/images"  # lines NAME ID
+used() { [ -z "$2" ] || grep -qsxF "$1 $2" "$USED" || { mkdir -p "$PROGRAM" && printf '%s %s\n' "$1" "$2" >> "$USED"; } || true; }
+ours() { local id; id="$(image_id "$1")"; [ -n "$id" ] && grep -qsxF "$1 $id" "$USED"; }
+PARTS="coraza-waf console dashboard wa-bridge"
+image_id() { docker image inspect -f '{{.Id}}' "$1" 2>/dev/null || true; }
 
 cmd_upgrade() {
   check_host; check_env
   local before release svc id img old
   before="$(get AERISH_VERSION local)"; release="$(get AERISH_RELEASE)"
   cmd_backup
+  has_line AERISH_LANG || put AERISH_LANG "$UI"
   old="$before"
   # Already back on the previous version: its images have their name. The containers may be of a
   # newer version whose start was cut off, so they say nothing.
@@ -294,44 +450,48 @@ cmd_upgrade() {
     [ "$before" != previous ] || break
     id="$(dc ps -aq "$svc" 2>/dev/null | head -1 || true)"; [ -n "$id" ] || continue
     img="$(docker inspect -f '{{.Config.Image}}' "$id")"
-    docker tag "$(docker inspect -f '{{.Image}}' "$id")" "${img%:*}:previous"
+    if [ -n "$(image_id "${img%:*}:previous")" ]; then docker tag "${img%:*}:previous" "${img%:*}:older"; fi  # until clean_up
+    id="$(docker inspect -f '{{.Image}}' "$id")"; used "$img" "$id"
+    docker tag "$id" "${img%:*}:previous"
     [ "$svc" != waf ] || old=previous
   done
   if [ "$old" = previous ] && ! on_previous; then
-    rm -rf "$PROGRAM/previous"
+    rm -rf "$PROGRAM/older"; [ ! -d "$PROGRAM/previous" ] || mv "$PROGRAM/previous" "$PROGRAM/older"
     if [ -d "$PROGRAM/running" ]; then cp -Rp "$PROGRAM/running" "$PROGRAM/previous"
     elif [ "$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$(dc ps -aq waf | head -1)" | sed -n 's/^AERISH_RULES_HASH=//p')" = "$(rules_hash)" ]; then keep_files previous
-    else warn "Aturan versi lama tidak tersimpan. Kalau versi baru gagal, salin kembali berkas versi lama ke folder ini."; fi
+    else warn old_rules_lost; fi
   fi
   note "$old" "$release" "$([ -n "$HALF_SWITCHED" ] && echo switch || echo build)"; trap upgrade_stopped EXIT
   # After a return to the previous version: build under the normal name again.
   if [ "$before" = previous ]; then put AERISH_VERSION local; fi
-  dc config -q || die "docker-compose.yml versi baru tidak bisa dibaca."
-  load_or_build || die "versi baru tidak bisa disiapkan."
+  dc config -q || die new_compose_broken
+  load_or_build || die new_not_ready
   prepare_data
+  get_parts "$(get COMPOSE_PROFILES)"
   # The new engine reads the rules and the sites once while the old one still serves. What it
   # refuses here would otherwise cost the visitors more than a minute.
   if [ -f "$(data_dir)/console/sites.json" ]; then
     readable "$(rules_path)"
-    local verdict; verdict="$(dc run --rm --no-deps -T waf --validate 2>&1)" || { say "$verdict" | tail -20 >&2; die "mesin versi baru menolak aturan atau situs. Alasannya ada di atas."; }
+    local verdict; verdict="$(dc run --rm --no-deps -T waf --validate 2>&1)" || { say "$verdict" | tail -20 >&2; die new_refuses; }
   fi
   note "$old" "$release" switch
-  say "Mengganti versi. Situs tidak terjangkau beberapa detik."
+  tell switching
   if start && engine_status >/dev/null; then
     rm -f "$NOTE"; HALF_SWITCHED=""
-    say "Versi baru berjalan: $(engine_status || true)"
+    clean_up || true
+    tell new_runs "$(engine_status || true)"
     return 0
   fi
-  warn "Versi baru tidak sehat. Kembali ke versi sebelumnya."
+  warn new_unhealthy
   dc logs --tail 30 waf console >&2 || true
   note "$old" "$release" switch; go_back
-  if start; then say "Versi sebelumnya berjalan lagi (tanda: $old, dulu ${release:-$before})."; else warn "Versi sebelumnya belum berjalan. Jalankan ./aerish start. Kalau tetap gagal, salin kembali berkas versi lama ke folder ini, lalu ./aerish upgrade."; fi
+  if start; then tell old_runs "$old" "${release:-$before}"; else warn old_does_not_run; fi
   trap - EXIT
   exit 1
 }
 
 cmd_backup() {
-  [ -f "$ENV_FILE" ] || die "belum ada pemasangan di folder ini."
+  [ -f "$ENV_FILE" ] || die nothing_here
   local d to; d="$(data_dir)"; to="backups/${1:-$STAMP}"
   mkdir -p "$to"
   # Traffic numbers (clickhouse) and security logs are left out: large, and they expire anyway.
@@ -339,76 +499,88 @@ cmd_backup() {
   local try=1 said
   until said="$(in_console --user 0 --entrypoint tar -v "$d:/d:ro" "$(image_of console)" \
     -C /d -czf - console certs sites modsec acme 2>&1 > "$to/data.tar.gz")"; do
-    [ "$try" -lt 5 ] || { say "$said" >&2; die "cadangan tidak bisa dibuat."; }
+    [ "$try" -lt 5 ] || { say "$said" >&2; die backup_failed; }
     try=$((try + 1)); sleep 1
   done
   cp "$ENV_FILE" "$to/env"
-  gzip -t "$to/data.tar.gz" || die "cadangan tidak bisa dibaca kembali."
-  ok "Cadangan dibuat: $to ($(du -sh "$to" | cut -f1 | tr -d ' ')). Isinya kunci sertifikat dan kata sandi: simpan di tempat aman, di luar server ini."
+  gzip -t "$to/data.tar.gz" || die backup_unreadable
+  ok backup_made "$to" "$(du -sh "$to" | cut -f1 | tr -d ' ')"
 }
 
 cmd_restore() {
   local from="${1:-}" d
-  if [ -z "$from" ] || [ ! -f "$from/data.tar.gz" ] || [ ! -f "$from/env" ]; then die "pakai: ./aerish restore backups/<tanggal>"; fi
-  [ -f "$ENV_FILE" ] || die "belum ada pemasangan di folder ini. Jalankan ./aerish install dulu, lalu ulangi."
-  local img version release registry name k; img="$(image_of console)"; version="$(get AERISH_VERSION local)"; release="$(get AERISH_RELEASE)"
+  if [ -z "$from" ] || [ ! -f "$from/data.tar.gz" ] || [ ! -f "$from/env" ]; then die restore_usage; fi
+  [ -f "$ENV_FILE" ] || die restore_install_first
+  local img version release registry name other="" k here there kept=(); img="$(image_of console)"; version="$(get AERISH_VERSION local)"; release="$(get AERISH_RELEASE)"
   registry="$(get AERISH_REGISTRY)"; name="$(project)"
-  docker image inspect "$img" >/dev/null || die "program Console belum ada di server ini. Jalankan ./aerish install dulu, lalu ulangi."
-  in_console -i --entrypoint tar "$img" -tzf - < "$from/data.tar.gz" 2>/dev/null | grep '^console/' >/dev/null || die "berkas cadangan rusak. Tidak ada yang berubah."
+  docker image inspect "$img" >/dev/null || die restore_no_console
+  in_console -i --entrypoint tar "$img" -tzf - < "$from/data.tar.gz" 2>/dev/null | grep '^console/' >/dev/null || die restore_damaged
   if [ "${2:-}" != --yes ]; then
-    printf 'Pengaturan sekarang diganti dengan cadangan %s. Data sekarang disimpan di folder lain. Lanjutkan? [ketik ya] ' "$from"
-    local a; read -r a; [ "$a" = ya ] || die "dibatalkan, tidak ada yang berubah."
+    m restore_question "$from"
+    local a; read -r a; case "$a" in ya|yes) ;; *) die restore_cancelled ;; esac
   fi
-  { cp "$ENV_FILE" "$ENV_FILE.before-$STAMP" && cp "$from/env" "$ENV_FILE.new"; } || die ".env tidak bisa disalin. Periksa ruang disk. Tidak ada yang berubah."
+  { cp "$ENV_FILE" "$ENV_FILE.before-$STAMP" && cp "$from/env" "$ENV_FILE.new"; } || die env_copy
+  get_parts "$(ENV_FILE="$ENV_FILE.new" get COMPOSE_PROFILES)"  # while everything still runs
   down_all
   mv "$ENV_FILE.new" "$ENV_FILE"
   put AERISH_VERSION "$version"; put AERISH_RELEASE "$release"  # the settings are old, the program stays the installed one
   [ "$(get AERISH_REGISTRY)" = "$registry" ] || put AERISH_REGISTRY "$registry"
+  has_line AERISH_LANG || put AERISH_LANG "$UI"  # a backup from before there was a choice says nothing about it
   # The backup of another installation: this one keeps its own name and place, or it would take over that one.
-  if [ "$(project)" != "$name" ]; then
-    put COMPOSE_PROJECT_NAME "$name"
-    for k in WAF_BIND WAF_BIND6 WAF_HTTP_PORT WAF_HTTPS_PORT CONSOLE_BIND CONSOLE_PORT DATA_DIR; do put "$k" "$(ENV_FILE="$ENV_FILE.before-$STAMP" get "$k")"; done
-  fi
+  if [ "$(project)" != "$name" ]; then other=1; put COMPOSE_PROJECT_NAME "$name"; fi
+  # Addresses belong to this server and not to the backup. With one that is not here, or a port of
+  # another program, nothing would start.
+  for k in WAF_BIND WAF_BIND6 WAF_PUBLIC_IP CONSOLE_BIND WAF_HTTP_PORT WAF_HTTPS_PORT CONSOLE_PORT METRICS_PORT AERISH_METRICS DATA_DIR; do
+    here="$(ENV_FILE="$ENV_FILE.before-$STAMP" get "$k")"; there="$(get "$k")"
+    case "$k" in *_BIND|*_BIND6|*_IP) ;; *_PORT) [ -n "$other" ] || port_busy "$there" || continue ;; *) [ -n "$other" ] || continue ;; esac
+    [ "$here" != "$there" ] || continue
+    put "$k" "$here"
+    [ -z "$there" ] || kept+=("$(m restore_kept "$k" "${here:-$M_empty}" "$there")")
+  done
   d="$(data_dir)"
   mkdir -p "$d"
   in_console -i --user 0 --entrypoint sh -e T="$STAMP" -v "$d:/d" "$img" -c '
     set -e; cd /d; old="before-restore-$T"; all="console certs sites modsec acme"; mkdir -p "$old"
     for x in $all; do [ ! -e "$x" ] || mv "$x" "$old/"; done
     tar -xzf - || { for x in $all; do rm -rf "$x"; [ ! -e "$old/$x" ] || mv "$old/$x" .; done; rmdir "$old"; exit 1; }' < "$from/data.tar.gz" || {
-    mv "$ENV_FILE.before-$STAMP" "$ENV_FILE"; start || warn "Belum berjalan lagi. Jalankan ./aerish start."
-    die "cadangan tidak bisa dibuka, mungkin disk penuh. Pengaturan semula tetap dipakai."
+    mv "$ENV_FILE.before-$STAMP" "$ENV_FILE"; start || warn not_running_again
+    die restore_not_opened
   }
   prepare_data
-  start || die "cadangan sudah dipulihkan, tetapi program belum berjalan. Catatannya: ./aerish logs. Pengaturan sebelumnya ada di $ENV_FILE.before-$STAMP"
-  say "Cadangan dipulihkan. Data sebelumnya ada di $d/before-restore-$STAMP"
+  start || die restore_not_running "$ENV_FILE.before-$STAMP"
+  tell restored "$d/before-restore-$STAMP"
+  [ ${#kept[@]} -eq 0 ] || { tell restore_place; printf '  %s\n' "${kept[@]}"; }
 }
 
 cmd_status() {
   check_env
   dc ps --format 'table {{.Service}}\t{{.Status}}'
   say ""
-  if [ -f "$NOTE" ] && ! upgrade_runs; then warn "Pembaruan terputus. Jalankan ./aerish start untuk kembali ke versi lama."; fi
+  if [ -f "$NOTE" ] && ! upgrade_runs; then warn status_cut; fi
   local s rc=0 states svc parts="waf console"
   if has_profile traffic; then parts="$parts clickhouse dashboard"; fi
   if has_profile whatsapp; then parts="$parts wa-bridge"; fi
   states=$'\n'"$(dc ps -a --format '{{.Service}} {{.State}} {{.Health}}')"
   for svc in $parts; do
     case "$states" in
-      *$'\n'"$svc running unhealthy"*) warn "$svc tidak sehat. Catatannya: ./aerish logs $svc"; rc=1 ;;
+      *$'\n'"$svc running unhealthy"*) warn part_unhealthy "$svc" "$svc"; rc=1 ;;
       *$'\n'"$svc running"*) ;;
-      *) warn "$svc tidak berjalan. Jalankan ./aerish start, catatannya: ./aerish logs $svc"; rc=1 ;;
+      *) warn part_stopped "$svc" "$svc"; rc=1 ;;
     esac
   done
   s="$(engine_status all)" || rc=1
-  say "Mesin WAF : ${s:-tidak menjawab}"
-  say "Console   : $(console_url)"
+  tell status_engine "${s:-$(m status_silent)}"
+  tell status_console "$(console_url)"
   if has_ipv6; then
-    if network_has_ipv6 "$(edge_network)"; then say "IPv6      : aktif"
-    else warn "IPv6 diminta di .env, tetapi jaringannya belum. Jalankan ./aerish enable ipv6."; rc=1; fi
+    if network_has_ipv6 "$(edge_network)"; then tell status_ipv6
+    else warn status_no_ipv6; rc=1; fi
   fi
-  local last; last="$(find backups -mindepth 1 -maxdepth 1 -type d ! -name '.*' 2>/dev/null | sort | tail -1 || true)"
-  say "Cadangan  : ${last:-belum ada, buat dengan ./aerish backup}"
-  say "Disk      : $(df -Pk "$(data_dir)" | awk 'NR == 2 { printf "%s terpakai, sisa %d GB", $5, $4 / 1048576 }')"
+  if has_metrics; then if metrics_open; then tell status_metrics "$(metrics_url)"; else warn status_no_metrics; rc=1; fi; fi
+  # By the time of the file: a name of one's own, such as "nightly", is written again and again.
+  local last; last="$(ls -t backups/*/data.tar.gz 2>/dev/null | head -1 || true)"; last="${last%/data.tar.gz}"
+  tell status_backup "${last:-$(m status_no_backup)}"
+  local used left; read -r used left <<< "$(df -Pk "$(data_dir)" | awk 'NR == 2 { printf "%s %d", $5, $4 / 1048576 }')"
+  tell status_disk "$used" "$left"
   return "$rc"
 }
 
@@ -434,7 +606,7 @@ put_back() { # put_back NETWORK
   while read -r app aliases; do
     [ -n "$app" ] || continue
     args=(); for a in $(printf '%s' "$aliases" | tr ',' ' '); do args+=(--alias "$a"); done
-    docker network connect ${args[@]+"${args[@]}"} "$1" "$app" || warn "Sambungkan sendiri: docker network connect $1 $app"
+    docker network connect ${args[@]+"${args[@]}"} "$1" "$app" || warn connect_yourself "$1" "$app"
   done <<< "$APPS"
   APPS=""
 }
@@ -443,99 +615,111 @@ switch_ipv6() { # switch_ipv6 true|false
   local net app rest before failed=""; net="$(edge_network)"; before="$(get AERISH_IPV6 false)"
   APPS="$(guests "$net")"
   trap 'put_back "$(edge_network)"' EXIT
-  say "Jaringan dibuat ulang. Situs tidak terjangkau beberapa detik."
+  tell network_again
   while read -r app rest; do [ -z "$app" ] || docker network disconnect "$net" "$app"; done <<< "$APPS"
   down_all
   put AERISH_IPV6 "$1"
   start || failed=1
   if [ "$1" = true ] && ! network_has_ipv6 "$net"; then failed=1; fi
   if [ -n "$failed" ]; then
-    warn "Tidak berhasil. Kembali ke pengaturan sebelumnya."
+    warn back_to_before
     down_all; put AERISH_IPV6 "$before"; start || true
   fi
   put_back "$net"; trap - EXIT
-  [ -z "$failed" ] || die "pengaturan IPv6 tidak berubah. Pesan dari Docker ada di atas."
+  [ -z "$failed" ] || die ipv6_failed
+}
+
+# ---- Metrics ---------------------------------------------------------------------
+# The numbers of the engine for a Prometheus on this server. docker-compose.metrics.yml opens the
+# port on 127.0.0.1 and nowhere else.
+metrics_url() { printf 'http://127.0.0.1:%s/metrics' "$(get METRICS_PORT 18081)"; }
+metrics_open() { [ "$(dc port waf 18081 2>/dev/null)" = "127.0.0.1:$(get METRICS_PORT 18081)" ]; }
+enable_metrics() {
+  local port before v; port="$(get METRICS_PORT 18081)"; before="$(get AERISH_METRICS)"
+  case "$port" in ''|0*|*[!0-9]*|??????*) die metrics_port ;; esac
+  [ "$port" -le 65535 ] || die metrics_port
+  if [ "$(get AERISH_VERSION local)" = previous ]; then die previous_in_use; fi  # its files may not know this
+  if ! metrics_open; then
+    if port_busy "$port"; then die port_taken "$port"; fi
+    tell metrics_short_break
+  fi
+  put AERISH_METRICS true
+  if ! start || ! metrics_open; then
+    put AERISH_METRICS "$before"; start || warn not_running_again
+    die metrics_failed
+  fi
+  tell metrics_on "$(metrics_url)" "$port"
+  v="$(docker version --format '{{.Server.Version}}' 2>/dev/null || true)"
+  if [ "${v%%.*}" -lt 28 ] 2>/dev/null; then warn metrics_old_docker "$v"; fi
 }
 
 cmd_enable() {
   check_env
   local list; list="$(get COMPOSE_PROFILES)"
+  # The files here belong to the version that failed, and that of before may not have this part.
+  case "${1:-}" in traffic|whatsapp) if [ "$(get AERISH_VERSION local)" = previous ] && ! has_profile "$1"; then die previous_in_use; fi ;; esac
   case "${1:-}" in
     traffic)
       [ -n "$(get CLICKHOUSE_WAF_PASSWORD)" ] || put CLICKHOUSE_WAF_PASSWORD "$(secret)"
       [ -n "$(get CLICKHOUSE_DASHBOARD_PASSWORD)" ] || put CLICKHOUSE_DASHBOARD_PASSWORD "$(secret)"
       put WAF_CLICKHOUSE_URL "http://waf_ingest:$(get CLICKHOUSE_WAF_PASSWORD)@clickhouse:8123" ;;
     whatsapp)
-      has_whatsapp || die "program WhatsApp (deployment/local/wa-bridge) tidak ikut paket ini. Pengaturan tidak diubah."
+      has_whatsapp || die no_whatsapp
       [ -n "$(get WA_BRIDGE_TOKEN)" ] || put WA_BRIDGE_TOKEN "$(secret)"
       put WA_BRIDGE_URL http://wa-bridge:8090 ;;
     https)
-      case "${2:-}" in *@*.*) ;; *) die "pakai: ./aerish enable https email@perusahaan.id" ;; esac
-      put ACME_EMAIL "$2"; put ACME_ENABLED true; load_or_build; start || die "belum berjalan. Pesan dari Docker ada di atas."; say "Sertifikat otomatis aktif. Aktifkan per situs di Console."; return ;;
+      case "${2:-}" in *@*.*) ;; *) die https_usage ;; esac
+      put ACME_EMAIL "$2"; put ACME_ENABLED true; load_or_build; start || die not_running; tell https_on; return ;;
+    metrics) enable_metrics; return ;;
     ipv6)
-      if [ "$(get AERISH_VERSION local)" = previous ]; then die "versi sebelumnya sedang dipakai. Jalankan ./aerish upgrade dulu."; fi
+      if [ "$(get AERISH_VERSION local)" = previous ]; then die previous_in_use; fi
       local v; v="$(docker version --format '{{.Server.Version}}')"
-      [ "${v%%.*}" -ge 27 ] 2>/dev/null || die "IPv6 perlu Docker 27 atau lebih baru. Di sini: ${v:-tidak diketahui}."
-      case "$(get WAF_BIND 0.0.0.0)" in 0.0.0.0) ;; *) [ -n "$(get WAF_BIND6)" ] || die "WAF_BIND di .env membatasi alamat yang dibuka. Isi juga WAF_BIND6, misalnya ::1 atau alamat IPv6 server." ;; esac
-      if has_ipv6 && network_has_ipv6 "$(edge_network)"; then start || die "tidak bisa dijalankan. Pesan dari Docker ada di atas."; say "IPv6 aktif."; return; fi  # start: for a new WAF_BIND6
+      [ "${v%%.*}" -ge 27 ] 2>/dev/null || die ipv6_docker "${v:-$(m unknown)}"
+      case "$(get WAF_BIND 0.0.0.0)" in 0.0.0.0) ;; *) [ -n "$(get WAF_BIND6)" ] || die ipv6_bind ;; esac
+      if has_ipv6 && network_has_ipv6 "$(edge_network)"; then start || die not_running; tell ipv6_on; return; fi  # start: for a new WAF_BIND6
       switch_ipv6 true
-      say "Aktif: ipv6. Tambahkan catatan DNS AAAA ke alamat IPv6 server ini, lalu buka port 80 dan 443 untuk IPv6 di firewall penyedia server."; return ;;
-    *) local more=""; has_whatsapp && more=" | whatsapp"; die "pakai: ./aerish enable traffic$more | ipv6 | https <email>" ;;
+      tell ipv6_now_on; return ;;
+    *) local more=""; has_whatsapp && more=" | whatsapp"; die enable_usage "$more" ;;
   esac
   has_profile "$1" || put COMPOSE_PROFILES "${list:+$list,}$1"
   load_or_build; prepare_data
-  start || die "$1 belum berjalan. Catatannya: ./aerish logs. Matikan lagi dengan ./aerish disable $1, lalu coba lagi nanti."
-  say "Aktif: $1"
+  start || die part_not_running "$1" "$1"
+  if left_out "$1"; then exit 1; fi  # start has said why
+  tell on "$1"
 }
 cmd_disable() {
   check_env
-  if [ "${1:-}" = ipv6 ]; then switch_ipv6 false; say "Mati: ipv6. Hapus juga catatan DNS AAAA yang menunjuk ke server ini."; return; fi
-  case "${1:-}" in traffic) put WAF_CLICKHOUSE_URL "" ;; whatsapp) put WA_BRIDGE_URL "" ;; *) die "pakai: ./aerish disable traffic | whatsapp | ipv6" ;; esac
+  if [ "${1:-}" = ipv6 ]; then switch_ipv6 false; tell ipv6_off; return; fi
+  if [ "${1:-}" = metrics ]; then put AERISH_METRICS false; start || die not_running; tell metrics_off; return; fi
+  case "${1:-}" in traffic) put WAF_CLICKHOUSE_URL "" ;; whatsapp) put WA_BRIDGE_URL "" ;; *) die disable_usage ;; esac
   put COMPOSE_PROFILES "$(get COMPOSE_PROFILES | tr ',' '\n' | grep -vx "$1" | paste -sd, - || true)"
   start
   case "$1" in traffic) dc --profile traffic rm --stop --force clickhouse dashboard ;; whatsapp) dc --profile whatsapp rm --stop --force wa-bridge ;; esac
-  say "Mati: $1. Datanya tetap ada di $(data_dir)."
+  tell off "$1" "$(data_dir)"
 }
 
 cmd_password() {
   check_env
   local user="${1:-$(get CONSOLE_USER admin)}"; shift || true
-  local new; new="$(dc exec -T console node server.js --reset-password "$user" "$@")" || die "kata sandi tidak diganti."
-  say "Kata sandi sekali pakai untuk $user: $new"
+  local new; new="$(dc exec -T console node server.js --reset-password "$user" "$@")" || die no_new_password
+  tell new_password "$user" "$new"
 }
 
 cmd_uninstall() {
   down_all
-  say "Semua program berhenti. Data dan .env tidak dihapus:"
+  tell all_stopped
   say "  $(data_dir)"
   say "  $PWD/$ENV_FILE"
 }
 
-cmd_help() {
+cmd_help() { # cmd_help [id|en]
   local skip='^$'; has_whatsapp || skip='able whatsapp'
-  sed -e "/$skip/{/./d;}" <<'TEXT'
-Aerish WAF
-
-  ./aerish install                 pasang dan jalankan
-  ./aerish status                  keadaan semua bagian
-  ./aerish upgrade                 cadangkan, pasang versi baru, kembali sendiri kalau gagal
-  ./aerish backup                  buat cadangan pengaturan dan sertifikat
-  ./aerish restore <folder>        pulihkan dari cadangan
-  ./aerish enable https <email>    sertifikat otomatis dari Let's Encrypt
-  ./aerish enable ipv6             terima juga pengunjung lewat IPv6 (perlu Docker 27)
-  ./aerish enable traffic          grafik lalu lintas (ClickHouse, perlu 1 GB RAM lagi)
-  ./aerish enable whatsapp         notifikasi lewat WhatsApp (tidak resmi, baca README)
-  ./aerish disable ipv6            kunjungan lewat IPv6 dimatikan
-  ./aerish disable traffic         grafik lalu lintas dimatikan
-  ./aerish disable whatsapp        notifikasi WhatsApp dimatikan
-  ./aerish password [pengguna] [--reset-mfa]
-                                   kata sandi baru kalau tidak bisa masuk
-  ./aerish logs [bagian]           catatan program (waf, console, dashboard, clickhouse)
-  ./aerish stop | start | restart
-  ./aerish uninstall               hentikan semuanya, data tidak dihapus
-TEXT
+  # shellcheck source=/dev/null
+  case "${1:-}" in id|en) . "pesan/$1.sh" ;; esac
+  printf '%s\n' "$HELP" | sed -e "/$skip/{/./d;}"
 }
 
+load_texts
 case "${1:-help}" in install|upgrade|backup|restore|status|enable|disable|password|uninstall|logs|start|stop|restart) only_this_folder ;; esac
 case "${1:-help}" in install|upgrade|backup|restore|enable|disable|uninstall|start|stop|restart) recover ;; esac
 case "${1:-help}" in
@@ -544,6 +728,6 @@ case "${1:-help}" in
   start) check_env; start ;;
   stop) dc stop ;;
   restart) check_env; start --force-recreate ;;
-  help|-h|--help) cmd_help ;;
+  help|-h|--help) cmd_help "${2:-}" ;;
   *) cmd_help; exit 2 ;;
 esac

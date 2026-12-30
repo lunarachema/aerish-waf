@@ -22,7 +22,11 @@ const { controlKey } = require('./settings');
 
 const ENABLED = process.env.GATEWAY_FILES === 'true';
 const PATHNAME = '/internal/gateway/files';
+// How often a waiting request looks for changes. All of them share one look: three times the
+// number of certificates in system calls, for every pod, would keep the Console busy.
 const LOOK_MS = 300;
+const LOOK_MS_MANY = 1000; // with more than MANY certificates
+const MANY = 200;
 const MAX_WAIT = 55;
 
 // name for the engine -> file here. sites.json goes byte for byte: its hash tells the
@@ -52,10 +56,11 @@ function present() {
 }
 
 // The last answer; made again only when a file has changed.
-let kept = { marks: '', etag: '', body: null, gzip: null };
-function current() {
+let kept = { marks: '', etag: '', body: null, gzip: null, at: 0, every: LOOK_MS };
+function current(maxAge = 0) {
+  if (kept.body && Date.now() - kept.at < maxAge) return kept;
   const list = present(); const marks = list.map((f) => f.mark).join('\n');
-  if (kept.body && kept.marks === marks) return kept;
+  if (kept.body && kept.marks === marks) { kept.at = Date.now(); return kept; }
   const files = {};
   for (const f of list) { try { files[f.name] = fs.readFileSync(f.file).toString('base64'); } catch (e) { gone(e); /* replaced just now; the next look finds it */ } }
   const fresh = !list.some((f) => f.name === 'sites.json');
@@ -63,7 +68,7 @@ function current() {
   if (!fresh && !files['sites.json']) throw new Error('sites.json is being replaced');
   if (fresh) files['sites.json'] = Buffer.from('[]').toString('base64'); // nobody has added a site yet
   const body = Buffer.from(JSON.stringify({ files }));
-  kept = { marks, etag: '"' + crypto.createHash('sha256').update(body).digest('hex') + '"', body, gzip: null, fresh };
+  kept = { marks, etag: '"' + crypto.createHash('sha256').update(body).digest('hex') + '"', body, gzip: null, fresh, at: Date.now(), every: list.filter((f) => f.name.endsWith('/fullchain.pem')).length > MANY ? LOOK_MS_MANY : LOOK_MS };
   return kept;
 }
 
@@ -75,13 +80,13 @@ async function serveGatewayFiles(req, res, url) {
   if (req.method !== 'GET') return end(405, 'GET only', { 'Content-Type': 'text/plain' });
   const known = String(req.headers['if-none-match'] || '');
   const until = Date.now() + Math.min(MAX_WAIT, Math.max(0, parseInt(url.searchParams.get('wait') || '0', 10) || 0)) * 1000;
-  const look = () => { try { return current(); } catch (e) { console.error('[gateway-files] ' + e.message); return null; } };
+  const look = (maxAge) => { try { return current(maxAge); } catch (e) { console.error('[gateway-files] ' + e.message); return null; } };
   const broken = () => end(503, 'the files of the Console cannot be read', { 'Content-Type': 'text/plain' });
   let now = look(); if (!now) return broken();
   while (now.etag === known && Date.now() < until) {
-    await pause(LOOK_MS);
+    await pause(now.every);
     if (res.destroyed) return undefined; // the gateway pod is gone
-    now = look(); if (!now) return broken();
+    now = look(now.every); if (!now) return broken();
   }
   if (now.etag === known) return end(304, undefined, { ETag: now.etag });
   const headers = { 'Content-Type': 'application/json', ETag: now.etag, ...(now.fresh ? { 'X-Aerish-New': '1' } : {}) };

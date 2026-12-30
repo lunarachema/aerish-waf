@@ -1,7 +1,8 @@
 // Overview: is everything protected, what happened, what needs doing next.
-import { $, $$, api, badge, compare, empty, failed, fill, fmtDateTime, fmtNum, h, icon, poll, t, timeEl, titled, tx } from './ui.js';
+import { $, $$, api, badge, can, compare, empty, failed, fill, fmtDateTime, fmtNum, h, icon, poll, t, tServer, timeEl, titled, tx } from './ui.js';
 import { bars, columns } from './charts.js';
 import { ACTION, threatName } from './labels.js';
+import { settingHref, settingName } from './setting-place.js';
 
 const box = $('#overview');
 let range = '24h';
@@ -11,19 +12,19 @@ let last = null;
 function posture(o) {
   const p = o.posture;
   if (!p.sites) return null;
-  const all = p.blocking === p.sites;
+  const all = p.blocking === p.sites; const forced = p.override && ['off', 'monitor'].includes(p.override.mode);
   const down = p.engine === 'down';
-  const tone = down ? 'danger' : all ? 'ok' : 'warn';
-  const title = down ? t('The WAF is not responding')
+  const tone = down || forced ? 'danger' : all ? 'ok' : 'warn';
+  const title = down ? t('The WAF is not responding') : forced ? tServer(p.override.title)
     : all ? (p.sites === 1 ? t('Your site is protected') : t('All {n} sites are protected', { n: p.sites }))
       : t('{n} of {total} sites are not blocking attacks yet', { n: p.sites - p.blocking, total: p.sites });
-  const text = down ? t('Visitors may not be able to reach your sites. Check the server first.')
+  const text = down ? t('Visitors may not be able to reach your sites. Check the server first.') : forced ? t('Attacks reach your servers until the emergency setting is taken out.')
     : all ? t('Attacks are blocked before they reach your servers.')
       : t('Those sites only record attacks. Switch them to blocking when the records look right.');
   return h('section.posture', { class: tone },
     h('div.mark', icon(tone === 'ok' ? 'shield-check' : tone === 'warn' ? 'shield' : 'shield-off', 'icon-l')),
     h('div.grow', h('h2', title), h('p', text)),
-    down ? h('a.btn', { href: '/system' }, t('Open system status')) : all ? null : h('a.btn.btn-primary', { href: '/sites' }, t('Review sites')));
+    down || forced ? h('a.btn', { href: '/system' }, t('Open system status')) : all ? null : h('a.btn.btn-primary', { href: '/sites' }, t('Review sites')));
 }
 
 function stats(o) {
@@ -51,6 +52,10 @@ const TASKS = {
   default_password: () => [t('The first password is still in use'), t('It stands readable in the settings file of the server. Choose your own.'), t('Change password')],
   cert_mismatch: (p) => [t('The certificate of {domain} is for another name', p), t('Visitors see a security warning right now.'), t('Open certificates')],
   engine_down: () => [t('The WAF does not answer'), t('Visitors may not reach your sites.'), t('Open system')],
+  setting_warning: (p) => [t('{domain}: a setting does not work as written', p), (p.field ? settingName(p.field) + ': ' : '') + tServer(p.message), t('Open setting')],
+  settings_warnings: (p) => [t('{n} settings do not work as written', p), p.more ? t('On {sites} and {more} more.', p) : t('On {sites}.', p), t('See the list')],
+  backup_target: (p) => [t('The last copy did not reach the storage outside this server'), tServer(p.error), t('Open backup')],
+  virtual_patches: (p) => [t('The virtual patches need attention'), tServer(p.error), t('Open system')],
   log_unavailable: () => [t('The Console cannot read the events'), t('Attacks are still stopped, but you cannot see them here.'), t('Open system')],
 };
 function attention(o) {
@@ -58,9 +63,14 @@ function attention(o) {
   return h('section.card', h('div.card-head', h('div', h('h2', t('Needs attention')))),
     items.length ? h('ul.tasks', { style: 'margin-top:10px' }, items.map((a) => {
       const [title, text, action] = TASKS[a.kind](a.params || {});
-      return h('li', h('span.mark', { class: a.tone }, icon(a.tone === 'danger' ? 'alert' : 'warn')), h('div', titled('b', title, text)), h('a.btn.btn-s', { href: a.href }, action));
+      const go = may(a.href) ? h('a.btn.btn-s', { href: a.href }, action) : null;
+      if (go && a.kind === 'setting_warning' && a.params.site_id) settingHref(a.params.site_id, a.params.field).then((href) => { go.href = href; });
+      return h('li', h('span.mark', { class: a.tone }, icon(a.tone === 'danger' ? 'alert' : 'warn')), h('div', titled('b', title, text)), go);
     })) : h('div.card-body', h('div.row', h('span', { style: 'color:var(--ok)' }, icon('check-circle')), h('span', t('Nothing right now. Everything is in order.')))));
 }
+// Only what the role of this person allows (need in lib/pages.js; adding and testing a site: operator).
+const NEEDS = { '/alerts': 'admin', '/backup': 'admin', '/sites/new': 'operator' };
+const may = (href) => can(NEEDS[href] || 'viewer');
 const STEPS = {
   site: [t('Add your first site'), t('Enter the domain and the address of the server behind it.'), '/sites/new', t('Add a site')],
   dns: [t('Point the domain to this WAF'), t('Change one DNS record so visitors pass through the WAF.'), '/sites', t('See the record')],
@@ -71,7 +81,8 @@ const STEPS = {
 };
 function setup(o) {
   if (!o.setup || o.setup.done) return null;
-  const steps = o.setup.steps.filter((x) => STEPS[x.id]);
+  const steps = o.setup.steps.filter((x) => STEPS[x.id] && may(STEPS[x.id][2]) && (x.id !== 'selftest' || can('operator')));
+  if (steps.every((x) => x.done)) return null;
   const done = steps.filter((x) => x.done).length;
   const next = steps.find((x) => !x.done);
   return h('section.card', h('div.card-head', h('h2', t('Finish setting up')), badge(t('{done} of {total} steps done', { done, total: steps.length }))),

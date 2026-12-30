@@ -1,0 +1,243 @@
+# Alert rules of Aerish WAF for Prometheus. In prometheus.yml:
+#   rule_files: [/etc/prometheus/aerish-alerts.yaml]
+#   scrape_configs:
+#     - job_name: aerish-waf
+#       static_configs: [{ targets: ["127.0.0.1:18081"] }]   # after ./aerish enable metrics
+# In Kubernetes the chart brings them: metrics.prometheusRule.enabled and metrics.serviceMonitor.enabled.
+#
+# critical = visitors or the protection suffer now. warning = look at it today.
+# Every description says what it means and what to do. The numbers are starting points: a WAF with
+# few visitors or very large uploads may need others. alerts.test.yaml has recorded numbers for each
+# rule (promtool test rules alerts.test.yaml), and the tests of the engine check all names in here
+# against its real /metrics.
+groups:
+  - name: aerish-waf
+    rules:
+      # ---- Is it there? ------------------------------------------------------------------
+      - alert: AerishEngineAway
+        expr: up == 0 and on (job, instance) last_over_time(aerish_build_info[7d])
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "WAF engine {{ $labels.instance }} does not answer"
+          description: >-
+            Prometheus has had no numbers from this engine for 2 minutes. With one engine its sites are most likely
+            unreachable; with several the others carry its visitors.
+            What to do: ./aerish status, then ./aerish logs waf. In Kubernetes: kubectl get pods and the log of the
+            container waf. When the sites work, only the way from Prometheus to port 18081 is cut.
+
+      # Without any engine there is nothing that could be 0. This also finds a scrape job that was
+      # never right.
+      - alert: AerishNoNumbers
+        expr: absent(aerish_build_info) unless on () (up == 0 and on (job, instance) last_over_time(aerish_build_info[7d]))
+        for: 10m
+        labels: { severity: critical }
+        annotations:
+          summary: "No numbers from any WAF engine"
+          description: >-
+            Prometheus knows no engine of Aerish WAF, so none of the other alerts can fire.
+            What to do: look at the page Targets of Prometheus. On one server the port has to be opened first
+            (./aerish enable metrics); in Kubernetes it needs metrics.serviceMonitor.enabled and, with a
+            NetworkPolicy, networkPolicy.metricsFrom.
+
+      - alert: AerishRestarts
+        expr: changes(aerish_start_time_seconds[30m]) > 2
+        labels: { severity: critical }
+        annotations:
+          summary: "WAF engine {{ $labels.instance }} starts again and again"
+          description: >-
+            It has started {{ $value }} times within 30 minutes. Every start cuts off open requests.
+            What to do: look at the end of the log before each start (docker inspect says OOMKilled when the memory was
+            too small: raise WAF_MEMORY, or gateway.resources.limits.memory in Kubernetes).
+
+      # ---- Does it do what was set? ------------------------------------------------------
+      - alert: AerishSiteNotServed
+        expr: aerish_sites_unserved > 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $value }} site(s) cannot be opened on {{ $labels.instance }}"
+          description: >-
+            The settings of these sites do not work and there are no older ones to use, so visitors get an error.
+            What to do: the Console names the sites and the reason on its overview, and so does ./aerish status.
+
+      - alert: AerishSettingsNotLoaded
+        expr: aerish_config_ok == 0 or aerish_site_errors > 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "WAF engine {{ $labels.instance }} works with older settings"
+          description: >-
+            The last settings, or those of some sites, were refused. The engine goes on with the ones from before, so a
+            change that somebody made has no effect.
+            What to do: the Console shows the reason on its overview. Correct the site, or go back to an earlier version
+            in its history.
+
+      - alert: AerishProtectionSwitchedOff
+        expr: max by (job, instance) (aerish_engine_override{mode=~"DetectionOnly|Off"}) == 1
+        for: 2h
+        labels: { severity: critical }
+        annotations:
+          summary: "No site on {{ $labels.instance }} blocks attacks"
+          description: >-
+            The emergency setting ENGINE_OVERRIDE has forced one mode on every site for two hours, whatever the Console
+            says about them. Attacks reach the applications.
+            What to do: when the emergency is over, take the line ENGINE_OVERRIDE out of .env, then ./aerish start. In
+            Kubernetes it stands in gateway.extraEnv.
+
+      - alert: AerishVirtualPatchesNotLoaded
+        expr: aerish_virtual_patches_ok == 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Virtual patches are not loaded on {{ $labels.instance }}"
+          description: >-
+            The file aerish-vpatch.conf is missing or has a mistake. Known holes of applications that it closes may be
+            open; all other rules work.
+            What to do: the log of the engine names the line. Put the file of your package back, then ./aerish restart.
+
+      - alert: AerishTokenKeysAway
+        expr: aerish_jwks_up == 0
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.site }} has no keys to check tokens with"
+          description: >-
+            The engine {{ $labels.instance }} could not fetch the keys from the address that the site names, and has no
+            older ones. In the mode block it refuses requests with a token.
+            What to do: open the address of the keys (jwks_url) from the server itself. A firewall, a NetworkPolicy or a
+            certificate that is not trusted are the usual reasons.
+
+      # ---- Certificates ------------------------------------------------------------------
+      - alert: AerishCertificateEnds
+        expr: min by (job, site) (aerish_certificate_expiry_time_seconds) - time() < 14 * 86400
+        for: 1h
+        labels: { severity: warning }
+        annotations:
+          summary: "The certificate of {{ $labels.site }} ends in {{ $value | humanizeDuration }}"
+          description: >-
+            An automatic certificate is renewed 30 days before its end, so the renewal has failed for two weeks, or
+            nobody has replaced one that was uploaded.
+            What to do: the page Certificates of the Console shows the last attempt and its error. For certificates that
+            live less than 30 days lower the number in this rule.
+
+      - alert: AerishCertificateEndsNow
+        expr: min by (job, site) (aerish_certificate_expiry_time_seconds) - time() < 3 * 86400
+        for: 10m
+        labels: { severity: critical }
+        annotations:
+          summary: "The certificate of {{ $labels.site }} ends within three days, or has ended"
+          description: >-
+            From then on browsers warn everybody who opens this site.
+            What to do: upload a new certificate or request one on the page Certificates of the Console.
+
+      # ---- The applications behind it ----------------------------------------------------
+      - alert: AerishApplicationAway
+        expr: max by (job, instance, site) (aerish_origin_up) == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "No server of {{ $labels.site }} answers"
+          description: >-
+            The engine {{ $labels.instance }} reaches none of the servers of this site. Visitors see an error page. The WAF
+            itself works.
+            What to do: is the application running, and may this server open its port? The page of the site in the Console
+            shows the reason for each server.
+
+      - alert: AerishServerOfApplicationAway
+        expr: aerish_origin_up == 0 and on (job, instance, site) max by (job, instance, site) (aerish_origin_up) == 1
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "One server of {{ $labels.site }} is away: {{ $labels.origin }}"
+          description: >-
+            The other servers of the site carry its visitors. There is less left if one more fails.
+            What to do: repair {{ $labels.origin }}, or take it out of the site on purpose.
+
+      - alert: AerishApplicationErrors
+        expr: >-
+          sum by (job, site) (rate(aerish_responses_total{class="5xx"}[10m]))
+          / sum by (job, site) (rate(aerish_responses_total[10m])) > 0.05
+          and sum by (job, site) (rate(aerish_responses_total{class="5xx"}[10m])) > 0.05
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of the answers of {{ $labels.site }} are errors"
+          description: >-
+            More than one answer in twenty has a status from 500 on, and at least three each minute.
+            What to do: look at the log of the application first. When AerishOverloaded fires as well, the errors come from
+            the WAF.
+
+      # ---- Is it slow or too small? ------------------------------------------------------
+      - alert: AerishSlow
+        expr: >-
+          histogram_quantile(0.99, sum by (job, instance, le) (rate(aerish_waf_duration_seconds_bucket[10m]))) > 0.1
+          and sum by (job, instance) (rate(aerish_waf_duration_seconds_count[10m])) > 1
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "The WAF itself takes {{ $value | humanizeDuration }} for the slowest hundredth of the requests"
+          description: >-
+            Usual are a few milliseconds. The time of the application is not in this number.
+            What to do: when the processors are busy, give the engine {{ $labels.instance }} more of them or add one. Otherwise
+            look for large uploads, very many own rules, or a slow Redis.
+
+      # Left out are refusals that hit one address only: slow_body, body_memory_address and "address".
+      - alert: AerishOverloaded
+        expr: >-
+          sum by (job, instance, reason) (increase(aerish_overload_refused_total{reason!~"slow_body|body_memory_address"}[10m])) > 10
+          or sum by (job, instance, reason) (increase(aerish_connections_refused_total{reason="limit"}[10m])) > 10
+        labels: { severity: critical }
+        annotations:
+          summary: "WAF engine {{ $labels.instance }} turns visitors away ({{ $labels.reason }})"
+          description: >-
+            About {{ $value | humanize }} requests or connections within 10 minutes were refused with 503 or closed, because
+            there was no room for them.
+            What to do: is it an attack? The Console shows the addresses with the most requests. If not, the engine needs more:
+            processors for "inspection" and "large_body", memory (WAF_MEMORY) for the others.
+
+      # Go cleans up at 85% of the limit. Above that it can no longer make room.
+      - alert: AerishMemoryNearLimit
+        expr: aerish_memory_used_bytes / aerish_memory_limit_bytes > 0.88
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "WAF engine {{ $labels.instance }} uses {{ $value | humanizePercentage }} of its memory"
+          description: >-
+            At 100% the system stops the engine in the middle of its work, and it starts again.
+            What to do: raise WAF_MEMORY (gateway.resources.limits.memory in Kubernetes). Many sites with rules of their own,
+            the cache (RESPONSE_CACHE_MB) and many large uploads at once need the most.
+
+      - alert: AerishHttp2Flood
+        expr: min_over_time(aerish_http2_waiting[5m]) > 5
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $value }} HTTP/2 connections wait for their turn on {{ $labels.instance }}"
+          description: >-
+            Connections send more headers than can be unpacked. For longer than a moment this is an attack; the
+            limits hold it back, and other visitors may get slower.
+            What to do: look for the address with the most connections and block it, at the provider if there are many.
+
+      # ---- What it writes and shares -----------------------------------------------------
+      - alert: AerishSharedLimitsAway
+        expr: aerish_shared_limits_up == 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.instance }} counts rate limits alone"
+          description: >-
+            Redis does not answer, so every engine counts for itself: a visitor may send as many requests to each of them,
+            and temporary bans are not shared. Nobody is turned away because of this.
+            What to do: is the Redis from RATE_LIMIT_REDIS_URL running, and is its password right?
+
+      - alert: AerishEventsLost
+        expr: increase(aerish_sink_dropped_total[10m]) > 0 or (aerish_sink_ok == 0 and aerish_sink_enabled == 1)
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Events are not written down on {{ $labels.instance }} ({{ $labels.sink }})"
+          description: >-
+            Attacks are still refused, but what happened cannot be seen later.
+            What to do: security_log = the disk is full or the folder cannot be written (./aerish status says why).
+            clickhouse_... = ClickHouse is away or too slow (./aerish logs clickhouse).

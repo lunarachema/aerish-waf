@@ -45,7 +45,7 @@ test('second step: a code works once, recovery codes work on the sign-in page an
 test('directory sign-in: second step applies, groups give the role, a local account is never taken over', async () => {
   const dir = await startLdap({ siti: { password: 'rahasia', groups: ['CN=WAF Admins,OU=Groups,DC=x'] }, admin: { password: 'rahasia', groups: ['CN=WAF Admins,OU=Groups,DC=x'] }, tono: { password: 'rahasia', groups: [] } });
   const c = await startConsole(); const admin = await c.login();
-  const set = await admin.put('/api/sso/config', { ldap: { enabled: true, url: dir.url, bind_dn_template: 'uid=%s,ou=people,dc=x', role_map: { 'WAF Admins': 'admin' } } });
+  const set = await admin.put('/api/sso/config', { ldap: { enabled: true, url: dir.url, bind_dn_template: 'uid=%s,ou=people,dc=x', role_map: { 'WAF Admins': 'admin' }, default_role: 'viewer' } });
   assert.equal(set.status, 200, set.text); assert.equal(set.body.warnings[0].code, 'ldap_plain');
   const siti = await c.login('siti', 'rahasia'); assert.equal((await siti.get('/api/me')).body.role, 'admin');
   assert.equal((await (await c.login('tono', 'rahasia')).get('/api/me')).body.role, 'viewer');
@@ -213,4 +213,70 @@ test('wall-screen link: opens the monitoring screen and its data only, until the
   assert.deepEqual(audit(c).filter((e) => e.action.startsWith('tv.')).map((e) => e.action), ['tv.create', 'tv.revoke']); assert.ok(!c.output.includes(key));
   assert.deepEqual(seen, ['/api/stats?range=1h', '/api/events']);
   await c.stop(); up.close();
+});
+
+// console-6: with a public provider everybody with an account there could read all sites and the audit trail.
+test('office sign-in: without a group nobody gets in unless an administrator chose a role for everybody', async () => {
+  const idp = await startOidc(); const c = await startConsole(); const admin = await c.login();
+  const put = async (oidc) => { const r = await admin.put('/api/sso/config', { oidc }); assert.equal(r.status, 200, r.text); return r.body.warnings.map((w) => w.code); };
+  const sso = async (person) => { idp.person = person; const cl = c.client(); const go = await cl.get('/auth/sso/login'); cl.back = await cl.get(idp.approve(go.headers.location)); return cl; };
+  const names = async () => (await admin.get('/api/users')).body.users.map((u) => u.username).sort();
+  assert.equal((await admin.get('/api/sso/config')).body.config.oidc.default_role, 'none');
+  assert.deepEqual(await put({ enabled: true, issuer: idp.issuer, client_id: 'waf', client_secret: 'x', redirect_uri: 'http://127.0.0.1/auth/sso/callback' }), ['oidc_plain', 'oidc_nobody']);
+  assert.deepEqual(await put({ role_map: { 'waf-admins': 'admin' } }), ['oidc_plain']);
+  const stranger = await sso({ sub: 's9', preferred_username: 'stranger', groups: ['some-other-department'] });
+  assert.equal(stranger.back.status, 403); assert.match(stranger.back.text, /Your account has no access here/); assert.equal(await isIn(stranger), false);
+  assert.deepEqual(await names(), ['admin'], 'nothing is stored about somebody without access');
+  const audit = (await admin.get('/api/audit?limit=5')).body.entries.find((e) => e.action === 'auth.login' && e.result === 'fail'); assert.equal(audit.detail, 'via=oidc no role');
+  // In with the group, out again without it; a role given by hand stays.
+  const rina = { sub: 'r1', preferred_username: 'rina' };
+  assert.equal((await (await sso({ ...rina, groups: ['waf-admins'] })).get('/api/me')).body.role, 'admin');
+  assert.equal((await sso(rina)).back.status, 403); assert.deepEqual(await names(), ['admin', 'rina']);
+  assert.equal((await admin.patch('/api/users/rina', { role: 'operator' })).status, 200);
+  assert.equal((await (await sso(rina)).get('/api/me')).body.role, 'operator');
+  // A role for everybody, limited to the people of one domain. An address nobody confirmed does not count.
+  assert.deepEqual(await put({ default_role: 'viewer' }), ['oidc_plain', 'oidc_everybody']);
+  assert.deepEqual(await put({ allowed_domains: '@Kantor.test, kantor.test' }), ['oidc_plain']);
+  assert.deepEqual((await admin.get('/api/sso/config')).body.config.oidc.allowed_domains, ['kantor.test']);
+  const who = { sub: 'd1', preferred_username: 'dian', email: 'dian@kantor.test' };
+  for (const [person, status] of [[who, 403], [{ ...who, email_verified: false }, 403], [{ ...who, email: 'dian@kantor.test.jahat.test', email_verified: true }, 403], [{ ...who, email: '', email_verified: true }, 403], [{ ...who, email_verified: true }, 303]]) assert.equal((await sso(person)).back.status, status, JSON.stringify(person));
+  for (const [field, value] of [['default_role', 'siapa'], ['allowed_domains', ['a b']], ['allowed_domains', 'kantor']]) { const r = await admin.put('/api/sso/config', { oidc: { [field]: value } }); assert.deepEqual([r.status, r.body.field], [400, 'oidc.' + field]); }
+  await c.stop(); await idp.stop();
+});
+
+test('office sign-in: a sign-in that was on before goes on letting everybody in as a viewer', async () => {
+  const oidc = { enabled: true, issuer: 'https://idp.test', client_id: 'waf', client_secret: 'x', redirect_uri: 'https://waf.test/auth/sso/callback', scopes: 'openid', role_claim: 'groups', role_map: {}, default_role: 'viewer' };
+  const roles = async (c) => { const { oidc: o, ldap: l } = (await (await c.login()).get('/api/sso/config')).body.config; return [o.default_role, l.default_role]; };
+  // Stored by an older version, which also wrote a role for the part that was never set up.
+  const c = await startConsole({ files: { 'sso-config.json': { oidc, ldap: { enabled: false, url: '', default_role: 'viewer' } } } }); assert.deepEqual(await roles(c), ['viewer', 'none']);
+  await c.restart(() => { const { default_role: _, ...rest } = oidc; fs.writeFileSync(c.file('sso-config.json'), JSON.stringify({ oidc: rest })); }); assert.deepEqual(await roles(c), ['viewer', 'none']);
+  await c.stop();
+  const e = await startConsole({ env: { OIDC_ENABLED: 'true', OIDC_ISSUER: 'https://idp.test', OIDC_CLIENT_ID: 'waf', OIDC_REDIRECT_URI: 'https://waf.test/auth/sso/callback', LDAP_DEFAULT_ROLE: 'operator' } });
+  assert.deepEqual(await roles(e), ['viewer', 'none'], 'the directory is not set up'); await e.stop();
+});
+
+// console-11: the page never shows the secret, so it must not be sent to a server somebody else chose.
+test('office sign-in: another address of the service needs the client secret again', async () => {
+  const c = await startConsole(); const admin = await c.login();
+  const put = async (oidc) => { const r = await admin.put('/api/sso/config', { oidc }); return [r.status, r.body.field || c.read('sso-config.json').oidc.client_secret]; };
+  assert.deepEqual(await put({ issuer: 'https://idp.test/realms/a', client_id: 'waf', client_secret: 'rahasia-1' }), [200, 'rahasia-1']);
+  assert.deepEqual(await put({ issuer: 'https://idp.test/realms/b' }), [200, 'rahasia-1']); assert.deepEqual(await put({ client_id: 'waf-2' }), [200, 'rahasia-1']);
+  for (const issuer of ['https://lain.test/realms/b', 'http://idp.test/realms/b', 'https://idp.test:8443/realms/b']) for (const secret of [{}, { client_secret: '' }, { client_secret: '********' }]) assert.deepEqual(await put({ issuer, ...secret }), [400, 'oidc.client_secret'], issuer);
+  assert.equal(c.read('sso-config.json').oidc.issuer, 'https://idp.test/realms/b', 'nothing was stored');
+  assert.deepEqual(await put({ issuer: 'https://lain.test', client_secret: 'rahasia-2' }), [200, 'rahasia-2']);
+  assert.deepEqual(await put({ issuer: '' }), [200, ''], 'without an address the secret is gone too');
+  await c.stop();
+});
+
+// console-7: it changed the prototype of every object, and the Console answered 500 until a restart.
+test('a body with the name __proto__ is refused, whatever it is sent to', async () => {
+  const c = await startConsole(); const admin = await c.login();
+  const send = (body) => admin.request('PUT', '/api/sso/config', { body, headers: { 'Content-Type': 'application/json' } });
+  for (const body of ['{"__proto__":{"hasOwnProperty":1}}', '{"oidc":{"role_map":{"__proto__":"admin"}}}', '{"\\u005f_proto__":{"hasOwnProperty":1}}', '{"a":[{"\\u005f\\u005fproto\\u005f\\u005f":1}]}']) {
+    const r = await send(body); assert.deepEqual([r.status, r.body.code], [400, 'bad_name'], body);
+  }
+  assert.deepEqual([(await send('{"constructor":{"prototype":{"x":1}}}')).status, (await send('{"toString":{"x":1}}')).status], [400, 400]);
+  assert.equal((await admin.put('/api/settings', { org_name: '__proto__' })).status, 200, 'as a text it is harmless');
+  assert.equal((await admin.get('/api/me')).status, 200);
+  await c.stop();
 });

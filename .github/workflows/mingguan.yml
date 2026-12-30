@@ -1,0 +1,48 @@
+# What can go wrong without any change here: a new hole in a component, a new version of what the tests run on.
+# Once a week, and by hand.
+name: Mingguan
+on:
+  schedule: [{ cron: "17 2 * * 1" }]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: { group: mingguan, cancel-in-progress: true }
+jobs:
+  celah:
+    name: Known holes, Go
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix: { folder: [deployment/dev/coraza, deployment/kubernetes/controller] }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16  # v6.5.0
+        with: { go-version: "1.26", cache-dependency-path: "${{ matrix.folder }}/go.sum" }
+      - run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
+        working-directory: ${{ matrix.folder }}
+
+  gambar:
+    name: Known holes, images
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
+        with: { persist-credentials: false }
+      - run: tools/release.sh build
+      - name: trivy
+        run: |
+          failed=0; version="$(cat deployment/server/VERSION)"
+          for name in coraza-waf console dashboard waf-gateway; do
+            docker save "aerish/$name:$version" -o image.tar
+            docker run --rm -v "$PWD:/src:ro" -v "$HOME/.cache/trivy:/root/.cache/trivy" aquasec/trivy:0.68.1@sha256:a93fd67162843c0f749002af9245fe9a2e5edc41445bd71d3949c803e95ef05b \
+              image --input /src/image.tar --ignore-unfixed --severity HIGH,CRITICAL --exit-code 1 || failed=1
+          done
+          exit $failed
+
+  ha:
+    uses: ./.github/workflows/ha.yml
+
+  pasang:
+    uses: ./.github/workflows/pasang.yml

@@ -6,8 +6,11 @@
 //   GET|POST /api/backup/snapshots                           stored copies; make one now
 //   GET|POST /api/backup/snapshots/:id/download              the same two kinds of file
 //   POST /api/backup/snapshots/:id/restore {mode, dry_run}
+//   GET|PUT|DELETE /api/backup/target                         storage outside this server
+//   POST /api/backup/target/send                              send a copy there now
 const { auditLog } = require('./audit');
 const { MAX_FILE, checkPassphrase, collect, exportFile, openFile } = require('./backup-file');
+const target = require('./backup-target');
 const backups = require('./backups');
 const { fail } = require('./fail');
 const { readJson, sendJson } = require('./http');
@@ -32,7 +35,7 @@ async function sendFile(req, res, ctx, content, method, detail) {
   try { await backups.noteDownload(); } catch (e) { console.warn('[aerish-console] backup: ' + e.message); }
   res.writeHead(200, {
     'Content-Type': 'application/json; charset=utf-8', 'Content-Disposition': 'attachment; filename="' + f.filename + '"',
-    'Content-Length': Buffer.byteLength(f.text), 'Cache-Control': 'no-store', 'X-Secrets-Included': String(f.secrets_included),
+    'Content-Length': Buffer.byteLength(f.text), 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-Secrets-Included': String(f.secrets_included),
   });
   res.end(f.text);
 }
@@ -42,6 +45,24 @@ async function restoreInto(req, res, ctx, content, b) {
     mode: modeOf(b), dryRun: flag(b.dry_run, 'dry_run', false), req, ctx, copyFirst: () => backups.create('before-restore', { damaged: [] }),
   });
   return sendJson(res, 200, report);
+}
+
+const targetAnswer = (res) => sendJson(res, 200, { ok: true, config: target.publicSettings(), state: target.result(), limits: { keep_max: target.KEEP_MAX, keep_by_hand: target.KEEP_BY_HAND } });
+async function handleTarget(req, res, action, method, ctx) {
+  if (!action && method === 'GET') return targetAnswer(res);
+  if (!action && method === 'PUT') {
+    const c = await target.change(await readJson(req));
+    auditLog(req, 'backup.target', { actor: ctx.user, detail: (c.enabled ? 'on ' : 'off ') + c.endpoint + ' ' + c.bucket + ' ' + c.prefix + ' keep=' + c.keep });
+    return targetAnswer(res);
+  }
+  if (!action && method === 'DELETE') { await target.forget(); auditLog(req, 'backup.target', { actor: ctx.user, detail: 'removed' }); return targetAnswer(res); }
+  if (action === 'send' && method === 'POST') {
+    let sent;
+    try { sent = await target.sendNow(); } catch (e) { auditLog(req, 'backup.send', { actor: ctx.user, result: 'fail', detail: String(e.message).slice(0, 200) }); throw e; }
+    auditLog(req, 'backup.send', { actor: ctx.user, target: sent.key, detail: sent.size + ' bytes' });
+    return sendJson(res, 200, { ok: true, sent: { key: sent.key, at: sent.at, size: sent.size, sha256: sent.sha256 }, state: target.result() });
+  }
+  throw fail(404, 'Unknown address.', null, { code: 'not_found' });
 }
 
 async function handleBackupApi(req, res, pathname, method, ctx) {
@@ -58,6 +79,7 @@ async function handleBackupApi(req, res, pathname, method, ctx) {
     auditLog(req, 'backup.snapshot', { actor: ctx.user, target: snapshot.id });
     return sendJson(res, 201, { ok: true, snapshot });
   }
+  const away = /^\/api\/backup\/target(?:\/(\w+))?$/.exec(pathname); if (away) return handleTarget(req, res, away[1], method, ctx);
   const [, id, action] = /^\/api\/backup\/snapshots\/([\w-]+)\/(download|restore)$/.exec(pathname) || [];
   if (action === 'download' && (method === 'GET' || method === 'POST')) return sendFile(req, res, ctx, await backups.read(id), method, 'copy ' + id);
   if (action === 'restore' && method === 'POST') { const b = await readJson(req); return restoreInto(req, res, ctx, await backups.read(id), b); }

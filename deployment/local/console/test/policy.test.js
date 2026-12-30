@@ -152,6 +152,34 @@ for (const [cli, word] of [['./aerish', /host\.docker\.internal/], ['', /ALLOWED
   await d.stop();
 });
 
+// The products ship with private addresses allowed. The addresses at which a cloud hands out the
+// access keys of the server are no private network: every visitor would get what is there.
+test('with private addresses allowed, the settings service of a cloud is still refused, also behind a path', async () => {
+  const cloud = ['169.254.169.254', '169.254.170.2', '100.100.100.200', '192.0.0.192', '168.63.129.16', '2852039166']; // the Console takes IPv4 and names
+  const d = await startConsole({ env: { ALLOW_PRIVATE_ORIGINS: 'true', ALLOWED_PRIVATE_ORIGINS: '', AERISH_CLI: './aerish' } });
+  try {
+    const a = await d.login(); const s = (await a.post('/api/sites', base('awan.test', { origins: ['10.0.0.5:80'] }))).body.site;
+    for (const host of cloud) {
+      const o = { scheme: 'http', host, port: 80 };
+      for (const [field, r] of [['origins[0].host', await a.post('/api/sites', base('x.test', { origins: [o] }))], ['origins[0].host', await a.patch('/api/sites/' + s.id, { origins: [o] })], ['routes[0].origins[0].host', await a.patch('/api/sites/' + s.id, { routes: [{ path: '/a', origins: [o] }] })]]) {
+        assert.deepEqual([r.status, r.body.field], [400, field], host + r.text); assert.match(r.body.error, /cloud settings/);
+      }
+      assert.equal((await a.post('/api/tools/test-origin', o)).body.code, 'forbidden', host);
+    }
+  } finally { await d.stop(); }
+  const e = await startConsole({ env: { ALLOW_PRIVATE_ORIGINS: 'true', ALLOWED_PRIVATE_ORIGINS: '169.254.171.0/24' } });
+  try {
+    const a = await e.login();
+    assert.equal((await a.post('/api/sites', base('boleh.test', { origins: ['169.254.171.9:80'] }))).status, 201, 'the exception of the owner');
+    assert.equal((await a.post('/api/sites', base('tidak.test', { origins: ['169.254.169.254:80'] }))).status, 400);
+  } finally { await e.stop(); }
+});
+
+test('the engine and the Console refuse the same addresses of clouds', { skip: !fs.existsSync(require('node:path').join(__dirname, '../../../dev/coraza/cloudaddresses.go')) }, () => {
+  const go = fs.readFileSync(require('node:path').join(__dirname, '../../../dev/coraza/cloudaddresses.go'), 'utf8').split('var cloudServices')[1].split('\n}')[0];
+  assert.deepEqual([...go.matchAll(/MustParsePrefix\("([^"]+)"\)/g)].map((m) => m[1].replace(/\/(32|128)$/, '')).sort(), [...require('../lib/cloud-addresses').CLOUD].sort());
+});
+
 // conssites18, consui6, deploydocs17, gopath12
 test('country data is placed for the engine, without overlaps; a newer file of the operator stays', async () => {
   const file = c.file('data/geo/ip-country-ipv4.csv.gz');

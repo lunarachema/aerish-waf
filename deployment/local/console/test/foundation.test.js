@@ -1,6 +1,7 @@
 'use strict';
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const http = require('node:http');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
@@ -25,6 +26,21 @@ test('public paths cannot stop the Console', async () => {
   assert.ok(c.alive);
 });
 
+test('a port that somebody takes at the last moment does not end a test', async () => {
+  // The helper looks whether a port is free, and closes it again for the Console: the thief is faster.
+  const { close } = http.Server.prototype; const thief = net.createServer(); let stolen;
+  http.Server.prototype.close = function first(cb) {
+    http.Server.prototype.close = close; stolen = this.address().port;
+    return close.call(this, () => thief.listen(stolen, '127.0.0.1', cb));
+  };
+  let d;
+  try {
+    d = await startConsole(); assert.notEqual(d.port, stolen); assert.match(d.output, new RegExp(stolen + '.*EADDRINUSE'));
+    const a = await d.login(); assert.equal((await a.get('/api/sites')).status, 200);
+    await d.restart(); assert.equal((await d.client().get('/healthz')).status, 200);
+  } finally { http.Server.prototype.close = close; if (d) await d.stop(); thief.close(); }
+});
+
 test('a broken cookie never counts as a passed browser check', async () => {
   const r = await c.client().get('/__aerish/verify', { headers: { Host: 'a.test', Cookie: 'x=%' } });
   assert.ok(r.status >= 400, 'got ' + r.status);
@@ -46,6 +62,14 @@ test('pages carry security headers and every page asset exists', async () => {
     const r = await admin.get(p);
     assert.match(r.headers['content-security-policy'], /script-src 'self'/); assert.equal(r.headers['x-frame-options'], 'DENY');
     for (const [, src] of r.text.matchAll(/(?:src|href)="(\/assets\/[^"#]+)/g)) assert.equal((await admin.get(src)).status, 200, src);
+  }
+});
+
+// console-14
+test('no answer lets a browser guess its type', async () => {
+  const admin = await c.login();
+  for (const p of ['/', '/api/me', '/api/none', '/api/audit/export', '/api/backup/export', '/api/support/bundle', '/healthz', '/assets/js/ui.js', '/assets/none']) {
+    const r = await admin.get(p); assert.equal(r.headers['x-content-type-options'], 'nosniff', p + ' ' + r.status);
   }
 });
 

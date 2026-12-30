@@ -17,6 +17,8 @@ trap 'rm -f "$out"' EXIT
 # Aerish WAF for Kubernetes, without Helm. Made by build-manifest.sh from the chart: change the
 # chart, not this file.
 #   kubectl apply -f aerish-waf.yaml
+# Images named aerish/... are never fetched, because that name on Docker Hub is not ours. For images in
+# your registry: VERSION=0.1.0 REGISTRY=registry.example.com/team build-manifest.sh
 apiVersion: v1
 kind: Namespace
 metadata:

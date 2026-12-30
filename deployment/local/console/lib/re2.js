@@ -4,7 +4,9 @@
 // here, so that a rule which would never work is refused before it is saved.
 //
 //   problem(pattern)            null, or { text, params }: a sentence that says what is wrong
-//   matches(pattern, sample, o) does the expression occur in the sample? o.ci: ignore case
+//   matches(pattern, sample, o) does the expression occur in the sample? o.ci: ignore case,
+//                               o.steps: give up earlier (PatternError)
+//   possible(pattern, start)    can it occur in any text that begins with `start`?
 //
 // RE2 has no look-around and no back references, and always runs in linear time. The
 // matcher below works the same way (it follows all possibilities at once), so an
@@ -278,7 +280,7 @@ function problem(pattern) {
   try { parse(pattern); return null; } catch (e) { if (e instanceof PatternError) return { text: e.text, params: e.params }; throw e; }
 }
 
-function matches(pattern, sample, { ci = false } = {}) {
+function matches(pattern, sample, { ci = false, steps: most = MAX_STEPS } = {}) {
   const prog = compile(parse((ci ? '(?i)' : '') + pattern));
   const text = Array.from(String(sample), (c) => c.codePointAt(0));
   let now = []; let steps = 0; const seen = new Int32Array(prog.length).fill(-1);
@@ -291,10 +293,27 @@ function matches(pattern, sample, { ci = false } = {}) {
       if (s.fork) queue.push(...s.fork);
       else if (s.assert) { if (holds(s.assert, text, i)) queue.push(at + 1); } else if (i < text.length && (s.ci ? orbit(text[i]).some(s.test) : s.test(text[i]))) next.push(at + 1);
     }
-    if (steps > MAX_STEPS) fail('The sample is too long to try this expression here. Use a shorter one.');
+    if (steps > most) fail('The sample is too long to try this expression here. Use a shorter one.');
     now = next;
   }
   return false;
 }
 
-module.exports = { MAX_SIZE, PatternError, matches, problem };
+// "^admin" fits no path, because every path begins with "/".
+function possible(pattern, start) {
+  const prog = compile(parse(pattern)); const text = Array.from(start, (c) => c.codePointAt(0)); const seen = new Int32Array(prog.length).fill(-1); let now = [];
+  for (let i = 0; i <= text.length; i += 1) {
+    const next = []; const queue = now; const open = i === text.length; queue.push(0); // open: anything may follow
+    while (queue.length) {
+      const at = queue.pop(); if (seen[at] === i) continue;
+      seen[at] = i; const s = prog[at];
+      if (s.end || (open && s.test)) return true;
+      if (s.fork) queue.push(...s.fork);
+      else if (s.assert) { if ((open && !/^(start|lineStart)$/.test(s.assert)) || holds(s.assert, text, i)) queue.push(at + 1); } else if (s.ci ? orbit(text[i]).some(s.test) : s.test(text[i])) next.push(at + 1);
+    }
+    now = next;
+  }
+  return false;
+}
+
+module.exports = { MAX_SIZE, PatternError, matches, possible, problem };

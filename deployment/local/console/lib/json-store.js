@@ -7,11 +7,13 @@
 //               damaged with no good copy -> StoreError. A damaged file is never
 //               mistaken for an empty one, because the next save would make that true.
 //   writeJson   temporary file, fsync, rename; the previous good version becomes .bak
+//   writeJsonText   the same for a value that is JSON text already
 //   withLock    one change at a time per key, also across awaits (not re-entrant)
 // ---------------------------------------------------------------------------
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const { forEngine } = require('./engine-access');
 
 class StoreError extends Error {
   constructor(file, cause) {
@@ -41,22 +43,23 @@ function readJson(file, fallback, opts = {}) {
   throw new StoreError(file, problem);
 }
 
-// opts.secret: only the Console may read the file. Files the WAF engine reads must not use it.
-function writeJson(file, value, opts = {}) {
-  const mode = opts.secret ? 0o600 : 0o644;
+// opts.secret: only the Console may read the file. opts.engine: and the WAF engine (lib/engine-access.js).
+function writeJson(file, value, opts = {}) { writeJsonText(file, JSON.stringify(value, null, 2), opts); return value; }
+function writeJsonText(file, text, opts = {}) {
+  const mode = opts.secret || opts.engine ? 0o600 : 0o644;
+  const access = (f) => { if (opts.engine) forEngine(f); else fs.chmodSync(f, mode); };
   const tmp = file + '.' + process.pid + '-' + crypto.randomBytes(4).toString('hex') + '.tmp';
   try {
     const fd = fs.openSync(tmp, 'w', mode);
-    try { fs.writeFileSync(fd, JSON.stringify(value, null, 2)); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
-    fs.chmodSync(tmp, mode);
+    try { fs.writeFileSync(fd, text); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    access(tmp);
     // Only a version that can still be read is worth keeping as the good copy.
-    try { parseFile(file); fs.copyFileSync(file, file + '.bak'); fs.chmodSync(file + '.bak', mode); } catch (_) { /* first write, or damaged */ }
+    try { parseFile(file); fs.copyFileSync(file, file + '.bak'); access(file + '.bak'); } catch (_) { /* first write, or damaged */ }
     fs.renameSync(tmp, file);
   } catch (e) {
     try { fs.unlinkSync(tmp); } catch (_) { /* never created */ }
     throw e;
   }
-  return value;
 }
 
 const tails = new Map();
@@ -84,4 +87,4 @@ function jsonStore(file, fallback, opts = {}) {
   };
 }
 
-module.exports = { StoreError, readJson, writeJson, withLock, jsonStore };
+module.exports = { StoreError, readJson, writeJson, writeJsonText, withLock, jsonStore };

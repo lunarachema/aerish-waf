@@ -36,6 +36,13 @@ function parseIpv6(ip) {
   return out;
 }
 
+// Same scheme, name and port? A stored secret may only go where it went before. What is no web
+// address (a name without https://) is only the same when nothing changed.
+function sameServer(a, b) {
+  const origin = (v) => { try { const u = new URL(v); return u.protocol + '//' + u.host; } catch (_) { return ''; } };
+  return a === b || (origin(a) !== '' && origin(a) === origin(b));
+}
+
 function splitListInput(value) {
   if (Array.isArray(value)) {
     return value.flatMap((item) => String(item || '').split(/[\s,]+/));
@@ -83,5 +90,5 @@ function normalizeIpList(value, label, opts = {}) {
 const ipAllowed = (ip, list) => ipMatcher(list)(ip);
 
 module.exports = {
-  ipAllowed, normalizeIpList, normalizeIpOrCidr,
+  ipAllowed, normalizeIpList, normalizeIpOrCidr, sameServer,
 };

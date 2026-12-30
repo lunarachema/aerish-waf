@@ -19,6 +19,8 @@ cat > "$T/data/sites.json" <<JSON
   "origins":[{"scheme":"http","host":"127.0.0.1","port":"$((P + 4))","addr":"127.0.0.1:$((P + 4))"}]}]
 JSON
 
+mkdir "$T/certs/test.example"; openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=test.example -addext subjectAltName=DNS:test.example \
+  -keyout "$T/certs/test.example/privkey.pem" -out "$T/certs/test.example/fullchain.pem" 2>/dev/null
 "$T/origin" "127.0.0.1:$((P + 4))" "$T/received" & pids+=($!)
 env SITES_JSON="$T/data/sites.json" CERTS_DIR="$T/certs" MODSEC_DIR="$T/modsec" ACME_WEBROOT="$T/acme" \
   AERISH_RULES_DIR="$ROOT/deployment/local/waf" SECURITY_LOG_DIR="$T/logs" DRAIN_SECONDS=0 \
@@ -47,6 +49,9 @@ grep -qE '^HTTP/1.1 (400|403)' "$T/smuggle" || { echo "FAIL: the hidden request 
 rc=0
 bash tests/waf/run.sh --target "http://127.0.0.1:$P" --host test.example --fail-on-falsepos --no-color || rc=$?
 if [ "$rc" != 0 ]; then echo "--- engine log"; tail -30 "$T/waf.log"; exit "$rc"; fi
+
+# The same over https, with the address and the name apart: a short suite is enough here.
+bash tests/waf/semantic.sh --target "https://127.0.0.1:$((P + 1))" --host test.example --no-color > "$T/https" || { echo "FAIL: over https"; tail -20 "$T/https"; exit 1; }
 
 # The blocked requests must be in the security log, without the attack itself.
 cat "$T"/logs/blocked-*.jsonl > "$T/blocked" 2>/dev/null || { echo "FAIL: no security log"; exit 1; }

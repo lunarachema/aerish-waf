@@ -265,13 +265,19 @@ export const sides = (left, right) => { const [a, b] = [left, right].map((x) => 
 export function table(cols, rows) {
   return h('div.tbl-wrap', h('table.tbl.records', h('thead', h('tr', cols.map((c) => h('th', c)))), h('tbody', rows.map((r) => h('tr', r.map((c, i) => h(!i ? 'td.main-cell' : cols[i] ? 'td' : 'td.act', i && cols[i] ? { 'data-l': cols[i] } : null, c)))))));
 }
+// Marks the open topic. On a phone the topics are one long row, and the open one may be outside of it.
+export function markTab(a, on) {
+  a.setAttribute('aria-current', String(on));
+  const row = a.parentElement;
+  if (on && row && row.scrollWidth > row.clientWidth) row.scrollLeft += a.getBoundingClientRect().left - row.getBoundingClientRect().left - (row.clientWidth - a.offsetWidth) / 2;
+}
 // Topics on one page, kept in the address (#id). topics: [{ id, icon, title, render(box) }]
 export function tabbed(root, topics) {
   const nav = h('nav.tabs', { 'aria-label': t('Topics') }, topics.map((x) => h('a', { id: 'tab-' + x.id, href: '#' + x.id }, icon(x.icon), h('span', x.title))));
   const box = h('div.cards', { tabindex: '-1' });
   const show = () => {
     const x = topics.find((y) => y.id === location.hash.slice(1)) || topics[0];
-    topics.forEach((y) => $('#tab-' + y.id, nav).setAttribute('aria-current', String(y === x)));
+    topics.forEach((y) => markTab($('#tab-' + y.id, nav), y === x));
     fill(box, h('section.card', skeletonRows(5)));
     Promise.resolve().then(() => x.render(box)).catch((e) => fill(box, h('section.card', failed(e, show))));
   };

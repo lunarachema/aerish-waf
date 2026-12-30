@@ -25,12 +25,13 @@ func TestPathRulesSeeEverySpellingOfThePath(t *testing.T) {
 		"/;/admin", "/;a=b/admin", "/admin;x=1", "/admin;x=1/users", "/%2fadmin", "/%2561dmin", "/%252561dmin", "/%61dmin",
 		"/x/%2e%2e/admin", "/x/..;/admin", "/x/..%2fadmin", "/x%5c..%5cadmin", "/%5cadmin", "/admin%00.jpg",
 		"/admin%20", "/admin.", "/admin%2fusers",
+		"/index.php/admin", "/index.php/admin/users", "/x/../INDEX.PHP/Admin", // PHP: the start file of the application is named
 	} {
 		if !pathRuleBlocks(t, rules, pathRequest(t, "GET", target)) {
 			t.Errorf("%s passed the rule on /admin", target)
 		}
 	}
-	for _, target := range []string{"/", "/administrator-guide", "/admins", "/public/admin-help", "/help/admin", "/adm%69nistrator"} {
+	for _, target := range []string{"/", "/administrator-guide", "/admins", "/public/admin-help", "/help/admin", "/adm%69nistrator", "/index.php/admins", "/myindex.php/admin", "/index.phpx/admin"} {
 		if pathRuleBlocks(t, rules, pathRequest(t, "GET", target)) {
 			t.Errorf("%s was blocked by the rule on /admin", target)
 		}

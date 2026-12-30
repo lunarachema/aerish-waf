@@ -3,6 +3,7 @@
 import { $, api, busy, clearErrors, confirmDialog, copyable, fieldError, fill, guardUnsaved, h, hint, icon, notice, openDialog, t, toast, tServer } from '../ui.js';
 import { choices, chips, field, input, showErrors } from '../forms.js';
 import { originRow } from './servers.js';
+import { tryOutPart } from './try-out.js';
 
 const dirty = guardUnsaved();
 const NAME = /^(\*\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}$/i;
@@ -48,12 +49,15 @@ function stepAddress() {
 
 function stepProtection() {
   const info = h('div');
-  const describe = () => { const p = presets.find((x) => x.id === draft.preset); fill(info, p && p.id !== 'generic' && (p.changes || []).length ? notice([h('b', t('Set for you')), h('ul', { style: 'margin:6px 0 0 18px' }, p.changes.map((c) => h('li', tServer(c))))]) : null); };
+  const describe = () => { const p = presets.find((x) => x.id === draft.preset); fill(info, p && p.id !== 'generic' && (p.changes || []).length ? notice([h('b', t('Set for you')), h('ul', { style: 'margin:6px 0 0 18px;list-style:disc' }, p.changes.map((c) => h('li', tServer(c))))]) : null); };
   describe();
   const save = h('button.btn.btn-primary', { type: 'button', onclick: () => busy(save, async () => {
     try {
       const r = await api('/api/sites', { method: 'POST', body: { ...draft, redirect: false } });
-      created = r.site; dirty.set(false); go(2);
+      dirty.set(false);
+      // Until now a better protected site answered for this name, so somebody else has to agree.
+      if (r.pending) { created = r; leave(); toast(t('Your change waits for a second administrator. Until then the old settings stay in use.')); return; }
+      created = r.site; go(2);
       if (r.engine && r.engine.checked === false) toast(t('Saved, but the WAF cannot be reached. It loads the settings as soon as it runs again.'), { danger: true });
     } catch (e) {
       const f = (e.body && (e.body.field || ((e.body.errors || [])[0] || {}).field)) || '';
@@ -74,23 +78,25 @@ function stepProtection() {
 }
 
 function stepConnect() {
-  const s = created; const url = '/sites/' + encodeURIComponent(s.id); const box = h('div');
+  const s = created; const url = '/sites/' + encodeURIComponent(s.id); const box = h('div'); const trial = h('div');
   const show = (dns) => {
     const want = [].concat((dns && dns.expected) || []); const have = [].concat((dns && dns.records) || []);
+    if (dns && dns.state === 'ok') trial.replaceChildren(); else if (!trial.firstChild) fill(trial, tryOutPart(s, want));
     fill(box, dns && dns.state === 'ok' ? notice([h('b', t('The domain points to this WAF')), h('div', t('Visitors are protected from now on.'))], 'ok')
-      : h('div.stack', want.length ? h('div', h('p', t('Open the DNS settings where you bought the domain and set this record:')), h('div.stack-s', { style: 'margin-top:10px' }, want.map((x) => h('div.row', h('span.badge', x.includes(':') ? 'AAAA' : /^[\d.]+$/.test(x) ? 'A' : 'CNAME'), copyable(x, t('Address')))))) : notice(t('Point the domain to the public address of this WAF. An administrator can enter that address in the installation settings.'), 'warn'),
+      : h('div.stack', want.length ? h('div', h('p', t('Open the DNS settings where you bought the domain and set this record:')), h('div.stack-s', { style: 'margin-top:10px' }, want.map((x) => h('div.row', h('span.badge', x.includes(':') ? 'AAAA' : /^[\d.]+$/.test(x) ? 'A' : 'CNAME'), copyable(x, t('Address')))))) : notice([h('div', t('Point the domain to the public address of this WAF.')), dns && dns.record && dns.record.text ? h('div', tServer(dns.record.text)) : null], 'warn'),
         have.length ? h('p.small.muted', t('The domain points to {list} at the moment.', { list: have.join(', ') })) : null, h('p.small.muted', t('A change can take from a few minutes to a day to be visible everywhere.'))));
   };
   show(s.dns);
   const check = h('button.btn', { type: 'button', onclick: () => busy(check, async () => { try { const r = await api('/api/sites/' + encodeURIComponent(s.id) + '/verify-dns', { method: 'POST' }); show(r.dns || (r.site && r.site.dns)); } catch (e) { toast(e.message, { danger: true }); } }) }, icon('refresh'), t('Check now'));
   return [h('div.stack', h('div.row-between', h('h3', t('{domain} was added', { domain: s.domain })), check), box,
-    s.tls === 'custom' ? notice(t('Upload your certificate next.'), 'warn', h('a.btn.btn-s', { href: url + '#https' }, t('Upload a certificate'))) : null),
+    s.tls === 'custom' ? notice(t('Upload your certificate next.'), 'warn', h('a.btn.btn-s', { href: url + '#https' }, t('Upload a certificate'))) : null, trial),
   [h('button.btn', { type: 'button', onclick: () => leave() }, t('To the list of sites')), h('a.btn.btn-primary', { href: url }, t('Open the site settings'))]];
 }
 const VIEWS = [stepAddress, stepProtection, stepConnect];
 function draw() { const [view, buttons] = VIEWS[step](); fill(root, steps(), h('div', { id: 'step' }, view)); fill(feet, buttons); }
 
-// onclose(created) runs after the dialog is gone; created is the new site or null.
+// onclose(created) runs after the dialog is gone; created is the new site, the request that
+// waits for approval, or null.
 export function openWizard({ onclose } = {}) {
   draft = blank(); step = 0; created = null; dirty.set(false);
   root = h('div');

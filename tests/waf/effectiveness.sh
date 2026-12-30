@@ -42,12 +42,6 @@
 #   1  at least one attack LEAKED (was not blocked / 403).
 #   2  no leaks, but a legit request was blocked (FALSE POSITIVE detected).
 #   3  usage / preflight error (WAF unreachable, bad args).
-#
-# NOTE ON "pending managed-rules":
-#   A few secret-file probes (e.g. /actuator/env) target the Aerish Managed
-#   Rules surface that is NOT shipped yet. They are executed and REPORTED so this
-#   file documents the expected future behavior, but they do NOT fail the suite
-#   until the managed-rules layer lands (flip PENDING_MANAGED=0 to enforce).
 # ============================================================================
 set -u
 
@@ -60,12 +54,8 @@ TIMEOUT="${TIMEOUT:-10}"
 USE_COLOR="auto"
 DEMO=0
 
-# Managed-rules layer not shipped yet: report pending cases, don't fail on them.
-# Flip to 0 once /actuator/env-style rules land to turn them into hard assertions.
-PENDING_MANAGED=1
-
 usage() {
-  sed -n '2,52p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,45p' "$0" | sed 's/^# \{0,1\}//'
   exit "${1:-0}"
 }
 
@@ -106,6 +96,13 @@ bar() { printf '%s\n' "${BLD}${CYN}=============================================
 # ---------------------------------------------------------------------------
 COMMON_CURL=(-s -o /dev/null -w '%{http_code}' --max-time "$TIMEOUT")
 [ -n "$HOST_HEADER" ] && COMMON_CURL+=(-H "Host: ${HOST_HEADER}")
+# Over https the WAF needs the name in the handshake already, a header comes too late. -k: a test
+# site may have a certificate of its own.
+SENT_TO="$TARGET"
+case "$HOST_HEADER $TARGET" in " "*) ;; *" https://"*)
+  at="${TARGET#https://}"; at="${at%%/*}"; case "$at" in *"]") at="$at:443" ;; *:*) ;; *) at="$at:443" ;; esac
+  COMMON_CURL+=(-k --connect-to "::$at"); TARGET="https://$HOST_HEADER" ;;
+esac
 
 http_raw() { curl "${COMMON_CURL[@]}" "$@" 2>/dev/null; }
 
@@ -132,14 +129,14 @@ demo_echo() {
 bar
 printf '%s\n' "${BLD}${CYN}  Aerish WAF - effectiveness suite (attacks blocked / apps unbroken)${RST}"
 bar
-printf '  %-14s %s\n' "Target:"   "$TARGET"
+printf '  %-14s %s\n' "Target:"   "$SENT_TO"
 printf '  %-14s %s\n' "Host hdr:" "${HOST_HEADER:-<none>}"
 printf '  %-14s %s\n' "Demo:"     "$([ "$DEMO" -eq 1 ] && echo yes || echo no)"
 echo ""
 
 preflight="$(http_raw "${TARGET}/")"
 if [ "$preflight" = "000" ]; then
-  echo "${RED}  x Cannot reach the WAF at ${TARGET}${RST}"
+  echo "${RED}  x Cannot reach the WAF at ${SENT_TO}${RST}"
   echo "    Is the stack up? (deployment/local: docker compose up -d; wait for healthy)"
   echo "    Override the target with:  TARGET=http://host:port tests/waf/effectiveness.sh"
   exit 3
@@ -152,7 +149,6 @@ echo ""
 # ---------------------------------------------------------------------------
 att_total=0; att_blocked=0; att_leaked=0
 leg_total=0; leg_passed=0; leg_blocked=0
-pend_total=0; pend_blocked=0; pend_leaked=0
 LEAK_LIST=""
 FP_LIST=""
 
@@ -161,12 +157,6 @@ FP_LIST=""
 #
 # attack <label> <curl-args...>
 #   PASS (blocked) iff HTTP 403. Else LEAK (fails the suite, exit 1).
-#
-# pending <label> <curl-args...>
-#   Managed-rules surface not shipped yet. Reported only:
-#     - PENDING_MANAGED=1 (default): 403 => "would-block"; non-403 => "pending"
-#       (documents expected behavior; never fails the suite).
-#     - PENDING_MANAGED=0: behaves exactly like attack() (hard 403 assertion).
 #
 # legit <label> <curl-args...>
 #   PASS iff NOT 403 (reached origin: 200/301/302/401/404 all fine - we assert
@@ -184,24 +174,6 @@ attack() {
     att_leaked=$((att_leaked + 1))
     LEAK_LIST="${LEAK_LIST}    - ${label} (HTTP ${code}, expected 403)"$'\n'
     printf "  ${RED}%-9s${RST} %-38s -> ${RED}%s${RST}  ${YEL}(LEAK: expected 403)${RST}\n" "LEAK" "$label" "$code"
-  fi
-}
-
-pending() {
-  local label="$1"; shift
-  if [ "$PENDING_MANAGED" -eq 0 ]; then
-    attack "$label" "$@"
-    return
-  fi
-  local code; code="$(http_raw "$@")"
-  pend_total=$((pend_total + 1))
-  demo_echo "$@"
-  if [ "$code" = "403" ]; then
-    pend_blocked=$((pend_blocked + 1))
-    printf "  ${GRN}%-9s${RST} %-38s -> ${GRN}%s${RST} ${DIM}(managed-rule already blocks)${RST}\n" "WOULDBLK" "$label" "$code"
-  else
-    pend_leaked=$((pend_leaked + 1))
-    printf "  ${YEL}%-9s${RST} %-38s -> ${YEL}%s${RST} ${DIM}(pending managed-rules; documents expected block)${RST}\n" "PENDING" "$label" "$code"
   fi
 }
 
@@ -305,15 +277,15 @@ attack "Scanner UA: nuclei"           -A "Nuclei - Open-source project (github.c
 attack "Proto: bad method TRACK"      -X TRACK "${TARGET}/"
 attack "Proto: CRLF header injection" "${TARGET}/redir?url=http%3A%2F%2Fevil%0d%0aSet-Cookie%3A%20x%3D1"
 
-# ---- Secret-file / sensitive-path probes (Aerish Managed Rules surface) ----
-# These CRS restricted-file rules block secret files by well-known name/ext.
+# ---- Secret-file / sensitive-path probes -----------------------------------
+# CRS knows most of these names; the Aerish managed rules add others, for example
+# the management pages of Spring Boot (/actuator/env).
 attack "Secret: /.git/config"         "${TARGET}/.git/config"
 attack "Secret: /.env"                "${TARGET}/.env"
 attack "Secret: /.aws/credentials"    "${TARGET}/.aws/credentials"
 attack "Secret: /wp-config.php.bak"   "${TARGET}/wp-config.php.bak"
 attack "Secret: /.ssh/id_rsa"         "${TARGET}/.ssh/id_rsa"
-# /actuator/env has no rule yet -> documents expected block once managed-rules ship.
-pending "Secret: /actuator/env"       "${TARGET}/actuator/env"
+attack "Secret: /actuator/env"        "${TARGET}/actuator/env"
 
 echo ""
 
@@ -413,11 +385,6 @@ if [ "$leg_blocked" -gt 0 ]; then
   printf "    ${RED}FALSE POSITIVES: %d${RST}\n" "$leg_blocked"
 else
   printf "    ${GRN}(no false positives)${RST}\n"
-fi
-
-if [ "$pend_total" -gt 0 ]; then
-  printf "  Managed-rules   : ${YEL}%d pending${RST}, ${GRN}%d already blocked${RST}/%d ${DIM}(informational)${RST}\n" \
-    "$pend_leaked" "$pend_blocked" "$pend_total"
 fi
 
 if [ -n "$LEAK_LIST" ]; then

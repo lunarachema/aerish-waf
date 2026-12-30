@@ -8,7 +8,7 @@ const { runOp } = require('./site-ops');
 
 async function handleChangesApi(req, res, pathname, method, ctx) {
   if (pathname === '/api/changes' && method === 'GET') {
-    const changes = approval.listChanges().map((c) => ({ ...c, can_decide: c.state === 'pending' && ctx.role === 'admin' && !ctx.token && c.requested_by !== ctx.user }));
+    const changes = approval.listChanges(ctx);
     return sendJson(res, 200, { ok: true, required: approval.required(), waiting: changes.filter((c) => c.state === 'pending').length, changes });
   }
   const m = pathname.match(/^\/api\/changes\/([\w-]+)\/(approve|reject)$/);

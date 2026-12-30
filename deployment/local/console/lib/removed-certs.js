@@ -1,7 +1,8 @@
 'use strict';
-// Certificates of deleted or renamed sites. An uploaded private key exists nowhere else,
-// so the files are kept for 30 days in <data>/removed-certs/<name>-<time>/ (readable by
-// the Console's user only) before they are really gone.
+// Certificates of deleted or renamed sites, and uploaded ones that an automatic one replaced. An
+// uploaded private key exists nowhere else, so the files are kept for 30 days in
+// <data>/removed-certs/<name>-<time>/ (readable by the Console's user only) before they are
+// really gone.
 const fs = require('fs');
 const path = require('path');
 const { certPaths, folderOf } = require('./cert-files');
@@ -18,11 +19,11 @@ function purge(now = Date.now()) {
   }
 }
 
-// Move the certificate folder of a name away. Returns undo().
-function retire(domain) {
+// Copy the certificate folder of a name. Returns { from, to, kept }, or null when there is none.
+function keepCopy(domain) {
   const from = certPaths(domain).dir;
   let files = [];
-  try { files = fs.readdirSync(from, { withFileTypes: true }).filter((e) => !e.isDirectory()).map((e) => e.name); } catch (_) { return () => {}; }
+  try { files = fs.readdirSync(from, { withFileTypes: true }).filter((e) => !e.isDirectory()).map((e) => e.name); } catch (_) { return null; }
   const to = path.join(DIR, folderOf(domain) + '-' + Date.now());
   fs.mkdirSync(to, { recursive: true, mode: 0o700 });
   const kept = files.map((name) => {
@@ -30,6 +31,14 @@ function retire(domain) {
     fs.writeFileSync(path.join(to, name), data, { mode: 0o600 });
     return { name, data, mode: fs.statSync(path.join(from, name)).mode & 0o777 };
   });
+  return { from, to, kept };
+}
+
+// Move the certificate folder of a name away. Returns undo().
+function retire(domain) {
+  const copy = keepCopy(domain);
+  if (!copy) return () => {};
+  const { from, to, kept } = copy;
   const undo = () => {
     fs.mkdirSync(from, { recursive: true });
     for (const f of kept) { fs.writeFileSync(path.join(from, f.name), f.data); fs.chmodSync(path.join(from, f.name), f.mode); }
@@ -41,4 +50,4 @@ function retire(domain) {
   return undo;
 }
 
-module.exports = { DIR, purge, retire };
+module.exports = { DIR, keepCopy, purge, retire };

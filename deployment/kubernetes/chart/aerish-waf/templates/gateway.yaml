@@ -20,7 +20,7 @@ spec:
 {{- end }}
 {{- $api := .Values.gatewayApi }}
 {{- $create := toString $api.createClass }}
-{{- if and $api.enabled (or (eq $create "true") (and (eq $create "auto") (.Capabilities.APIVersions.Has "gateway.networking.k8s.io/v1"))) }}
+{{- if and $api.enabled (or (eq $create "true") (and (eq $create "auto") (.Capabilities.APIVersions.Has "gateway.networking.k8s.io/v1") (not (include "aerish.foreignClass" .)))) }}
 apiVersion: gateway.networking.k8s.io/v1
 kind: GatewayClass
 metadata:
@@ -176,6 +176,8 @@ spec:
         {{- with $g.podAnnotations }}{{ toYaml . | nindent 8 }}{{ end }}
     spec:
       serviceAccountName: {{ $name }}-gateway
+      # Only the controller may read Secrets. Its key is not mounted in the container that visitors reach.
+      automountServiceAccountToken: false
       # After drainSeconds the engine still gives open requests 20 seconds.
       terminationGracePeriodSeconds: {{ max (int $g.terminationGracePeriodSeconds) (add $drain 25) }}
       {{- with .Values.imagePullSecrets }}
@@ -188,7 +190,7 @@ spec:
       containers:
         - name: waf
           image: {{ $image }}
-          imagePullPolicy: {{ $g.image.pullPolicy }}
+          imagePullPolicy: {{ include "aerish.pullPolicy" $g.image }}
           command: [/coraza-waf]
           env:
             - { name: WAF_NODE, valueFrom: { fieldRef: { fieldPath: metadata.name } } }
@@ -206,10 +208,14 @@ spec:
             - { name: CLIENT_MAX_BODY_SIZE, value: {{ $g.maxBodySize | quote }} }
             - { name: THREAT_INTEL_ENFORCE, value: {{ $g.enforceThreatFeeds | quote }} }
             - { name: SECURITY_LOG_DIR, value: /var/log/aerish }
+            - { name: LAST_GOOD_FILE, value: /state/last-good.json }   # for a restart of this container with settings that are refused
             - { name: SECURITY_LOG_STDOUT, value: {{ $g.securityLog.stdout | quote }} }
             - { name: SECURITY_LOG_TOTAL_MB, value: {{ $g.securityLog.totalMB | int | quote }} }
             - { name: SECURITY_LOG_RETENTION_DAYS, value: "7" }
             - { name: DRAIN_SECONDS, value: "1" }   # the waiting is done by preStop
+            {{- with default (dig "language" "" .Values.console) (dig "language" "" $g) }}
+            - { name: DEFAULT_LANG, value: {{ . | quote }} }
+            {{- end }}
             {{- with dig "sharedLimits" "existingSecret" "" $g }}
             - { name: RATE_LIMIT_REDIS_URL, valueFrom: { secretKeyRef: { name: {{ . }}, key: redis-url } } }
             {{- end }}
@@ -218,15 +224,21 @@ spec:
             - { name: http, containerPort: 8080{{ if $g.hostPorts.enabled }}, hostPort: {{ $g.hostPorts.http }}{{ end }} }
             - { name: https, containerPort: 8443{{ if $g.hostPorts.enabled }}, hostPort: {{ $g.hostPorts.https }}{{ end }} }
             - { name: control, containerPort: 18081 }
-          # /healthz is 503 until the sites are loaded, and while the pod is shutting down.
+          # The control port opens when all sites are loaded. With many sites on a busy node that takes
+          # minutes: up to ten, before the pod counts as stuck and is started again.
+          startupProbe:
+            tcpSocket: { port: control }
+            periodSeconds: 2
+            failureThreshold: 300
+          # /healthz is 503 until the sites are loaded, and while the pod is shutting down. A crowd of
+          # visitors makes the answer slow. That must not take all pods away at the same moment.
           readinessProbe:
             httpGet: { path: /healthz, port: control }
             periodSeconds: 3
-            timeoutSeconds: 3
-            failureThreshold: 2
+            timeoutSeconds: 5
+            failureThreshold: 3
           livenessProbe:
             tcpSocket: { port: control }
-            initialDelaySeconds: 20
             periodSeconds: 10
             timeoutSeconds: 5
             failureThreshold: 6
@@ -239,10 +251,11 @@ spec:
             - { name: data, mountPath: /data, readOnly: true }
             - { name: certs, mountPath: /etc/aerish/certs, readOnly: true }
             - { name: logs, mountPath: /var/log/aerish }
+            - { name: state, mountPath: /state }
             - { name: tmp, mountPath: /tmp }
         - name: controller
           image: {{ $image }}
-          imagePullPolicy: {{ $g.image.pullPolicy }}
+          imagePullPolicy: {{ include "aerish.pullPolicy" $g.image }}
           command: [/ingress-controller]
           env:
             - { name: POD_NAME, valueFrom: { fieldRef: { fieldPath: metadata.name } } }
@@ -282,23 +295,34 @@ spec:
           readinessProbe:
             httpGet: { path: /readyz, port: controller }
             periodSeconds: 3
+            timeoutSeconds: 5         # the engine next to it may need all processors
           livenessProbe:
             httpGet: { path: /healthz, port: controller }
             initialDelaySeconds: 90   # it waits for the API server and for its key first
             periodSeconds: 10
+            timeoutSeconds: 5
             failureThreshold: 6
           lifecycle: { preStop: { exec: { command: [/coraza-waf, --wait, {{ $drain | quote }}] } } }
           resources: {{- toYaml .Values.controller.resources | nindent 12 }}
           securityContext: {{- include "aerish.containerSecurity" . | nindent 12 }}
           volumeMounts:
+            - { name: account, mountPath: /var/run/secrets/kubernetes.io/serviceaccount, readOnly: true }
             - { name: data, mountPath: /data }
             - { name: certs, mountPath: /etc/aerish/certs }
             {{- if and (not .Values.console.enabled) $g.settings }}
             - { name: settings, mountPath: /etc/aerish/settings, readOnly: true }
             {{- end }}
       volumes:
+        # What Kubernetes mounts in every container by itself. The key ends after an hour and is renewed.
+        - name: account
+          projected:
+            sources:
+              - serviceAccountToken: { path: token, expirationSeconds: 3607 }
+              - configMap: { name: kube-root-ca.crt, items: [{ key: ca.crt, path: ca.crt }] }
+              - downwardAPI: { items: [{ path: namespace, fieldRef: { fieldPath: metadata.namespace } }] }
         - { name: data, emptyDir: { medium: Memory, sizeLimit: 128Mi } }   # with the copy of the Console's certificates: private keys never reach a disk
         - { name: certs, emptyDir: { medium: Memory, sizeLimit: 64Mi } }
+        - { name: state, emptyDir: { medium: Memory, sizeLimit: 32Mi } }   # settings can hold passwords for the application
         - { name: logs, emptyDir: { sizeLimit: {{ add $g.securityLog.totalMB 256 }}Mi } }
         - { name: tmp, emptyDir: { sizeLimit: 256Mi } }
         {{- if and (not .Values.console.enabled) $g.settings }}
@@ -352,8 +376,18 @@ spec:
   minReplicas: {{ $g.autoscaling.minReplicas }}
   maxReplicas: {{ $g.autoscaling.maxReplicas }}
   metrics:
+    {{- $target := printf "{ type: Utilization, averageUtilization: %v }" $g.autoscaling.targetCPUUtilizationPercentage }}
+    {{- if semverCompare ">=1.30.0-0" .Capabilities.KubeVersion.Version }}
+    # Only the engine: the controller next to it does not work more when more visitors come.
+    - type: ContainerResource
+      containerResource: { name: cpu, container: waf, target: {{ $target }} }
+    {{- else }}
     - type: Resource
-      resource: { name: cpu, target: { type: Utilization, averageUtilization: {{ $g.autoscaling.targetCPUUtilizationPercentage }} } }
+      resource: { name: cpu, target: {{ $target }} }
+    {{- end }}
+  {{- with $g.autoscaling.behavior }}
+  behavior: {{- toYaml . | nindent 4 }}
+  {{- end }}
 {{- end }}
 {{- /* With one replica a budget of one would block every drain of a node. */}}
 {{- $least := ternary $g.autoscaling.minReplicas $g.replicas $g.autoscaling.enabled | int }}
@@ -391,6 +425,36 @@ spec:
         - podSelector: {}
         {{- with .Values.networkPolicy.metricsFrom }}{{ toYaml . | nindent 8 }}{{ end }}
 {{- end }}
+{{- if and .Values.networkPolicy.enabled (dig "egress" "enabled" false .Values.networkPolicy) }}
+---
+# What the gateway and the Console may reach. Policies add up, so this also opens what another one closes.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}-egress
+  labels: {{- include "aerish.labels" (list . "gateway") | nindent 4 }}
+spec:
+  podSelector:
+    matchExpressions:
+      - { key: app.kubernetes.io/instance, operator: In, values: [{{ .Release.Name | quote }}] }
+      - { key: app.kubernetes.io/component, operator: In, values: [gateway, console] }
+  policyTypes: [Egress]
+  egress:
+    # Names. The port 5353 is that of the DNS pods in OpenShift.
+    - ports:
+        - { port: 53, protocol: UDP }
+        - { port: 53, protocol: TCP }
+        - { port: 5353, protocol: UDP }
+        - { port: 5353, protocol: TCP }
+    # Every pod: applications, and the gateway and the Console with each other.
+    - to: [{ namespaceSelector: {} }]
+    # The API server and everything over HTTPS. Redirects and first requests may come over port 80.
+    - ports: [{ port: 443, protocol: TCP }, { port: 6443, protocol: TCP }, { port: 80, protocol: TCP }]
+      to:
+        - ipBlock: { cidr: 0.0.0.0/0, except: [169.254.0.0/16] }
+        - ipBlock: { cidr: "::/0", except: ["fe80::/10", "fd00:ec2::254/128"] }
+    {{- with dig "egress" "to" nil .Values.networkPolicy }}{{ toYaml . | nindent 4 }}{{ end }}
+{{- end }}
 {{- if .Values.metrics.serviceMonitor.enabled }}
 ---
 apiVersion: monitoring.coreos.com/v1
@@ -408,4 +472,34 @@ spec:
   endpoints:
     - { port: control, path: /metrics, interval: {{ .Values.metrics.serviceMonitor.interval }} }
     - { port: controller, path: /metrics, interval: {{ .Values.metrics.serviceMonitor.interval }} }
+{{- end }}
+{{- if dig "prometheusRule" "enabled" false .Values.metrics }}
+---
+# files/alerts.yaml is a copy of deployment/monitoring/alerts.yaml.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ $name }}-gateway
+  labels:
+    {{- include "aerish.labels" (list . "gateway") | nindent 4 }}
+    {{- with dig "prometheusRule" "labels" nil .Values.metrics }}{{ toYaml . | nindent 4 }}{{ end }}
+spec:
+  {{- regexReplaceAll "(?m)^#.*\n" (.Files.Get "files/alerts.yaml") "" | nindent 2 }}
+{{- end }}
+{{- if dig "dashboard" "enabled" false .Values.metrics }}
+---
+# files/grafana-aerish.json is a copy of deployment/monitoring/grafana-aerish.json.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-dashboard
+  labels:
+    {{- include "aerish.labels" (list . "gateway") | nindent 4 }}
+    {{- with dig "dashboard" "labels" nil .Values.metrics }}{{ toYaml . | nindent 4 }}{{ end }}
+  {{- with dig "dashboard" "annotations" nil .Values.metrics }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+data:
+  aerish-waf.json: |
+    {{- .Files.Get "files/grafana-aerish.json" | nindent 4 }}
 {{- end }}

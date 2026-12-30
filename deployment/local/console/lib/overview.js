@@ -4,19 +4,22 @@
 // Asked for every few seconds by every open page, so the answers are kept for 5 seconds
 // and shared; only what belongs to one person (setup step "mfa") is added per request.
 // ---------------------------------------------------------------------------
+const target = require('./backup-target');
 const backups = require('./backups');
 const { getUser } = require('./accounts');
 const { channelsOn } = require('./alerts/config');
 const { certInfo } = require('./certs');
 const { CONSOLE_USER, WAF_ENGINE } = require('./config');
 const { engineStatus } = require('./engine-client');
+const { engineWarnings } = require('./engine-warnings');
 const { siteIndex } = require('./events/sites');
 const { pick } = require('./events/source');
 const { buckets, rangeOf } = require('./events/time');
 const { isOn } = require('./mfa');
-const { engineView, originStatus } = require('./site-view');
+const history = require('./revisions');
+const { engineView, modeNow, originStatus } = require('./site-view');
 const { anyResult } = require('./selftest-store');
-const { loadRevisions, loadStore } = require('./store');
+const { loadStore } = require('./store');
 const { VERSION } = require('./version');
 const waf = require('./waf');
 
@@ -41,26 +44,25 @@ function shared(ms, fn) {
 async function readEngine() {
   if (WAF_ENGINE !== 'coraza') {
     const n = (await waf.wafReplicas()).length;
-    return { state: n ? 'ok' : 'down', replicas: n, expected: EXPECTED, in_sync: null, version: null, view: { state: 'unknown', errors: new Map(), origins: [], countries: null } };
+    return { state: n ? 'ok' : 'down', replicas: n, expected: EXPECTED, in_sync: null, version: null, view: { state: 'unknown', errors: new Map(), origins: [], countries: null, override: null }, said: engineWarnings([]) };
   }
   const [all, view] = await Promise.all([engineStatus({ maxAge: 5000 }), engineView()]);
   const up = all.filter((r) => r.ok); const known = up.map((r) => r.status).filter(Boolean);
   const broken = view.errors.size > 0 || view.state === 'behind' || up.length < all.length || up.length < EXPECTED;
   return {
     state: !up.length ? 'down' : broken ? 'degraded' : 'ok', replicas: up.length, expected: EXPECTED,
-    in_sync: !known.length ? null : view.state !== 'behind', version: known.length ? known[0].version || null : null, view,
+    in_sync: !known.length ? null : view.state !== 'behind', version: known.length ? known[0].version || null : null, view, said: engineWarnings(all),
   };
 }
 const engine = shared(5000, readEngine);
 
-// Since when does each site have its present mode? From the history, which is a big file.
+// Since when does each site that only watches do so? site id -> { mode, since }
 const modeSince = shared(60000, async () => {
-  const all = loadRevisions(); const out = new Map();
-  for (const [id, list] of Object.entries(all)) {
-    if (!Array.isArray(list) || !list.length) continue;
-    const mode = (list[list.length - 1].snapshot || {}).mode; let since = null;
-    for (let i = list.length - 1; i >= 0 && (list[i].snapshot || {}).mode === mode; i -= 1) since = list[i].ts;
-    out.set(id, { mode, since });
+  const out = new Map();
+  for (const s of loadStore()) {
+    if (s.mode !== 'monitor') continue;
+    const m = history.modeSince(s.id); if (m) out.set(s.id, m);
+    await new Promise((r) => { setImmediate(r); });
   }
   return out;
 });
@@ -94,10 +96,18 @@ const attention = shared(5000, async () => {
   if (e.state === 'down') out.push({ kind: 'engine_down', tone: 'danger', params: {}, href: '/system' });
   out.push(...siteAttention(sites, e.view, since));
   if (e.view.state === 'behind') out.push({ kind: 'engine_out_of_sync', tone: 'warn', params: {}, href: '/system' });
+  // One is told with its place; several stand together on the page System.
+  const w = e.said.list;
+  if (w.length === 1) out.push({ kind: 'setting_warning', tone: 'warn', params: w[0], href: w[0].site_id ? '/sites/' + w[0].site_id : w[0].ingress ? '/kubernetes' : '/system' });
+  else if (w.length) { const names = [...new Set(w.map((x) => x.domain))]; out.push({ kind: 'settings_warnings', tone: 'warn', params: { n: e.said.total, sites: names.slice(0, 3).join(', '), more: Math.max(0, names.length - 3) }, href: '/system' }); }
+  if (e.said.patches && e.said.patches.error) out.push({ kind: 'virtual_patches', tone: 'warn', params: { error: e.said.patches.error }, href: '/system' });
   const admin = getUser(CONSOLE_USER);
   if (admin && admin.env_bootstrap && !admin.pass_hash) out.push({ kind: 'default_password', tone: 'danger', params: {}, href: '/security' });
   if (sites.length && !alertsOn()) out.push({ kind: 'alerts_off', tone: 'warn', params: {}, href: '/alerts' });
-  const b = backups.result(); const saved = daysSince(b.last_download_at);
+  const b = backups.result(); const away = target.result();
+  // A copy that reached another place counts like a download.
+  const saved = [b.last_download_at, away.last_ok_at].filter(Boolean).map(daysSince).sort((x, y) => x - y)[0] ?? null;
+  if (away.last_error && (away.enabled || !away.set_up)) out.push({ kind: 'backup_target', tone: 'warn', params: { error: away.last_error }, href: '/backup' });
   if (sites.length && (saved === null || saved > 90 || b.last_error)) out.push({ kind: 'backup_old', tone: b.last_error ? 'warn' : 'info', params: { days: saved, error: b.last_error }, href: '/backup' });
   if (!events.source) out.push({ kind: 'log_unavailable', tone: 'warn', params: { reason: events.reason }, href: '/system' });
   const order = { danger: 0, warn: 1, info: 2 };
@@ -105,15 +115,15 @@ const attention = shared(5000, async () => {
 });
 
 async function status() {
-  const [{ view: _, ...e }, list] = await Promise.all([engine(), attention()]);
-  return { engine: e, attention: list.filter((a) => a.tone !== 'info').length, monitoring: !!(process.env.CLICKHOUSE_URL || process.env.DASHBOARD_UPSTREAM), version: VERSION };
+  const [{ view, said: _, ...e }, list] = await Promise.all([engine(), attention()]);
+  return { engine: e, override: view.override, attention: list.filter((a) => a.tone !== 'info').length, monitoring: !!(process.env.CLICKHOUSE_URL || process.env.DASHBOARD_UPSTREAM), version: VERSION };
 }
 
 function setup(ctx) {
   const sites = loadStore(); const me = getUser(ctx.user);
   const steps = [
     ['site', sites.length > 0], ['dns', sites.some((s) => s.dns_status === 'ok')], ['selftest', anyResult()], ['alerts', alertsOn()],
-    ['mfa', isOn(me) || !!(me && me.source)], ['backup', !!backups.result().last_download_at],
+    ['mfa', isOn(me) || !!(me && me.source)], ['backup', !!(backups.result().last_download_at || target.result().last_ok_at)],
   ].map(([id, done]) => ({ id, done }));
   return { done: steps.every((s) => s.done), steps };
 }
@@ -122,7 +132,7 @@ const top = (map, n) => [...map].filter(([k]) => k !== '').sort((a, b) => b[1] -
 
 const figures = shared(5000, async (range) => {
   const span = rangeOf(range); const { source, reason } = await pick();
-  const nothing = { action: '', threat: null, rule: '', ip: '', country: '', method: '', q: '', site: null };
+  const nothing = { attacks: true, action: '', threat: null, rule: '', ip: '', country: '', method: '', q: '', site: null };
   const times = buckets(span.from, span.to, span.step);
   const none = { source: 'none', reason, traffic: { requests: null, blocked: 0, blocked_prev: null, detected: 0, detected_prev: null, source_ips: 0 }, series: times.map((t) => ({ t: new Date(t).toISOString(), requests: null, blocked: 0, detected: 0 })), top_threats: [], top_sites: [], recent: [], partial: false };
   if (!source) return none;
@@ -148,12 +158,12 @@ const figures = shared(5000, async (range) => {
 
 async function overview(range, ctx) {
   const [e, f, list] = await Promise.all([engine(), figures(range), attention()]);
-  const count = (mode) => loadStore().filter((s) => s.mode === mode).length;
+  const count = (mode) => loadStore().filter((s) => modeNow(s, e.view) === mode).length;
   const first = setup(ctx);
   // The setup card already asks for these.
   const open = new Set(first.steps.filter((s) => !s.done).map((s) => ({ alerts: 'alerts_off', backup: 'backup_old' })[s.id]));
   return {
-    range, ...f, posture: { sites: loadStore().length, blocking: count('block'), monitoring: count('monitor'), off: count('off'), engine: e.state },
+    range, ...f, posture: { sites: loadStore().length, blocking: count('block'), monitoring: count('monitor'), off: count('off'), engine: e.state, override: e.view.override },
     attention: list.filter((a) => !open.has(a.kind) || (a.params && a.params.error)), setup: first,
   };
 }

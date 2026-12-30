@@ -28,6 +28,8 @@ type fieldBatch struct {
 	notes    *fileNotes     // what the body says about files, see uploadbeside.go; nil = not checked
 
 	known  *knownFields
+	plain  []int // of args: these may be joined when no rule cares, see joinSilent
+	asked  patchCount
 	joined strings.Builder
 }
 
@@ -37,9 +39,14 @@ type knownFields struct {
 	seen       map[uint64]bool
 	alone      int
 	suspicious int
+	patches    *patchFields    // what the virtual patches have to see alone; nil = nothing
+	chosen     map[string]bool // names a patch asks for, see wantedByPatch
 }
 
 const mostRemembered = 50000
+
+// jsonPrefix is in front of every name in JSON.
+const jsonPrefix = "json."
 
 // joinedName is the name of the variable with values that are checked together.
 const joinedName = "aerish.joined"
@@ -89,6 +96,14 @@ func (b *fieldBatch) add(name, kind, value string) {
 	}
 	newName := b.known.isNew('n', kind, "")
 	value = shortenBase64(value)
+	if b.wantedByPatch(name, kind, value, newName) {
+		if b.known.isNew('v', kind, value) || newName {
+			b.size += len(name) + len(value)
+			b.known.alone++
+			b.args = append(b.args, field{name, value})
+		}
+		return
+	}
 	if harmlessValue(value) {
 		if newName {
 			b.place(name, value)
@@ -104,7 +119,9 @@ func (b *fieldBatch) place(name, value string) {
 	k := b.known
 	b.size += len(name) + len(value)
 	if k.alone < fieldsAlone {
-		k.alone++
+		if k.alone++; k.alone > plainAlone && strings.HasPrefix(name, jsonPrefix) {
+			b.plain = append(b.plain, len(b.args))
+		}
 		b.args = append(b.args, field{name, value})
 		return
 	}
@@ -147,7 +164,7 @@ func looksLikeInjection(s string) bool {
 	if len(s) < 3 || !strings.ContainsAny(s, "'\"`<>()=;%&#-/*|") {
 		return false
 	}
-	if sqli, _ := libinjection.IsSQLi(s); sqli || libinjection.IsXSS(s) {
+	if sqli, _ := libinjection.IsSQLi(s); sqli || libinjection.IsXSS(s) || certainSQL.matches(s) || mongoScript(s) {
 		return true
 	}
 	if !strings.Contains(s, "%") {
@@ -158,7 +175,7 @@ func looksLikeInjection(s string) bool {
 		return false
 	}
 	sqli, _ := libinjection.IsSQLi(decoded)
-	return sqli || libinjection.IsXSS(decoded)
+	return sqli || libinjection.IsXSS(decoded) || certainSQL.matches(decoded)
 }
 
 // harmlessValue: numbers, true, false and null.

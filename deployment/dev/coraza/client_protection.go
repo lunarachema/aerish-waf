@@ -27,7 +27,23 @@ type dynamicProtectionCfg struct {
 	Enabled bool `json:"enabled"`
 }
 
-func dataPlaneEndpointsEnabled(sh *siteHandler) bool { return sh.challenge || sh.dynamicProtection }
+func dataPlaneEndpointsEnabled(sh *siteHandler) bool {
+	return sh.challenge || sh.dynamicProtection || sh.policy.custom.asksBrowser()
+}
+
+// dataPlaneGate is what counts from gate for the paths below. An address that gets no page
+// gets nothing here either, and a flood of them uses up the limit of the site. The owner's
+// rules about requests are left out: one against POST would make the browser check unsolvable.
+func (e *engine) dataPlaneGate(r *http.Request, q *reqInfo) *refusal {
+	trusted := q.site.policy.trusts(q.ip)
+	if no := e.addressRefusal(q, trusted); no != nil {
+		return no
+	}
+	if no := q.site.policy.checkAddress(q.ip); no != nil || trusted {
+		return no
+	}
+	return q.site.rateLimit.check(r, q.ip)
+}
 
 // serveDataPlane answers exactly the paths below; everything else is 404.
 func (e *engine) serveDataPlane(w http.ResponseWriter, r *http.Request, q *reqInfo) {
@@ -145,21 +161,39 @@ const maxScriptSearch = 256 << 10
 
 var scriptTag = []byte(`<script src="/__aerish/cdp.js" defer></script>`)
 
-// cdpInjector adds the script to HTML pages. The origin is asked for an uncompressed
-// answer, because a compressed one cannot be changed.
+// cdpInjector adds the script to HTML pages. A compressed page cannot be changed, so the
+// origin is asked for an uncompressed answer when it can be a page, and only then: without
+// compression scripts and styles are three to four times as large.
 func cdpInjector(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodHead || r.Header.Get("Upgrade") != "" {
 			next.ServeHTTP(w, r)
 			return
 		}
-		out := r.Clone(r.Context())
-		out.Body = r.Body
-		out.Header.Set("Accept-Encoding", "")
+		out := r
+		if asksForPage(r) {
+			out = r.Clone(r.Context())
+			out.Body = r.Body
+			out.Header.Set("Accept-Encoding", "")
+		}
 		iw := &scriptWriter{ResponseWriter: w}
 		next.ServeHTTP(iw, out)
 		iw.finish()
 	})
+}
+
+// asksForPage reports whether the answer may be a page that a browser shows. A page that a
+// service worker or a script fetches in its place comes with the destination "empty" and
+// still asks for text/html.
+func asksForPage(r *http.Request) bool {
+	switch r.Header.Get("Sec-Fetch-Dest") {
+	case "document", "iframe", "frame":
+		return true
+	case "", "empty":
+		accept := r.Header.Values("Accept")
+		return len(accept) == 0 || strings.Contains(strings.ToLower(strings.Join(accept, ",")), "text/html")
+	}
+	return false
 }
 
 type scriptWriter struct {

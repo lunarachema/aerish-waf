@@ -14,7 +14,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/util/version"
+	utilversion "k8s.io/apimachinery/pkg/util/version"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	gwapi "sigs.k8s.io/gateway-api/apis/v1"
 )
@@ -179,7 +179,7 @@ func (r *gatewayResult) classStatus(s *gwapi.GatewayClassStatus, c *gwapi.Gatewa
 }
 
 func knownBundle(bundle string) (known bool, minor uint) {
-	v, err := version.ParseSemantic(bundle)
+	v, err := utilversion.ParseSemantic(bundle)
 	if err != nil {
 		return false, 0
 	}

@@ -4,7 +4,7 @@
 // ---------------------------------------------------------------------------
 const dns = require('dns').promises;
 const { believed, cdnOf } = require('./cdn');
-const { WAF_PUBLIC_HOSTNAME, WAF_PUBLIC_IP } = require('./config');
+const { AERISH_CLI, WAF_PUBLIC_HOSTNAME, WAF_PUBLIC_IP } = require('./config');
 const { reach } = require('./reach-check');
 
 // Servers for the check, when the ones of this machine answer differently from the public
@@ -16,11 +16,14 @@ if (SERVERS.length) resolver.setServers(SERVERS);
 // Known: this installation was told its own public address.
 const configured = !!(WAF_PUBLIC_IP || WAF_PUBLIC_HOSTNAME);
 const expected = [WAF_PUBLIC_IP || WAF_PUBLIC_HOSTNAME].filter(Boolean);
+// What to do when it was not.
+const NO_ADDRESS = AERISH_CLI ? 'The Console does not know the public address of this server. On the server, write it into the file .env, for example WAF_PUBLIC_IP=203.0.113.10, then run ./aerish start.'
+  : 'The Console does not know the public address of this WAF. Set WAF_PUBLIC_IP or WAF_PUBLIC_HOSTNAME for the Console.';
 
 // The record a customer must create so that the name points at this WAF.
 function dnsRecord(domain) {
   const value = WAF_PUBLIC_HOSTNAME || WAF_PUBLIC_IP;
-  if (!value) return { configured: false, type: null, name: domain, value: null, text: 'Set WAF_PUBLIC_IP or WAF_PUBLIC_HOSTNAME to show the record customers must create.' };
+  if (!value) return { configured: false, type: null, name: domain, value: null, text: NO_ADDRESS };
   const type = WAF_PUBLIC_HOSTNAME ? 'CNAME' : WAF_PUBLIC_IP.includes(':') ? 'AAAA' : 'A';
   return { configured: true, type, name: domain, value, text: domain + '  ' + type + '  ' + value };
 }
@@ -64,4 +67,4 @@ const dnsFacts = (check) => ({ dns_status: check.status === 'unknown' ? 'pending
 // For the pages: is the visitor's own address known behind this proxy?
 const proxyView = (proxy, addresses) => (proxy ? { ...proxy, visitor_known: believed(proxy.name, addresses || []) } : null);
 
-module.exports = { configured, dnsFacts, dnsRecord, expected, proxyView, verifyDns };
+module.exports = { NO_ADDRESS, configured, dnsFacts, dnsRecord, expected, proxyView, verifyDns };

@@ -58,22 +58,27 @@ async function copyAll() {
   }));
 }
 
-// The engine cleans up its own folder; the copies are cleaned up here, with the same limits.
+// The engine cleans up its own folder; the copies are cleaned up here, with the same limits
+// and the same choice: the kind that uses most space gives up its oldest files. The numbers
+// about the traffic of many sites thus never push out the record of real blocks.
 function cleanUp(now = Date.now()) {
   const max = envNumber('SECURITY_LOG_TOTAL_MB', 2048, 1) * 1024 * 1024;
   const oldest = oldestDay(now); const today = new Date(now).toISOString().slice(0, 10);
-  const files = [];
+  const files = []; const used = {}; let total = 0; let changed = false;
   for (const name of fs.readdirSync(DIR)) {
-    const m = /^[a-z]+-(\d{4}-\d{2}-\d{2})\..+\.jsonl$/.exec(name);
-    if (m && !OF_THE_ENGINE_HERE.test(name)) files.push({ file: path.join(DIR, name), day: m[1], size: sizeOf(path.join(DIR, name)) });
+    const m = /^([a-z]+)-(\d{4}-\d{2}-\d{2})\..+\.jsonl$/.exec(name);
+    if (!m || OF_THE_ENGINE_HERE.test(name)) continue;
+    const file = path.join(DIR, name);
+    if (m[2] < oldest) { fs.rmSync(file, { force: true }); continue; }
+    const size = sizeOf(file); total += size; used[m[1]] = (used[m[1]] || 0) + size;
+    if (m[2] < today) files.push({ name, file, kind: m[1], day: m[2], size });
   }
-  files.sort((a, b) => (a.day < b.day ? -1 : 1));
-  let changed = false; let total = files.reduce((n, f) => n + f.size, 0);
-  for (const f of files) {
-    if (f.day >= oldest && (total <= max || f.day >= today)) continue;
+  files.sort((x, y) => (x.day < y.day ? -1 : 1));
+  while (total > max && files.length) {
+    const most = files.reduce((k, f) => (used[f.kind] > used[k] ? f.kind : k), files[0].kind);
+    const [f] = files.splice(files.findIndex((x) => x.kind === most), 1);
     fs.rmSync(f.file, { force: true });
-    total -= f.size;
-    if (f.day >= oldest) { removed()[path.basename(f.file)] = f.day; changed = true; }
+    total -= f.size; used[f.kind] -= f.size; removed()[f.name] = f.day; changed = true;
   }
   for (const [name, day] of Object.entries(removed())) if (day < oldest) { delete dropped[name]; changed = true; }
   if (changed) writeJson(DROPPED, dropped);

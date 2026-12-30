@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"math/rand"
 	"sort"
 	"strings"
@@ -128,6 +129,40 @@ func TestPatternsAreReadLikeCorazaReadsThem(t *testing.T) {
 		}
 		if got := op.Evaluate(tx.(plugintypes.TransactionState), c.value); got != c.want {
 			t.Errorf("%s with %q, negated %v: %v", c.expr, c.value, c.negated, got)
+		}
+	}
+}
+
+// The scanner finds the sets that a plain search for the beginning of each word finds, neither
+// more nor fewer.
+func TestTheScannerFindsWhatASearchFinds(t *testing.T) {
+	sets := [][]string{{"a"}, {"select", "union"}, {"=", "|"}, {"un"}, {"\t", " "}, {"é"}, {"0x"}, {"sel"}, {"<script"}, {"b", "bc"}, {"\x00"}}
+	for len(sets) < 200 { // more than one number of 64 bits
+		sets = append(sets, []string{fmt.Sprintf("w%d", len(sets)), string(rune('c' + len(sets)%20))})
+	}
+	w := newWordScanner(sets)
+	rng := rand.New(rand.NewSource(1))
+	parts := []string{"a", "A", "SELECT", "unIOn", "=", "|", " ", "\t", "é", "É", "0X", "<ScRiPt", "b", "BC", "\x00", "W77", "w150", "z", "Z", "7", "-", "\xff", "uni", "sele", "日本"}
+	var old []uint64
+	for range 3000 {
+		var text strings.Builder
+		for range rng.Intn(6) {
+			text.WriteString(parts[rng.Intn(len(parts))])
+		}
+		value := text.String()
+		old = w.scanInto(old, value)
+		lower := []byte(value)
+		for i := range lower {
+			lower[i] = lowerByte(lower[i])
+		}
+		for n, set := range sets {
+			want := false
+			for _, word := range set {
+				want = want || strings.Contains(string(lower), word[:min(len(word), wordStart)])
+			}
+			if got := old[n/64]&(1<<(n%64)) != 0; got != want {
+				t.Fatalf("%q in %q: %v, want %v", set, value, got, want)
+			}
 		}
 	}
 }

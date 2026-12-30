@@ -34,10 +34,17 @@ func (e *engine) status() statusReport {
 		StartedAt: e.startedAt.UTC().Format(time.RFC3339), Draining: e.draining.Load(), CRSVersion: crsVersion(),
 		Config: configStatus{
 			SHA256: rt.sha256, Sites: rt.count, LastError: *e.loadError.Load(), SiteErrors: rt.problems,
-			Ingress: e.ingress.status(),
+			Ingress: e.ingress.status(), LastGoodError: e.builder.lastGood.problem(),
+			EngineOverride: e.engineOverride, VirtualPatches: virtualPatches.status(),
 		},
-		Origins: e.originHealth(),
-		GeoIP:   geoStatus{Enabled: e.lists.countries.loaded(), IPv6: e.lists.countries.loaded6()},
+		Origins:      e.originHealth(),
+		GeoIP:        geoStatus{Enabled: e.lists.countries.loaded(), IPv6: e.lists.countries.loaded6()},
+		SharedLimits: e.sharedLimits().status(),
+	}
+	_, s.Config.EngineOverrideUnknown = overrideEnv()
+	s.Config.Warnings = []verdictWarning{}
+	if rt.warnings != nil {
+		s.Config.Warnings, s.Config.WarningsTotal = rt.warnings()
 	}
 	if rt.loaded {
 		s.Config.LoadedAt = rt.loadedAt.UTC().Format(time.RFC3339)

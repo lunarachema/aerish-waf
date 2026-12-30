@@ -3,7 +3,7 @@
 // found by typing its number.
 import { h, t, tServer, tx } from '../ui.js';
 import { choices, field, FormProblem, input, multiSelect, select } from '../forms.js';
-import { kindOf, kinds } from './fields.js';
+import { kindOf, kinds, placeText } from './fields.js';
 
 const METHODS = ['', 'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
 const DAYS = 864e5;
@@ -35,7 +35,7 @@ const PLACES = [['', tx('The whole page')], ['ARGS', tx('One form field')], ['RE
 function placePicker(param) {
   const [, kind = '', name = ''] = /^([A-Z_]+)(?::(.+))?$/.exec(param) || [];
   const known = PLACES.some(([k]) => k === kind) && (!kind || name);
-  const where = select(PLACES.map(([k, l]) => [k, t(l)]).concat(known ? [] : [[param, param]]), { value: known ? kind : param });
+  const where = select(PLACES.map(([k, l]) => [k, t(l)]).concat(known ? [] : [[param, placeText(param)]]), { value: known ? kind : param });
   const which = input({ value: known ? name : '', class: 'mono', placeholder: 'q' });
   const set = () => { which.disabled = !PLACES.some(([k]) => k && k === where.value); };
   where.addEventListener('change', () => { set(); which.focus(); }); set();
@@ -73,7 +73,7 @@ export function exceptionForm(x) {
   const path = input({ value: x.path || '', class: 'mono', placeholder: '/search' });
   const match = select([['exact', t('Only this address')], ['prefix', t('This address and below')]], { value: x.path_match || 'prefix' });
   const place = placePicker(x.param || '');
-  const method = select(METHODS.map((m) => [m, m || t('Every method')]), { value: x.method || '' });
+  const method = select([...new Set([...METHODS, x.method || ''])].map((m) => [m, m || t('Every method')]), { value: x.method || '' }); // also one that came through the API
   const source = input({ value: x.source_ip || '', class: 'mono', placeholder: '203.0.113.7' });
   const end = endPicker(x.expires_at);
   const reason = input({ value: x.reason || '', maxlength: 500 });

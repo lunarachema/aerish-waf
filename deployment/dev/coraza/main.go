@@ -10,12 +10,14 @@
 //	upstream.go, origins.go, origin_headers.go            the way to the origins
 //	policy.go, pathrules.go, ...      the owner's own rules
 //	directives.go, detect.go, ...     attack inspection
+//	overload.go, bodymemory.go, ...   how much is taken on at the same time
 //	telemetry.go, events.go, stats.go what is recorded
 //
 // The environment variables are listed in README.md.
 package main
 
 import (
+	"fmt"
 	"log"
 	"os"
 	"strconv"
@@ -33,6 +35,11 @@ func main() {
 		time.Sleep(n)
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "--version" {
+		fmt.Printf("aerish-waf %s, OWASP CRS %s\n", engineVersion(), crsVersion())
+		return
+	}
+	told, limit := tellGoTheMemoryLimit() // before anything needs memory
 	sitesPath := env("SITES_JSON", "/data/sites.json")
 	defaultPolicy, engineOverride := policyEnv()
 
@@ -42,6 +49,8 @@ func main() {
 		os.Exit(runValidate(os.Stdout, path, defaultPolicy, engineOverride, wantJSON(os.Args)))
 	}
 
+	logMemoryLimit(told, limit)
+	defaultLang = langEnv()
 	if err := checkCRS(); err != nil {
 		log.Fatalf("[aerish-coraza] not started: %v", err)
 	}
@@ -58,6 +67,10 @@ func main() {
 	}
 	e := newEngine(sitesPath, defaultPolicy, engineOverride)
 	defer e.close()
+	e.capacity.roomBeside()
+	if limit > 0 {
+		go e.capacity.bodies.watchSockets(told)
+	}
 	go e.watch(time.Duration(reloadSecs) * time.Second)
 	e.serve()
 }

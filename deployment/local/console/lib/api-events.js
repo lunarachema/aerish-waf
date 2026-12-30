@@ -11,7 +11,7 @@ const { listBans } = require('./bans');
 const { BOM, row } = require('./csv');
 const { fail } = require('./fail');
 const { parseFilter } = require('./events/filter');
-const { KINDS, explain } = require('./events/rules');
+const { KINDS, companionsOf, explain } = require('./events/rules');
 const { siteIndex } = require('./events/sites');
 const { pick } = require('./events/source');
 const { ATTACKS } = require('./events/threats');
@@ -53,14 +53,19 @@ async function list(req, res, params) {
   return sendJson(res, 200, { ok: true, available: true, source: source.name, ...page, facets: totals && facetsOf(totals) });
 }
 
-// The exception that would let exactly this request through, or null.
+// The engine writes at most this much of the name of a field.
+const LONGEST_NAME = 64;
+// The exception for what stopped exactly this request, or null. A rule without a place, or
+// with one that cannot be named, is switched off on this page as a whole.
 function exceptionFor(event) {
   const usable = (fn, v) => { try { return fn(v) || undefined; } catch (_) { return undefined; } };
   const rules = [];
   for (const m of event.matched.length ? event.matched : [{ rule_id: event.rule_id, variable: '' }]) {
     const rule_id = usable(checkRuleId, m.rule_id);
     if (!rule_id) continue;
-    const param = usable(checkParam, m.variable);
+    const name = m.variable.replace(/^MATCHED_VARS?:/, ''); // the second half of a rule looks at what the first half found
+    const cut = Buffer.byteLength(name.slice(name.indexOf(':') + 1)) >= LONGEST_NAME;
+    const param = cut ? undefined : usable(checkParam, name);
     if (!rules.some((r) => r.rule_id === rule_id && r.param === param)) rules.push({ rule_id, ...(param ? { param } : {}) });
   }
   const path = usable(checkPath, event.path);
@@ -91,10 +96,11 @@ async function one(res, id) {
     event.ip ? source.totals({ ...span, ip: event.ip }) : empty, event.rule_id ? source.totals({ ...span, rule: event.rule_id }) : empty,
     source.countPath(span.from, span.to, name, event.path), event.ip ? ipState(event.ip) : { blocked: false, banned: false, allowed_on: [] },
   ]);
+  const errors = same.threats.get('app_error') || 0; // of the application, so they say nothing about the visitor
   const exception = domain && ATTACKS.has(event.threat) ? exceptionFor(event) : null;
   return sendJson(res, 200, {
     ok: true, event, related: { same_ip_24h: same.total, same_rule_24h: rule.total, same_path_24h: path, partial: !!(same.partial || rule.partial) },
-    explain: explain(event, { kinds: same.threats.size, hits: same.total }), can_except: !!exception, exception,
+    explain: explain(event, { kinds: same.threats.size - (errors ? 1 : 0), hits: same.total - errors }), can_except: !!exception, exception, companions: exception ? companionsOf(exception.rules, event).slice(0, 50 - exception.rules.length) : [],
     site: domain ? { id: domain.id, domain: domain.domain, mode: domain.mode } : null, ip_state: state,
   });
 }
@@ -109,7 +115,7 @@ async function exportCsv(req, res, params, ctx) {
   const signal = signalOf(res);
   auditLog(req, 'events.export', { actor: ctx.user, detail: new Date(filter.from).toISOString() + ' to ' + new Date(filter.to).toISOString() });
   let rows = 0; let buf = BOM + row(COLUMNS);
-  const head = () => { if (!res.headersSent) res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Disposition': 'attachment; filename="aerish-events-' + new Date().toISOString().slice(0, 10) + '.csv"' }); };
+  const head = () => { if (!res.headersSent) res.writeHead(200, { 'Content-Type': 'text/csv; charset=utf-8', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store', 'Content-Disposition': 'attachment; filename="aerish-events-' + new Date().toISOString().slice(0, 10) + '.csv"' }); };
   for await (const e of source.each(filter, { signal })) {
     buf += row(COLUMNS.map((c) => e[c]));
     if (buf.length > 65536) { head(); if (!res.write(buf) && !signal.aborted) await Promise.race([once(res, 'drain'), once(res, 'close')]); buf = ''; }

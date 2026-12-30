@@ -49,9 +49,12 @@ func startOriginLab(t *testing.T, sites ...site) *originLab {
 	if err := os.WriteFile(store, b, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	lab := &originLab{t: t, e: newEngine(store, "standard", ""), certs: certs}
+	override, _ := overrideEnv()
+	lab := &originLab{t: t, e: newEngine(store, "standard", override), certs: certs}
 	t.Cleanup(lab.e.close)
-	proxied := func(l net.Listener) net.Listener { return proxyProtoListener(l, lab.e.trusted.peers) }
+	proxied := func(l net.Listener) net.Listener {
+		return lab.e.proxyListener(l)
+	}
 	lab.http = lab.serve(lab.e.dataServer(""), proxied)
 	secure := lab.e.dataServer("")
 	secure.TLSConfig = lab.e.certs.config()

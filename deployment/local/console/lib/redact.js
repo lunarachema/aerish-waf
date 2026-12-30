@@ -5,7 +5,7 @@
 // A field is secret because of its NAME (smtp.pass, client_secret, bot_token...), so a
 // setting added later is covered as long as it is named like one. `also` adds names that
 // are only secret in one store (a webhook address is a password in disguise).
-const SECRET_NAME = /(^|_)(pass|passwd|password|passphrase|secret|token|hash|salt|credential|credentials|bearer|api_?key|(private|signing|hmac|shared|client|access|control)_key|key_pem|recovery_codes)$/;
+const SECRET_NAME = /(^|_)(pass|passwd|password|passphrase|secret|token|hash|salt|credential|credentials|bearer|api_?key|(private|signing|hmac|shared|client|access|control|secret)_key|key_pem|recovery_codes)$/;
 const PRIVATE_KEY = /-----BEGIN [A-Z ]*PRIVATE KEY-----/;
 const LOGIN_IN_URL = /(\b[a-z][a-z0-9+.-]*:\/\/)[^/\s@"']+@/gi; // https://user:password@host
 

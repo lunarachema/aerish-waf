@@ -1,7 +1,7 @@
 package main
 
 // One place where a finished request is reported to every sink: security log and
-// ClickHouse (events.go), timing (latency.go), totals (stats.go).
+// ClickHouse (events.go), totals (stats.go).
 
 import (
 	"bufio"
@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/http"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -18,7 +17,7 @@ import (
 // layer reads it, to count bytes, the status and the time spent waiting for the visitor.
 // Every wrapper above it must implement Unwrap for http.ResponseController.
 func (e *engine) track(w http.ResponseWriter, r *http.Request, q *reqInfo) http.ResponseWriter {
-	t := &tracked{ResponseWriter: w}
+	t := &tracked{ResponseWriter: w, q: q}
 	q.tracked = t
 	if r.Body != nil && r.Body != http.NoBody {
 		t.body = trackedBody{ReadCloser: r.Body, t: t}
@@ -34,6 +33,7 @@ func (e *engine) track(w http.ResponseWriter, r *http.Request, q *reqInfo) http.
 // Bytes are bodies only: no headers, no TLS, and nothing after a WebSocket upgrade.
 type tracked struct {
 	http.ResponseWriter
+	q        *reqInfo
 	body     trackedBody
 	status   int
 	started  time.Time // when the answer started
@@ -111,6 +111,10 @@ func (t *tracked) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	if err == nil {
 		t.begin(http.StatusSwitchingProtocols)
 		t.stream, t.hijacked = true, true
+		if u, ok := conn.(*upgradedConn); ok && t.q != nil {
+			t.q.leavePlace()
+			t.q.conns.upgraded(u.Conn, t.q.holder)
+		}
 	}
 	return conn, rw, err
 }
@@ -180,47 +184,32 @@ func (e *engine) finish(r *http.Request, q *reqInfo, ev wafEvent, upstreamMs int
 	}
 	e.events.stats.add(domain, &o)
 	e.events.emit(ev)
-	e.latency.emit(&ev)
 }
 
 // measuredMs is at least 1, because 0 in the database means "not measured".
 func measuredMs(d time.Duration) uint32 { return uint32(max(1, roundMs(d))) }
 
-// finishUnknownHost counts a request whose name belongs to no site. It is no event: the
-// internet is full of scanners that ask an address without knowing a name.
-func (e *engine) finishUnknownHost(q *reqInfo) {
+// finishWithoutSite counts a request that no site answers. domain is the site whose settings
+// do not work, or "" when the name belongs to none. It is no event: the internet is full of
+// scanners that ask an address without knowing a name.
+func (e *engine) finishWithoutSite(q *reqInfo, domain string) {
 	latency, _, waf := q.tracked.measure(q.start)
 	o := outcome{action: "allowed", latency: latency, waf: waf}
 	if t := q.tracked; t != nil {
 		o.status, o.bytesIn, o.bytesOut = t.status, t.bytesIn.Load(), t.bytesOut
 	}
-	e.events.stats.add("", &o)
+	e.events.stats.add(domain, &o)
 }
 
-// sinks reports the state of the security log and of the ClickHouse pipeline (events and
-// latency rows together) for /status.
+// sinks reports the state of the security log and of the ClickHouse pipeline for /status.
 func (e *engine) sinks() (securityLog, clickhouse sinkStatus) {
 	clickhouse = e.events.rows.status()
-	timing := e.latency.rows.status()
-	clickhouse.Queued += timing.Queued
-	clickhouse.Dropped += timing.Dropped
-	for _, reason := range []string{timing.LastError, e.events.chError} {
-		if clickhouse.LastError == "" {
-			clickhouse.LastError = reason
-		}
+	if clickhouse.LastError == "" {
+		clickhouse.LastError = e.events.chError
 	}
 	return e.events.security.status(), clickhouse
 }
 
 // closeTelemetry writes what is still in memory. It takes at most chShutdownTime when
 // ClickHouse is away.
-func (e *engine) closeTelemetry() {
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		e.latency.close(chShutdownTime)
-	}()
-	e.events.close(chShutdownTime)
-	wg.Wait()
-}
+func (e *engine) closeTelemetry() { e.events.close(chShutdownTime) }

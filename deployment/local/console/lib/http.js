@@ -20,6 +20,7 @@ function sendJson(res, status, obj) {
     'Content-Type': 'application/json; charset=utf-8',
     'Content-Length': Buffer.byteLength(body),
     'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
   });
   res.end(body);
 }
@@ -39,6 +40,18 @@ function readBody(req, limit = BODY_LIMIT) {
     req.on('error', reject);
   });
 }
+// JSON may have a key "__proto__". Code that copies such a body key by key would change the
+// prototype of every object in this process.
+function hasProtoKey(v) {
+  const todo = [v];
+  while (todo.length) {
+    const o = todo.pop();
+    if (!o || typeof o !== 'object') continue;
+    if (Object.hasOwn(o, '__proto__')) return true;
+    for (const x of Object.values(o)) if (x && typeof x === 'object') todo.push(x);
+  }
+  return false;
+}
 // Body as a JSON object. An empty body is {}; anything that is not an object is a 400.
 async function readJson(req, limit) {
   const raw = await readBody(req, limit);
@@ -46,6 +59,8 @@ async function readJson(req, limit) {
   let v;
   try { v = JSON.parse(raw); } catch (_) { throw new HttpError(400, 'The request body is not valid JSON.', { code: 'bad_json' }); }
   if (!v || typeof v !== 'object' || Array.isArray(v)) throw new HttpError(400, 'The request body must be a JSON object.', { code: 'bad_json' });
+  // The name can only be there as it is or with escaped characters.
+  if (/__proto__|\\u00/.test(raw) && hasProtoKey(v)) throw new HttpError(400, 'A setting cannot be called __proto__.', { code: 'bad_name', field: '__proto__' });
   return v;
 }
 function sendHtml(res, status, html, headers) {

@@ -42,6 +42,7 @@ type ingressOptions struct {
 	regex          bool
 	rewrite        string
 	replacePrefix  *string
+	sticky         *engineSticky
 	allowIPs       []string
 	blockIPs       []string
 }
@@ -67,6 +68,8 @@ var harmless = map[string]bool{
 	// Every request is checked anew, on connections that are used again anyway.
 	"auth-cache-key": true, "auth-cache-duration": true, "auth-keepalive": true, "auth-keepalive-requests": true,
 	"auth-keepalive-timeout": true, "auth-keepalive-share-vars": true,
+	// A visitor keeps his pod while it is there, and with "off" he has none.
+	"affinity-mode": true, "session-cookie-path": true, "session-cookie-change-on-failure": true,
 }
 
 var groupSign = regexp.MustCompile(`\$(\d)`)
@@ -143,6 +146,8 @@ func readAnnotations(annotations map[string]string, warn warnFunc) ingressOption
 			default:
 				refusals = append(refusals, fmt.Sprintf("%s: the protocol %s is not supported", key, value))
 			}
+		case "affinity":
+			word([]string{"cookie", "off"}, func(v string) { o.sticky = &engineSticky{Mode: v} })
 		case "use-regex":
 			flag(func(v bool) { o.regex = v })
 		case "rewrite-target":
@@ -251,6 +256,8 @@ func readAnnotations(annotations map[string]string, warn warnFunc) ingressOption
 		default:
 			switch {
 			case harmless[name] || name == "enable-global-auth" && strings.EqualFold(value, "false"):
+			case strings.HasPrefix(name, "session-cookie-"):
+				warn("UnsupportedAnnotation", "%s has no effect. The cookie is always __aerish_srv, for the whole host and until the browser is closed.", key)
 			case hasAnyPrefix(name, closesSomething):
 				refusals = append(refusals, key+" is not supported")
 			default:

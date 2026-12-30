@@ -2,110 +2,11 @@
 // ./aerish with a stand-in for docker: which version the pages show, which images are used, and what
 // happens to commands whose program is not in the package.
 const assert = require('node:assert/strict');
-const { spawn, spawnSync } = require('node:child_process');
+const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
-const { after, before, test } = require('node:test');
-
-const SERVER = path.join(__dirname, '../../../server');
-let root; let n = 0;
-before(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), 'aerish-installer-')); });
-after(() => fs.rmSync(root, { recursive: true, force: true }));
-
-// Answers like docker does. BROKEN: the new version does not start, only "previous" does.
-const DOCKER = `#!/bin/sh
-echo "$*" >> "$LOG"
-COMPOSE_USED=docker-compose.yml; case "$*" in *" -f "*) COMPOSE_USED="$(printf '%s' "$*" | sed 's/.* -f \\([^ ]*previous[^ ]*\\).*/\\1/')" ;; esac
-case "$*" in
-  "info --format"*) echo 4000000000 ;;
-  "version --format {{.Server.Arch}}") echo amd64 ;;
-  "version --format"*) echo "\${DOCKER_VERSION:-29.2.1}" ;;
-  "compose version --short") echo "\${COMPOSE_VERSION:-2.40.3}" ;;
-  "buildx version") [ -z "$NO_BUILDX" ] && echo "github.com/docker/buildx v\${BUILDX_VERSION:-0.30.1} abc" ;;
-  *" config" | "compose config") echo "name: aerish" ;;
-  "network ls"*) echo aerish_edge ;;
-  "network inspect -f {{.EnableIPv6}}"*) cat "$LOG.net" 2>/dev/null || echo false ;;
-  "ps -aq --no-trunc --filter network=aerish_edge") echo waf1; echo app1; echo app2 ;;
-  *"ps -aq --no-trunc") echo waf1 ;;
-  "inspect -f {{.Name}} "*app1) echo "/toko toko,web," ;;
-  "inspect -f {{.Name}} "*app2) echo "/lama " ;;
-  *"config --images") [ -f .env ] || exit 1; echo "aerish/console:local" ;;
-  *"ps -q waf" | *"ps -aq waf") echo waf1 ;;
-  "inspect -f {{range"*) echo "AERISH_RULES_HASH=$(cat "$LOG.hash" 2>/dev/null)" ;;
-  *" config -q") ! grep -q RUSAK "$COMPOSE_USED" ;;
-  *" build") echo "attestations off: $BUILDX_NO_DEFAULT_ATTESTATIONS" >> "$LOG"; [ -z "$NO_BUILD" ] ;;
-  *" run --rm --no-deps -T waf --validate")
-    ! grep -qs RUSAK "$AERISH_RULES_PATH"/*.conf || { echo "FAIL  toko.example: rule RUSAK"; exit 1; }; echo "OK: 1 site(s) valid" ;;
-  "inspect -f {{.Config.Image}}"*) echo "aerish/coraza-waf:local" ;;
-  "inspect -f {{.Image}}"*) echo sha256:old ;;
-  "ps -a --filter label=com.docker.compose.project="*) cat "$LOG.elsewhere" 2>/dev/null ;;
-  "image ls --no-trunc"*) printf 'aerish/console:2.0.0 sha256:dulu1\\naerish/coraza-waf:2.0.0 sha256:dulu2\\nmysql:8 sha256:lain\\n' ;;
-  "load -i"*) echo "Loaded image: aerish/console:2.0.0"; echo "Loaded image: aerish/coraza-waf:2.0.0" ;;
-  "image inspect -f {{.Architecture}} aerish/coraza-waf:2.0.0") echo "\${ARCH:-amd64}" ;;
-  "image inspect -f {{.Architecture}}"*) echo amd64 ;;
-  "image inspect"*wa-bridge*) [ -n "$WA_IMAGE" ] ;;
-  "image inspect"*) [ -f "$LOG.hash" ] ;;
-  *" ps -a --format {{.Service}} {{.State}}"*) cat "$LOG.parts" 2>/dev/null || printf 'waf running healthy\\nconsole running healthy\\n' ;;
-  *" logs --no-log-prefix console") cat "$LOG.console" 2>/dev/null ;;
-  *" rm --stop --force") rm -f "$LOG.stopping" ;;
-  *" up -d"*)
-    # An old container that is still being stopped looks healthy and goes away a moment later.
-    [ ! -f "$LOG.stopping" ] || { echo "aerish-waf-1 Healthy"; echo down > "$LOG.site"; exit 0; }
-    echo up > "$LOG.site"
-    if [ -n "$HANG" ]; then echo down > "$LOG.site"; touch "$LOG.stopping"; exec sleep 30; fi
-    ! grep -qs RUSAK "$AERISH_RULES_PATH"/*.conf "$COMPOSE_USED" || exit 1
-    case "$*" in *ipv6.yml*) [ -z "$NO_IPV6" ] || exit 1; echo true > "$LOG.net" ;; *) echo false > "$LOG.net" ;; esac
-    [ -z "$BROKEN" ] || grep -q "^AERISH_VERSION='previous'" .env || exit 1
-    echo "$AERISH_RULES_HASH" > "$LOG.hash" ;;
-  *" exec -T console node -e "*)
-    [ -n "$REAL" ] || { echo "versi x, 0 situs"; exit 0; }
-    shift 5; cd "$REAL" && exec node "$@" ;;
-  *" exec "*) echo "versi x, 0 situs" ;;
-  run*" -tzf -") exec tar -tzf - ;;
-  run*before-restore*)
-    [ -n "$REAL" ] || exit 0
-    T="$(printf '%s\\n' "$@" | sed -n 's/^T=//p')"; for script; do :; done; export T
-    exec sh -c "$NO_SPACE$(printf '%s' "$script" | sed "s|cd /d;|cd $DATA;|")" ;;
-  run*tar*) # $LOG.vanishing: that many times a file goes away while it is read.
-    v="$(cat "$LOG.vanishing" 2>/dev/null || echo 0)"; [ "$v" -eq 0 ] || { echo $((v - 1)) > "$LOG.vanishing"; printf rusak; echo "tar: x.tmp: No such file or directory" >&2; exit 1; }
-    printf x | gzip ;;
-esac
-`;
-function setup({ whatsapp = true, version } = {}) {
-  const base = path.join(root, String(n += 1)); const dir = path.join(base, 'server'); const bin = path.join(base, 'bin');
-  fs.mkdirSync(dir, { recursive: true }); fs.mkdirSync(bin); fs.mkdirSync(path.join(base, 'local/waf'), { recursive: true });
-  for (const f of ['aerish', '.env.example', 'docker-compose.yml', 'docker-compose.ipv6.yml']) fs.copyFileSync(path.join(SERVER, f), path.join(dir, f));
-  if (whatsapp) { fs.mkdirSync(path.join(base, 'local/wa-bridge')); fs.writeFileSync(path.join(base, 'local/wa-bridge/Dockerfile'), 'FROM scratch\n'); }
-  fs.writeFileSync(path.join(base, 'local/waf/aerish.conf'), '# aturan 1\n');
-  fs.writeFileSync(path.join(bin, 'docker'), DOCKER, { mode: 0o755 });
-  const release = (v) => fs.writeFileSync(path.join(dir, 'VERSION'), v);
-  if (version !== undefined) release(version);
-  const log = path.join(base, 'docker.log'); fs.writeFileSync(log, '');
-  return {
-    dir, release,
-    rules: (text) => fs.writeFileSync(path.join(base, 'local/waf/aerish.conf'), text),
-    kept: (name, file = 'waf/aerish.conf') => fs.readFileSync(path.join(dir, 'backups/.program', name, file), 'utf8'),
-    append: (file, text) => fs.appendFileSync(path.join(dir, file), text),
-    run: (args, env) => spawnSync('bash', [path.join(dir, 'aerish'), ...args], { encoding: 'utf8', input: (env || {}).INPUT || '', env: { PATH: bin + ':' + process.env.PATH, HOME: base, LOG: log, ...env } }),
-    site: () => fs.readFileSync(log + '.site', 'utf8').trim(),
-    // Starts an upgrade and ends it with a signal while the new containers are being started.
-    async cutOff(signal, alone) {
-      const c = spawn('bash', [path.join(dir, 'aerish'), 'upgrade'], { detached: true, stdio: 'ignore', env: { PATH: bin + ':' + process.env.PATH, HOME: base, LOG: log, HANG: '1' } });
-      const gone = new Promise((done) => c.on('exit', done));
-      for (let i = 0; i < 400 && !fs.existsSync(log + '.stopping'); i += 1) await new Promise((done) => setTimeout(done, 50));
-      assert.ok(fs.existsSync(log + '.stopping'), 'the switch began');
-      process.kill(alone ? c.pid : -c.pid, signal);
-      if (alone) { await gone; try { process.kill(-c.pid, 'SIGKILL'); } catch (_) { /* all gone */ } } else await gone;
-    },
-    env: (k) => { const m = new RegExp('^' + k + "='?([^'\\n]*)'?$", 'm').exec(fs.readFileSync(path.join(dir, '.env'), 'utf8')); return m ? m[1] : undefined; },
-    calls: () => fs.readFileSync(log, 'utf8'),
-    // What docker answers from now on: the lines of "ps", the log of the Console.
-    answer: (what, text) => fs.writeFileSync(log + '.' + what, text),
-    file: (name, text) => { const f = path.join(base, name); fs.mkdirSync(path.dirname(f), { recursive: true }); if (text !== undefined) fs.writeFileSync(f, text); return f; },
-  };
-}
-const passed = (r) => assert.equal(r.status, 0, r.stdout + r.stderr);
+const { test } = require('node:test');
+const { SERVER, passed, setup } = require('./installer-stub');
 
 test('an installation built from source shows the version of the package', () => {
   const s = setup({ version: '1.2.0\n' });
@@ -206,9 +107,39 @@ test('broken rules of a new version: the old rules come back with the old progra
   passed(s.run(['start'])); passed(s.run(['restart'])); assert.equal(s.env('AERISH_VERSION'), 'previous');
   // Nothing but "upgrade" builds from the files of the version that failed.
   const builds = () => s.calls().split('\n').filter((l) => / build$/.test(l)).length; const n1 = builds();
-  passed(s.run(['enable', 'https', 'a@b.id'])); passed(s.run(['enable', 'traffic'])); passed(s.run(['install'])); assert.equal(builds(), n1); assert.equal(s.env('AERISH_VERSION'), 'previous');
+  passed(s.run(['enable', 'https', 'a@b.id'])); assert.equal(s.run(['enable', 'traffic']).status, 1); passed(s.run(['install'])); assert.equal(builds(), n1); assert.equal(s.env('AERISH_VERSION'), 'previous');
   s.rules('# aturan 2\n'); passed(s.run(['upgrade']));
   assert.equal(s.env('AERISH_VERSION'), 'local'); assert.match(s.kept('running'), /aturan 2/);
+});
+
+// Compose makes a new container only when a setting changes, not when a mounted file does. Without one
+// the traffic database would keep the tables and the limits of the old version until the next restart.
+test('new files of the traffic database: a new container', () => {
+  const s = setup({ version: '1.2.0' }); s.file('single-vm-edge/clickhouse/init.sql', '-- 1\n'); passed(s.run(['install'])); passed(s.run(['start']));
+  s.release('1.3.0'); s.file('single-vm-edge/clickhouse/init.sql', '-- 2\n'); passed(s.run(['upgrade']));
+  const seen = s.calls().split('\n').filter((l) => l.startsWith('clickhouse files ')).map((l) => l.slice(17));
+  assert.equal(seen.length, 3); assert.match(seen[0], /^\d+$/); assert.equal(seen[1], seen[0]); assert.notEqual(seen[2], seen[0]);
+  assert.match(fs.readFileSync(path.join(SERVER, 'docker-compose.yml'), 'utf8'), /ALWAYS_RUN_INITDB_SCRIPTS: "1"\n +AERISH_CLICKHOUSE_HASH: "\$\{AERISH_CLICKHOUSE_HASH:-\}"/);
+});
+
+// The Console of before kept the history of all sites in one file. The new one takes it apart and gives it
+// another name, so after a return the pages would show sites without a history.
+test('back on a version that keeps the history in one file: it finds that file again', () => {
+  const s = setup({ version: '1.2.0' }); passed(s.run(['install'])); s.release('1.3.0');
+  const data = path.join(s.dir, 'data/console'); const file = (name) => s.file('server/data/console/' + name); const there = (name) => fs.existsSync(file(name));
+  const old = path.dirname(s.file('lama/lib/x', '')); const env = { DATA: data, OLD_CONSOLE: path.dirname(old) };
+  s.file('server/data/console/site-revisions.json.migrated', '{"a":[1]}'); fs.chmodSync(file('site-revisions.json.migrated'), 0o600);
+  assert.equal(s.run(['upgrade'], { ...env, BROKEN: '1' }).status, 1); assert.equal(s.site(), 'up');
+  assert.equal(fs.readFileSync(file('site-revisions.json'), 'utf8'), '{"a":[1]}'); assert.equal(fs.statSync(file('site-revisions.json')).mode & 0o777, 0o600); assert.ok(there('site-revisions.json.migrated'));
+  assert.match(s.calls(), /^history previous\n(?:(?!^run).*\n)*?.* up -d/m, 'before the old Console starts');
+  // What it wrote since then stays.
+  s.file('server/data/console/site-revisions.json', '{"a":[1,2]}'); passed(s.run(['start'], env)); assert.equal(fs.readFileSync(file('site-revisions.json'), 'utf8'), '{"a":[1,2]}');
+  // Also when the upgrade was killed, and never for a Console that has the new files.
+  fs.rmSync(file('site-revisions.json')); s.file('lama/lib/revisions.js', ''); passed(s.run(['start'], env)); assert.ok(!there('site-revisions.json'));
+  fs.rmSync(path.join(old, 'revisions.js')); passed(s.run(['start'], env)); assert.ok(there('site-revisions.json'));
+  // The new version merges the file itself. That it could not be given back is said and stops nothing.
+  fs.rmSync(file('site-revisions.json')); const r = s.run(['start'], { HISTORY_FAILS: '1' }); passed(r); assert.match(r.stderr, /Riwayat perubahan situs belum tampil/);
+  const n0 = s.calls().length; passed(s.run(['upgrade'], env)); assert.ok(!there('site-revisions.json')); assert.doesNotMatch(s.calls().slice(n0), /^history/m);
 });
 
 test('what the new engine refuses never replaces the old one', () => {
@@ -268,6 +199,45 @@ test('an upgrade right after one that was cut off does not call the new images "
   const tags = () => s.calls().split('\n').filter((l) => l.startsWith('tag ')).length; const before = tags();
   assert.equal(s.run(['upgrade'], { BROKEN: '1' }).status, 1); assert.equal(tags(), before); assert.equal(s.env('AERISH_RELEASE'), '1.2.0'); assert.equal(s.site(), 'up');
   passed(s.run(['upgrade'])); assert.equal(s.env('AERISH_VERSION'), 'local'); assert.equal(s.env('AERISH_RELEASE'), '1.3.0'); assert.ok(!fs.existsSync(path.join(s.dir, 'backups/.program/upgrade')));
+});
+
+test('two versions stay on the disk, and the same version once more keeps the way back', () => {
+  const s = setup(); const tags = () => Object.fromEntries(s.has('tags').trim().split('\n').map((l) => l.split(' '))); const at = (v) => { s.rules('# aturan ' + v + '\n'); return { SOURCE: v }; };
+  passed(s.run(['install'], at('satu'))); passed(s.run(['upgrade'], at('dua')));
+  // Under the number of a version: what this installation brought itself (noted), what somebody else has made or named, and what no longer is what it was.
+  const others = { 'aerish/coraza-waf:built-here': 'sha256:lain', 'aerish/console:built-here': 'sha256:lain', 'mysql:0.9.0': 'sha256:lain', 'other/console:0.9.0': 'sha256:lain', 'aerish/coraza-waf:simpanan': 'sha256:satu', 'aerish/console:0.8.0': 'sha256:satu-c', 'aerish/coraza-waf:0.8.0': 'sha256:satu', 'aerish/wa-bridge:0.9.0': 'sha256:dibuat-lagi' };
+  const first = { 'aerish/coraza-waf:0.9.0': 'sha256:satu', 'aerish/console:0.9.0': 'sha256:satu-c', 'aerish/dashboard:0.9.0': 'sha256:satu-d' };
+  s.answer('tags', s.has('tags') + Object.entries({ ...others, ...first }).map((x) => x.join(' ') + '\n').join(''));
+  s.append('backups/.program/images', Object.entries({ ...first, 'aerish/wa-bridge:0.9.0': 'sha256:asli' }).map((x) => x.join(' ') + '\n').join(''));
+  passed(s.run(['upgrade'], at('dua')));
+  assert.deepEqual(tags(), { 'aerish/coraza-waf:local': 'sha256:dua', 'aerish/coraza-waf:previous': 'sha256:satu', ...others, ...first });
+  assert.equal(s.kept('previous'), '# aturan satu\n'); assert.equal(s.kept('running'), '# aturan dua\n');
+  // Another installation that has a container of that version, running or not, keeps all of it.
+  s.answer('used', 'sha256:satu-c\n'); passed(s.run(['upgrade'], at('tiga'))); assert.deepEqual(tags(), { 'aerish/coraza-waf:local': 'sha256:tiga', 'aerish/coraza-waf:previous': 'sha256:dua', ...others, ...first });
+  s.answer('used', ''); passed(s.run(['upgrade'], at('tiga'))); assert.deepEqual(tags(), { 'aerish/coraza-waf:local': 'sha256:tiga', 'aerish/coraza-waf:previous': 'sha256:dua', ...others }); assert.equal(s.kept('previous'), '# aturan dua\n');
+  assert.deepEqual(s.kept('.', 'images').trim().split('\n'), ['aerish/coraza-waf:local sha256:tiga'], 'what is gone is no longer noted');
+  // The same program with other rules is another version.
+  s.rules('# aturan empat\n'); passed(s.run(['upgrade'], { SOURCE: 'tiga' })); assert.deepEqual([tags()['aerish/coraza-waf:previous'], s.kept('previous')], ['sha256:tiga', '# aturan tiga\n']);
+  assert.ok(!fs.existsSync(path.join(s.dir, 'backups/.program/older'))); assert.doesNotMatch(s.has('tags'), /older/);
+  // While the new version fails, the one that ran is what it goes back to.
+  assert.equal(s.run(['upgrade'], { SOURCE: 'tiga', BROKEN: '1' }).status, 1); assert.equal(tags()['aerish/coraza-waf:previous'], 'sha256:tiga'); assert.equal(s.kept('previous'), '# aturan empat\n');
+});
+
+test('Docker Hub is silent: the traffic charts stay off, the sites do not', () => {
+  const s = setup(); passed(s.run(['install']));
+  s.file('isi/console/sites.json', '[]'); assert.equal(spawnSync('tar', ['-czf', s.file('server/backups/a/data.tar.gz', ''), '-C', s.file('isi'), 'console']).status, 0);
+  s.file('server/backups/a/env', "COMPOSE_PROFILES='traffic'\nCLICKHOUSE_WAF_PASSWORD=" + 'w'.repeat(20) + '\nCLICKHOUSE_DASHBOARD_PASSWORD=' + 'd'.repeat(20) + '\nCONSOLE_SECRET=' + 'k'.repeat(40) + '\n');
+  let r = s.run(['restore', 'backups/a', '--yes'], { NO_HUB: '1' }); passed(r); assert.equal(s.site(), 'up'); assert.match(r.stderr, /traffic tetap mati[^\n]*\.\/aerish start[^\n]*\.\/aerish disable traffic/); assert.match(r.stdout, /Cadangan dipulihkan/);
+  const calls = s.calls().split('\n'); assert.ok(calls.findIndex((l) => l.startsWith('pull ')) < calls.findIndex((l) => l.endsWith('down --remove-orphans')), 'asked while the sites still run'); assert.equal(calls.filter((l) => l.startsWith('pull ')).length, 1, 'and only once');
+  passed(s.run(['start'], { NO_HUB: '1' })); passed(s.run(['upgrade'], { NO_HUB: '1' })); assert.equal(s.env('COMPOSE_PROFILES'), 'traffic', 'it is not forgotten');
+  r = s.run(['enable', 'traffic'], { NO_HUB: '1' }); assert.equal(r.status, 1); assert.doesNotMatch(r.stdout, /Menyala/); assert.equal(s.site(), 'up');
+  r = s.run(['start']); passed(r); assert.equal(r.stderr, ''); passed(s.run(['enable', 'traffic']));
+});
+
+test('no new part while the version from before is in use', () => {
+  const s = setup({ version: '1.2.0' }); passed(s.run(['install'])); s.release('1.3.0'); assert.equal(s.run(['upgrade'], { BROKEN: '1' }).status, 1);
+  for (const part of ['traffic', 'whatsapp', 'metrics', 'ipv6']) { const r = s.run(['enable', part]); assert.equal(r.status, 1, part); assert.match(r.stderr, /versi sebelumnya sedang dipakai/, part); }
+  assert.ok(!s.env('COMPOSE_PROFILES')); assert.ok(!s.env('CLICKHOUSE_WAF_PASSWORD'));
 });
 
 test('IPv6: the network is made anew, and applications in it come back under their names', () => {
@@ -343,6 +313,9 @@ test('status tells about a part that stands still and about attacks that are no 
   r = status({ ...good, security_log: { enabled: true, queued: 9, dropped: 3, last_error: 'no space left on device' } });
   assert.equal(r.code, 1); assert.match(r.text, /CATATAN KEAMANAN TIDAK BISA DITULIS: no space left on device/);
   r = status({ ...good, config: { sites: 1, site_errors: [{ domain: 'a.test' }] } }); assert.equal(r.code, 1); assert.match(r.text, /1 situs bermasalah/);
+  // An emergency setting is no trouble of the program, but nobody is protected.
+  r = status({ ...good, config: { ...good.config, engine_override: 'DetectionOnly' } }); assert.equal(r.code, 1); assert.match(r.text, /2 situs, TIDAK ADA SITUS YANG MEMBLOKIR SERANGAN: ENGINE_OVERRIDE=DetectionOnly$/m);
+  assert.equal(status({ ...good, config: { ...good.config, engine_override: 'On' } }).code, 0); passed(s.run(['upgrade'], engine({ ...good, config: { ...good.config, engine_override: 'Off' } })));
   // An upgrade is not undone because of a full disk: the old version could not write either.
   passed(s.run(['upgrade'], engine({ ...good, security_log: { last_error: 'no space left on device' } })));
 
@@ -390,10 +363,72 @@ test('restore: a backup that cannot be used changes nothing', () => {
   const kept = fs.readdirSync(data).find((f) => f.startsWith('before-restore')); assert.equal(fs.readFileSync(path.join(data, kept, 'console/sites.json'), 'utf8'), '["sekarang"]');
 });
 
+test('restore on another server: its own addresses stay, and what the backup says is told', () => {
+  const s = setup(); passed(s.run(['install'])); s.append('.env', 'CONSOLE_PORT=4001\nWAF_PUBLIC_IP=203.0.113.20\n');
+  s.file('isi/console/sites.json', '[]'); const backup = (env) => {
+    assert.equal(spawnSync('tar', ['-czf', s.file('server/backups/lama/data.tar.gz', ''), '-C', s.file('isi'), 'console']).status, 0);
+    s.file('server/backups/lama/env', "CONSOLE_USER='dari-cadangan'\nCONSOLE_SECRET=" + 'k'.repeat(40) + '\n' + env);
+  };
+  const values = () => ['CONSOLE_BIND', 'WAF_BIND', 'WAF_PUBLIC_IP', 'WAF_HTTP_PORT', 'CONSOLE_PORT', 'CONSOLE_USER'].map(s.env);
+  backup('CONSOLE_BIND=10.8.0.1\nWAF_BIND=203.0.113.9\nWAF_PUBLIC_IP=203.0.113.9\nWAF_HTTP_PORT=8080\nCONSOLE_PORT=4000\n'); s.answer('ports', '4000\n');
+  let r = s.run(['restore', 'backups/lama', '--yes']); passed(r);
+  // A free port comes back. One that another program has here would keep everything from starting, like an address of another server.
+  assert.deepEqual(values(), ['127.0.0.1', '', '203.0.113.20', '8080', '4001', 'dari-cadangan']);
+  for (const line of ['CONSOLE_BIND tetap 127.0.0.1. Di cadangan: 10.8.0.1', 'WAF_BIND tetap kosong. Di cadangan: 203.0.113.9', 'WAF_PUBLIC_IP tetap 203.0.113.20. Di cadangan: 203.0.113.9', 'CONSOLE_PORT tetap 4001. Di cadangan: 4000']) assert.ok(r.stdout.includes(line + '\n'), line + r.stdout);
+  assert.match(r.stdout, /Cadangan dipulihkan[^]*Tulis di \.env, lalu \.\/aerish start\.\n {2}WAF_BIND tetap/); assert.doesNotMatch(r.stdout, /WAF_HTTP_PORT/);
+  // The same server: nothing to tell.
+  backup('CONSOLE_BIND=127.0.0.1\nWAF_PUBLIC_IP=203.0.113.20\nWAF_HTTP_PORT=8080\nCONSOLE_PORT=4001\n'); r = s.run(['restore', 'backups/lama', '--yes']); passed(r); assert.doesNotMatch(r.stdout, /tetap/);
+});
+
+test('status names the newest backup, whatever it is called', () => {
+  const s = setup(); passed(s.run(['install'])); const last = () => /^Cadangan *: (.*)$/m.exec(s.run(['status']).stdout)[1];
+  assert.match(last(), /belum ada/);
+  for (const [name, day] of [['malam', 3], ['20261201-020000', 1], ['20261202-020000', 2]]) { passed(s.run(['backup', name])); fs.utimesSync(s.file('server/backups/' + name + '/data.tar.gz'), day * 86400, day * 86400); }
+  assert.equal(last(), 'backups/malam');
+  passed(s.run(['backup'])); assert.match(last(), /^backups\/\d{8}-\d{6}$/);
+  // "malam" is written again: the folder itself does not change with that.
+  fs.utimesSync(s.file('server/backups/malam/data.tar.gz'), new Date(Date.now() + 5000), new Date(Date.now() + 5000)); assert.equal(last(), 'backups/malam');
+});
+
 test('trouble with .env and Docker is told in plain words', () => {
   const s = setup(); passed(s.run(['install']));
   s.append('.env', 'DATA_DIR=./data\r\n'); passed(s.run(['backup'])); assert.ok(!fs.existsSync(path.join(s.dir, 'data\r')));
   const t = setup(); assert.match(t.run(['install'], { COMPOSE_VERSION: '5.0.0', BUILDX_VERSION: '0.12.1' }).stderr, /Buildx 0\.17/); passed(t.run(['install'], { COMPOSE_VERSION: '2.26.1', BUILDX_VERSION: '0.12.1' }));
   const u = setup(); assert.match(u.run(['install'], { NO_BUILD: '1' }).stderr, /tidak bisa dibuat/);
   if (process.getuid && process.getuid() !== 0) { fs.chmodSync(path.join(s.dir, '.env'), 0); assert.match(s.run(['status']).stderr, /tidak boleh membaca/); assert.equal(s.run(['help']).status, 0); fs.chmodSync(path.join(s.dir, '.env'), 0o600); }
+});
+
+test('metrics: a port on 127.0.0.1 that survives start and upgrade, and goes away again', () => {
+  const yaml = fs.readFileSync(path.join(SERVER, 'docker-compose.metrics.yml'), 'utf8').replace(/#.*/g, '').replace(/\n+/g, '\n');
+  assert.equal(yaml, '\nservices:\n  waf:\n    ports:\n      - "127.0.0.1:${METRICS_PORT:-18081}:18081"\n', 'the address is no setting');
+  assert.ok(!/18081:|:18081"/.test(fs.readFileSync(path.join(SERVER, 'docker-compose.yml'), 'utf8')), 'closed without being asked');
+
+  const s = setup({ version: '1.2.0' }); passed(s.run(['install'])); assert.doesNotMatch(s.calls(), /metrics\.yml/); assert.doesNotMatch(s.run(['status']).stdout, /Metrik/);
+  const free = { PATH: s.file('bin') + ':' + process.env.PATH }; const quiet = '#!/bin/sh\n'; for (const f of ['ss', 'lsof']) { s.file('bin/' + f, quiet); fs.chmodSync(s.file('bin/' + f), 0o755); }
+  let r = s.run(['enable', 'metrics'], free); passed(r); assert.equal(s.env('AERISH_METRICS'), 'true');
+  assert.match(r.stdout, /http:\/\/127\.0\.0\.1:18081\/metrics[^]*targets: \["127\.0\.0\.1:18081"\][^]*Jangan membukanya ke jaringan lain/);
+  assert.match(s.calls(), /^compose .*-f \.\/docker-compose\.yml -f \.\/docker-compose\.metrics\.yml up -d/m);
+  const last = () => s.calls().split('\n').filter((l) => / up -d/.test(l)).pop();
+  for (const args of [['start'], ['restart'], ['install'], ['enable', 'traffic'], ['enable', 'metrics']]) { passed(s.run(args)); assert.match(last(), /metrics\.yml/, args.join(' ')); }
+  s.answer('parts', 'clickhouse running healthy\nconsole running healthy\ndashboard running healthy\nwaf running healthy\n');
+  r = s.run(['status']); passed(r); assert.match(r.stdout, /^Metrik {4}: http:\/\/127\.0\.0\.1:18081\/metrics$/m);
+  passed(s.run(['enable', 'ipv6'])); assert.match(last(), /ipv6\.yml -f \.\/docker-compose\.metrics\.yml/);
+  s.release('1.3.0'); passed(s.run(['upgrade'])); assert.match(last(), /metrics\.yml/);
+  s.release('1.4.0'); assert.equal(s.run(['upgrade'], { BROKEN: '1' }).status, 1); assert.match(last(), /previous\/docker-compose\.metrics\.yml/, 'the version before keeps it');
+  r = s.run(['enable', 'metrics']); assert.equal(r.status, 1); assert.match(r.stderr, /aerish upgrade dulu/); passed(s.run(['upgrade']));
+  // Containers that somebody started without this command do not have the port.
+  fs.rmSync(s.file('docker.log.metrics')); r = s.run(['status']); assert.equal(r.status, 1); assert.match(r.stderr, /Metrik diminta di \.env/);
+  passed(s.run(['disable', 'metrics'])); assert.equal(s.env('AERISH_METRICS'), 'false'); assert.doesNotMatch(last(), /metrics\.yml/); passed(s.run(['status']));
+});
+
+test('metrics that cannot be opened leave everything as it was', () => {
+  const s = setup({ version: '1.2.0' }); passed(s.run(['install'])); const lsof = s.file('bin/lsof', '#!/bin/sh\necho LISTEN\n'); fs.chmodSync(lsof, 0o755); fs.copyFileSync(lsof, s.file('bin/ss'));
+  let n0 = s.calls().length; let r = s.run(['enable', 'metrics']); assert.equal(r.status, 1); assert.match(r.stderr, /port 18081 sudah dipakai/); assert.doesNotMatch(s.calls().slice(n0), / up -d/); assert.notEqual(s.env('AERISH_METRICS'), 'true');
+  for (const f of ['ss', 'lsof']) fs.writeFileSync(s.file('bin/' + f), '#!/bin/sh\n');
+  // Docker refuses, or opens it somewhere else because of a file of the owner.
+  for (const env of [{ NO_METRICS: '1' }, { METRICS_AT: '0.0.0.0' }]) {
+    r = s.run(['enable', 'metrics'], env); assert.equal(r.status, 1); assert.match(r.stderr, /Pengaturan sebelumnya dipakai lagi/); assert.notEqual(s.env('AERISH_METRICS'), 'true'); assert.equal(s.site(), 'up'); assert.doesNotMatch(s.calls().split('\n').filter((l) => / up -d/.test(l)).pop(), /metrics/);
+  }
+  for (const port of ['0.0.0.0:18081', '70000', '0', 'x']) { s.append('.env', 'METRICS_PORT=' + port + '\n'); n0 = s.calls().length; r = s.run(['enable', 'metrics']); assert.equal(r.status, 1, port); assert.match(r.stderr, /METRICS_PORT/); assert.doesNotMatch(s.calls().slice(n0), / up -d/); }
+  s.append('.env', 'METRICS_PORT=19090\n'); r = s.run(['enable', 'metrics'], { DOCKER_VERSION: '26.1.5' }); passed(r); assert.match(r.stdout, /127\.0\.0\.1:19090\/metrics/); assert.match(r.stderr, /Docker 26\.1\.5: komputer di jaringan lokal/);
 });

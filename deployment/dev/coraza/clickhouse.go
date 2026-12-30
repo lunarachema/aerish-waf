@@ -1,12 +1,15 @@
 package main
 
 // Shipping rows to ClickHouse without ever delaying a request: add() puts a row in
-// memory, one goroutine inserts batches. While the database is away the batch is tried
+// memory, one goroutine inserts batches. Ordinary traffic waits up to 5 seconds for others,
+// because ClickHouse has five times the work with small inserts; an attack waits a second at
+// most, so that people see it at once. While the database is away the batch is tried
 // again with growing pauses and rows collect up to a fixed amount of memory; then the
 // oldest rows go first, ordinary traffic before attacks, and every lost row is counted.
 //
-// Delivery is "at least once": when the connection breaks after ClickHouse stored a
-// batch but before it answered, the batch is sent again. request_id tells such rows apart.
+// When the connection breaks after ClickHouse stored a batch but before it answered, the batch
+// is sent again. Its token tells ClickHouse that it has these rows already; tables of older
+// installations do not remember tokens, there request_id tells such rows apart.
 
 import (
 	"bytes"
@@ -25,8 +28,11 @@ import (
 )
 
 const (
-	chBatchRows    = 1000
-	chWakeRows     = 200 // insert at once when this many rows wait
+	chBatchRows    = 10000
+	chBatchBytes   = 4 << 20 // the rows of a flood of long addresses are ten times the usual size
+	chWakeRows     = 5000    // insert at once when this many rows wait
+	chInterval     = 5 * time.Second
+	chAttackWait   = time.Second // between two inserts because of an attack
 	chRefusedTries = 3
 	chShutdownTime = 5 * time.Second
 )
@@ -87,6 +93,7 @@ type chSink struct {
 	client     *http.Client
 	maxBytes   int
 	interval   time.Duration // longest time a row waits for others
+	attackWait time.Duration // the same for an attack
 	firstPause time.Duration // after the first failure; doubles up to maxPause
 	maxPause   time.Duration
 
@@ -119,11 +126,13 @@ func newCHSink(target *chTarget, table string, maxBytes int) *chSink {
 		"query": {"INSERT INTO " + target.db + "." + table + " FORMAT JSONEachRow"},
 		// Tables of older installations lack columns that this version may send.
 		"input_format_skip_unknown_fields": {"1"},
+		// So that a token also counts for the table behind the landing table.
+		"deduplicate_blocks_in_dependent_materialized_views": {"1"},
 	}.Encode()
 	s := &chSink{
 		table: table, insertURL: u.String(), user: target.user, pass: target.pass,
 		client: &http.Client{Timeout: 10 * time.Second}, maxBytes: maxBytes,
-		interval: 2 * time.Second, firstPause: time.Second, maxPause: 30 * time.Second,
+		interval: chInterval, attackWait: chAttackWait, firstPause: time.Second, maxPause: 30 * time.Second,
 		wake: make(chan struct{}, 1), stop: make(chan struct{}), done: make(chan struct{}),
 	}
 	s.life, s.kill = context.WithCancel(context.Background())
@@ -146,14 +155,20 @@ func (s *chSink) add(row []byte, attack bool) {
 	for s.bytes > s.maxBytes {
 		s.dropOldest()
 	}
-	full := s.attacks.len()+s.ordinary.len() >= chWakeRows
+	now := attack || s.plenty()
 	s.mu.Unlock()
-	if full {
+	if now {
 		select {
 		case s.wake <- struct{}{}:
 		default:
 		}
 	}
+}
+
+// plenty says that an insert is worth it, or that a small CLICKHOUSE_BUFFER_MB is half full:
+// waiting for more would lose rows although the database is there. It needs mu.
+func (s *chSink) plenty() bool {
+	return s.attacks.len()+s.ordinary.len() >= chWakeRows || s.bytes >= min(chBatchBytes, s.maxBytes/2)
 }
 
 func (s *chSink) dropOldest() {
@@ -169,7 +184,7 @@ func (s *chSink) take() [][]byte {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var batch [][]byte
-	for len(batch) < chBatchRows {
+	for size := 0; len(batch) < chBatchRows && size < chBatchBytes; {
 		lane := &s.attacks
 		if lane.len() == 0 {
 			lane = &s.ordinary
@@ -179,6 +194,7 @@ func (s *chSink) take() [][]byte {
 		}
 		row := lane.popRow()
 		s.bytes -= len(row)
+		size += len(row)
 		batch = append(batch, row)
 	}
 	s.inFlight = len(batch)
@@ -196,36 +212,59 @@ func (s *chSink) ship() {
 	defer close(s.done)
 	ticker := time.NewTicker(s.interval)
 	defer ticker.Stop()
+	var last time.Time // insert
 	for stopping := false; !stopping; {
 		select {
 		case <-s.stop:
 			stopping = true
 		case <-ticker.C:
 		case <-s.wake:
+			stopping = s.gather(last)
 		}
 		// Rows that arrive during an insert wait for the next round unless there are many:
 		// ClickHouse suffers from a stream of tiny inserts.
 		for batch := s.take(); len(batch) > 0; batch = s.take() {
 			s.deliver(batch)
-			if !stopping && s.waiting() < chWakeRows {
+			last = time.Now()
+			ticker.Reset(s.interval)
+			if !stopping && !s.enough() {
 				break
 			}
 		}
 	}
 }
 
-func (s *chSink) waiting() int {
+// gather waits for others that belong into the same insert, because an attack seldom comes
+// alone. It returns true when the engine stops.
+func (s *chSink) gather(last time.Time) bool {
+	timer := time.NewTimer(s.attackWait - time.Since(last))
+	defer timer.Stop()
+	for !s.enough() {
+		select {
+		case <-timer.C:
+			return false
+		case <-s.wake:
+		case <-s.stop:
+			return true
+		}
+	}
+	return false
+}
+
+func (s *chSink) enough() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.attacks.len() + s.ordinary.len()
+	return s.plenty()
 }
 
 // deliver tries until the batch is stored, refused for good, or time is up at shutdown.
 func (s *chSink) deliver(batch [][]byte) {
 	body := bytes.Join(batch, nil)
+	clear(batch) // the copy is enough
+	token := newRequestID()
 	pause := s.firstPause
 	for try := 1; ; try++ {
-		refused, err := s.insert(body)
+		refused, err := s.insert(body, token)
 		if err == nil {
 			s.settle(len(batch), 0, "")
 			return
@@ -289,8 +328,9 @@ func (s *chSink) noteFailure(err error) {
 	}
 }
 
-func (s *chSink) insert(body []byte) (refused bool, err error) {
-	req, err := http.NewRequestWithContext(s.life, http.MethodPost, s.insertURL, bytes.NewReader(body))
+// insert sends a batch. token is the same for each try of it.
+func (s *chSink) insert(body []byte, token string) (refused bool, err error) {
+	req, err := http.NewRequestWithContext(s.life, http.MethodPost, s.insertURL+"&insert_deduplication_token="+token, bytes.NewReader(body))
 	if err != nil {
 		return true, errors.New("the ClickHouse address cannot be used")
 	}

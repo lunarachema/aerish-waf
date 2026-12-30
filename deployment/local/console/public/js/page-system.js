@@ -1,19 +1,22 @@
 // System: health of the parts, then the settings that belong to the whole installation.
 import { $, api, badge, busy, can, card, confirmDialog, fill, fmtBytes, fmtDate, fmtDateTime, fmtNum, h, icon, kv, lang, notice, t, tabbed, table, timeEl, toast, toggle, tServer, tx, titled } from './ui.js';
 import { check, field, input, number, select, setting, showErrors, textarea } from './forms.js';
+import { settingHref, settingName } from './setting-place.js';
 
 const admin = can('admin');
 // What each check says when all is well, and when it is not.
 const CHECKS = {
   engine: [tx('The WAF answers'), tx('The WAF does not answer')], sync: [tx('The WAF uses the latest settings'), tx('The WAF still uses older settings')], log: [tx('Events are being recorded'), tx('Events are not being recorded')],
-  disk: [tx('Enough disk space'), tx('Little disk space left')], time: [tx('The clock is right'), tx('The clock is wrong')], backup: [tx('A recent backup exists'), tx('No recent backup')], feeds: [tx('The attacker lists are up to date'), tx('The attacker lists are old')],
+  disk: [tx('Enough disk space'), tx('Little disk space left')], time: [tx('The clock is right'), tx('The clock is wrong')], backup: [tx('A recent backup exists'), tx('No recent backup')], backup_target: [tx('Copies outside this server work'), tx('Copies outside this server need attention')], feeds: [tx('The attacker lists are up to date'), tx('The attacker lists are old')],
   geo: [tx('Country data is loaded'), tx('Country data is missing')], alerts: [tx('Somebody is told about problems'), tx('Nobody is told about problems')], certificates: [tx('Certificates are valid'), tx('A certificate needs attention')], acme: [tx('Automatic certificates work'), tx('Automatic certificates do not work')],
   clickhouse: [tx('The traffic database answers'), tx('The traffic database does not answer')], cert_keys: [tx('Private keys are protected'), tx('Private keys are readable for others')], secrets: [tx('Own secrets instead of the defaults'), tx('Default secrets are still in use')],
 };
 Object.assign(CHECKS, { settings: CHECKS.sync, events: CHECKS.log, countries: CHECKS.geo,
   log_writing: [tx('Events are being written'), tx('Events are being lost')], event_database: [tx('The event database receives events'), tx('The event database receives no events')],
+  settings_warnings: [tx('All settings work as written'), tx('Some settings do not work as written')], virtual_patches: [tx('Virtual patches are in use'), tx('The virtual patches need attention')],
   public_address: [tx('The public address is known'), tx('The public address is not known')], license: [tx('The licence is valid'), tx('The licence needs attention')] });
 CHECKS.certificates = CHECKS.acme;
+CHECKS.engine_override = [tx('Every site keeps its own mode'), tx('An emergency setting is in use')];
 const LISTS = { threat: tx('known attackers'), tor: 'Tor', datacenter: tx('data centres and VPN') };
 // Times and names inside a sentence, as people read them.
 function sentence(c) {
@@ -22,14 +25,27 @@ function sentence(c) {
   if (p.lists) p.lists = String(p.lists).split(', ').map((x) => (LISTS[x] ? t(LISTS[x]) : x)).join(', ');
   return c.key ? tServer({ key: c.key, params: p, message: c.detail }) : tServer(c.detail);
 }
-const checkName = (c) => { const x = CHECKS[c.id]; return !x ? c.id : c.state === 'off' && c.id === 'certificates' ? t('Automatic certificates are off') : t(x[c.state === 'ok' ? 0 : 1]); };
+const checkName = (c) => { const x = CHECKS[c.id]; return !x ? c.id : c.state === 'off' && c.id === 'certificates' ? t('Automatic certificates are off') : c.state === 'off' && c.id === 'virtual_patches' ? t('No virtual patches') : c.state === 'warn' && c.id === 'engine' ? t('Some WAF servers do not answer') : t(x[c.state === 'ok' ? 0 : 1]); };
 const TONE = { ok: ['ok', 'check-circle'], warn: ['warn', 'warn'], warning: ['warn', 'warn'], fail: ['danger', 'alert'], error: ['danger', 'alert'], danger: ['danger', 'alert'], off: ['', 'info'], info: ['', 'info'], unknown: ['', 'info'] };
 
+// Settings that the WAF took but that do not do what somebody wrote, each with the way to its place.
+async function warnings(w) {
+  if (!w || !w.list.length) return null;
+  const rows = await Promise.all(w.list.map(async (x) => [x, x.site_id ? await settingHref(x.site_id, x.field) : x.ingress ? '/kubernetes' : '']));
+  const away = w.asked - w.answered; const more = w.total - w.list.length;
+  return card(t('Settings that do not work as written'), t('The WAF took these settings, but left out or changed a part of them. Visitors are served as described here.'), null,
+    away > 0 ? h('div.card-body', notice(t('{n} of {total} WAF servers do not answer. What they would say is missing here.', { n: away, total: w.asked }), 'warn')) : null,
+    h('ul.tasks', { style: 'margin-top:10px' }, rows.map(([x, href]) => h('li', h('span.mark.warn', icon('warn')), h('div', h('b.break', x.domain + (x.field ? ': ' + settingName(x.field) : '')), h('p.break', tServer(x.message)),
+      x.only_on.length ? h('p.small.muted.break', t('Only on: {list}', { list: x.only_on.join(', ') })) : null, /[.[]/.test(x.field) ? h('p.small.muted.mono.break', x.field) : null), href ? h('a.btn.btn-s', { href }, t('Open setting')) : null))),
+    more > 0 ? h('div.card-body', h('p.muted', t('And {n} more. They appear when the first ones are solved.', { n: fmtNum(more) }))) : null);
+}
+
 async function health(box) {
-  const s = await api('/api/system'); const list = s.checks || []; const bad = list.filter((c) => ['warn', 'warning', 'fail', 'error', 'danger'].includes(c.state)); const eng = s.engine || {}; const rep = eng.replicas || s.replicas || []; const st = s.storage || {};
+  const s = await api('/api/system'); const settings = await warnings(s.warnings); const list = s.checks || []; const bad = list.filter((c) => ['warn', 'warning', 'fail', 'error', 'danger'].includes(c.state)); const eng = s.engine || {}; const rep = eng.replicas || s.replicas || []; const st = s.storage || {};
   const again = h('button.btn.btn-s', { type: 'button', onclick: () => busy(again, () => health(box)) }, icon('refresh'), t('Check again'));
-  fill(box, h('section.posture', { class: bad.length ? (bad.some((c) => TONE[c.state][0] === 'danger') ? 'danger' : 'warn') : 'ok' }, h('div.mark', icon(bad.length ? 'alert' : 'check-circle', 'icon-l')), h('div.grow', h('h2', bad.length ? t('{n} things need attention', { n: bad.length }) : t('Everything is running')), h('p', bad.length ? t('Details are in the list below.') : t('All parts of the WAF answer and work together.'))), again),
+  fill(box, h('section.posture', { class: bad.length ? (bad.some((c) => TONE[c.state][0] === 'danger') ? 'danger' : 'warn') : 'ok' }, h('div.mark', icon(bad.length ? 'alert' : 'check-circle', 'icon-l')), h('div.grow', h('h2', bad.length === 1 ? t('One thing needs attention') : bad.length ? t('{n} things need attention', { n: bad.length }) : t('Everything is running')), h('p', bad.length ? t('Details are in the list below.') : t('All parts of the WAF answer and work together.'))), again),
     card(t('Checks'), null, null, h('ul.tasks', { style: 'margin-top:10px' }, list.map((c) => { const [tone, ic] = TONE[c.state] || TONE.unknown; return h('li', h('span.mark', { class: tone }, icon(ic)), tone === 'ok' ? h('div', titled('b', checkName(c), c.detail ? sentence(c) : '')) : h('div', h('b', checkName(c)), c.detail ? h('p', sentence(c)) : null)); }))),
+    settings,
     rep.length ? card(t('WAF servers'), null, null, h('div', { style: 'margin-top:12px' }, table([t('Name'), t('State'), t('Settings'), t('Running since')], rep.map((r) => [h('b.break', r.node || r.name || r.address || '-'), badge(r.state === 'down' || r.ok === false ? t('Does not answer') : t('Running'), r.state === 'down' || r.ok === false ? 'danger' : 'ok'), r.in_sync === false ? badge(t('Older version'), 'warn') : badge(t('Up to date'), 'ok'), r.started_at ? timeEl(r.started_at) : '-'])))) : null,
     card(t('About this installation'), null, null, h('div.card-body', kv([[t('Console version'), (s.versions || {}).console || s.version], [t('WAF version'), (s.versions || {}).engine || eng.version], [t('Attack rules (OWASP CRS)'), (s.versions || {}).rules], st.data ? [t('Settings and history'), fmtBytes(st.data.used)] : null, st.logs ? [t('Event log'), fmtBytes(st.logs.used) + (s.log_retention_days || st.logs.retention_days ? ', ' + t('kept for {n} days', { n: s.log_retention_days || st.logs.retention_days }) : '')] : null, st.data && st.data.free != null ? [t('Free disk space'), fmtBytes(st.data.free)] : null, s.time_zone ? [t('Time zone'), s.time_zone] : null]))));
 }

@@ -9,7 +9,13 @@ const RANGES = {
 };
 const pickRange = (raw) => (Object.prototype.hasOwnProperty.call(RANGES, raw) ? raw : '1h');
 const num = (v) => Number(v) || 0;
-const COUNTS = "count() AS requests, countIf(action = 'blocked') AS blocked, countIf(action = 'detected') AS detected";
+// CRS 950100: the application answered with an error, or not at all. The engine writes that down for
+// ordinary visitors too, and nobody attacked: such a request counts as one that was let through.
+const ERROR_PAGE = "rule_id = '950100'";
+const DETECTED = `(action = 'detected' AND NOT ${ERROR_PAGE})`;
+const ALLOWED = `(action = 'allowed' OR (action = 'detected' AND ${ERROR_PAGE}))`;
+const ATTACKS = `(action = 'blocked' OR ${DETECTED})`;
+const COUNTS = `count() AS requests, countIf(action = 'blocked') AS blocked, countIf(${DETECTED}) AS detected`;
 
 // The window starts at the beginning of a bucket, so the first column of the chart is
 // whole and the totals are exactly the sum of the columns.
@@ -51,6 +57,19 @@ function createStats({ query, db = 'aerish', now = Date.now, log = console.error
     return entry.value;
   }
 
+  // Response times are in the events. The nginx data plane has them in a table of its own, and
+  // so do engines before 0.1.0-rc.2 for the same requests: where events have no time, that one
+  // is asked as well. For each window the table that measured more requests counts.
+  async function times(both, cur, p) {
+    const sums = (name, when) => `countIf(${when}) AS ${name}measured, avgIf(request_time_ms, ${when}) AS ${name}avg`;
+    const now = `${cur} AND request_time_ms > 0`; const before = `NOT (${cur}) AND request_time_ms > 0`;
+    const from = (table) => query(`SELECT count() AS rows, ${sums('', now)}, ${sums('prev_', before)}, quantileIf(0.95)(request_time_ms, ${now}) AS p95, avgIf(waf_time_ms, ${now} AND waf_time_ms > 0) AS waf FROM ${table} WHERE ${both}`, p).then((rows) => rows[0] || {});
+    const a = await from(EVENTS); const found = num(a.measured) + num(a.prev_measured);
+    if (found && found === num(a.rows)) return [a];
+    const b = await from(LATENCY).catch((e) => { if (found) return {}; throw e; });
+    return [{ ...(num(b.measured) > num(a.measured) ? b : a), prev_avg: num(b.prev_measured) > num(a.prev_measured) ? b.prev_avg : a.prev_avg }];
+  }
+
   async function compute(range, hosts) {
     const w = windowOf(range, now());
     const p = { from: w.from, to: w.to, before: w.before, bucket: w.bucket };
@@ -59,24 +78,25 @@ function createStats({ query, db = 'aerish', now = Date.now, log = console.error
     const both = `event_time >= ${at('before')} AND event_time <= ${at('to')}${site}`;
     const cur = `event_time >= ${at('from')}`;
     const ask = {
-      totals: `SELECT ${['', "action = 'blocked'", "action = 'detected'", "action = 'challenged'", "action = 'allowed'"].map((c, i) => { const n = ['requests', 'blocked', 'detected', 'challenged', 'allowed'][i]; const and = c ? ' AND ' + c : ''; return `countIf(${cur}${and}) AS ${n}, countIf(NOT (${cur})${and}) AS prev_${n}`; }).join(', ')}, uniqIf(client_ip, ${cur}) AS addresses FROM ${EVENTS} WHERE ${both}`,
-      latency: `SELECT avgIf(request_time_ms, ${cur}) AS avg, avgIf(request_time_ms, NOT (${cur})) AS prev_avg, quantileIf(0.95)(request_time_ms, ${cur}) AS p95, avgIf(waf_time_ms, ${cur} AND waf_time_ms > 0) AS waf, countIf(${cur}) AS measured FROM ${LATENCY} WHERE ${both} AND request_time_ms > 0`,
+      totals: `SELECT ${['', "action = 'blocked'", DETECTED, "action = 'challenged'", ALLOWED].map((c, i) => { const n = ['requests', 'blocked', 'detected', 'challenged', 'allowed'][i]; const and = c ? ' AND ' + c : ''; return `countIf(${cur}${and}) AS ${n}, countIf(NOT (${cur})${and}) AS prev_${n}`; }).join(', ')}, uniqIf(client_ip, ${cur}) AS addresses FROM ${EVENTS} WHERE ${both}`,
       trend: `SELECT intDiv(toUnixTimestamp64Milli(event_time) - {from:Int64}, {bucket:UInt32} * 1000) AS i, ${COUNTS} FROM ${EVENTS} WHERE ${W} GROUP BY i ORDER BY i`,
-      threats: `SELECT threat, ${COUNTS} FROM ${EVENTS} WHERE ${W} AND action IN ('blocked', 'detected') GROUP BY threat ORDER BY requests DESC LIMIT 10`,
+      threats: `SELECT threat, ${COUNTS} FROM ${EVENTS} WHERE ${W} AND ${ATTACKS} GROUP BY threat ORDER BY requests DESC LIMIT 10`,
       clients: `SELECT client_ip AS ip, anyIf(client_country, client_country != '') AS cc, ${COUNTS} FROM ${EVENTS} WHERE ${W} GROUP BY client_ip ORDER BY blocked + detected DESC, requests DESC LIMIT 10`,
       visitors: `SELECT client_ip AS ip, anyIf(client_country, client_country != '') AS cc, ${COUNTS} FROM ${EVENTS} WHERE ${W} GROUP BY client_ip ORDER BY requests DESC LIMIT 10`,
       // rows without a country are looked up here, one address per /24 network
       places: `SELECT client_country AS cc, if(client_country = '', replaceRegexpOne(client_ip, '[.][0-9]+$', '.1'), '') AS ip, ${COUNTS} FROM ${EVENTS} WHERE ${W} GROUP BY cc, ip ORDER BY requests DESC LIMIT 20000`,
-      paths: `SELECT host AS site, path, ${COUNTS}, uniq(client_ip) AS ips, topKIf(1)(threat, threat NOT IN ('none', ''))[1] AS threat FROM ${EVENTS} WHERE ${W} AND action IN ('blocked', 'detected') GROUP BY site, path ORDER BY requests DESC LIMIT 10`,
-      busiest: `SELECT host AS site, path, ${COUNTS} FROM ${EVENTS} WHERE ${W} GROUP BY site, path ORDER BY requests DESC LIMIT 10`,
+      paths: `SELECT host AS site, path, ${COUNTS}, uniq(client_ip) AS ips, topKIf(1)(threat, threat NOT IN ('none', ''))[1] AS threat FROM ${EVENTS} WHERE ${W} AND ${ATTACKS} GROUP BY site, path ORDER BY requests DESC LIMIT 10`,
+      // Millions of paths with a number in them do not fit into memory as text: numbers stand
+      // for them until the ten are known.
+      busiest: `SELECT host AS site, path, ${COUNTS} FROM ${EVENTS} WHERE ${W} AND cityHash64(host, path) IN (SELECT cityHash64(host, path) AS id FROM ${EVENTS} WHERE ${W} GROUP BY id ORDER BY count() DESC LIMIT 10) GROUP BY site, path ORDER BY requests DESC LIMIT 10`,
       sites: `SELECT host AS site, ${COUNTS} FROM ${EVENTS} WHERE ${W} GROUP BY site ORDER BY requests DESC LIMIT 20`,
       answers: `SELECT method, status_code AS code, ${COUNTS} FROM ${EVENTS} WHERE ${W} GROUP BY method, code ORDER BY requests DESC LIMIT 200`,
       agents: `SELECT user_agent AS ua, ${COUNTS} FROM ${EVENTS} WHERE ${W} GROUP BY ua ORDER BY requests DESC LIMIT 300`,
       last: `SELECT count() AS n, toUnixTimestamp64Milli(max(event_time)) AS last FROM ${EVENTS} WHERE event_time > now() - INTERVAL 30 DAY${site}`,
     };
     // One failed question empties its own panel, not the page.
-    const got = {}; const failed = [];
-    await Promise.all(Object.entries(ask).map(async ([k, sql]) => { try { got[k] = await query(sql, p); } catch (e) { got[k] = []; failed.push(k); log('traffic data "' + k + '": ' + e.message); } }));
+    const got = {}; const failed = []; ask.latency = () => times(both, cur, p);
+    await Promise.all(Object.entries(ask).map(async ([k, sql]) => { try { got[k] = await (typeof sql === 'function' ? sql() : query(sql, p)); } catch (e) { got[k] = []; failed.push(k); log('traffic data "' + k + '": ' + e.message); } }));
     if (failed.length === Object.keys(ask).length) throw Object.assign(new Error('The traffic database does not answer.'), { code: 'no_database' });
 
     const t = got.totals[0] || {}; const l = got.latency[0] || {};
@@ -108,10 +128,10 @@ function createStats({ query, db = 'aerish', now = Date.now, log = console.error
     const w = windowOf(range, now()); const p = { from: w.from, limit };
     let where = `event_time >= ${at('from')}`;
     where += only(hosts, p);
-    if (action === 'attacks') where += " AND action IN ('blocked', 'detected')"; else if (action) { p.action = action; where += ' AND action = {action:String}'; }
+    if (action === 'attacks') where += ' AND ' + ATTACKS; else if (action) { p.action = action; where += ' AND action = {action:String}'; }
     if (q) { p.q = q; where += ' AND (' + ['path', 'client_ip', 'host', 'rule_id', 'request_id'].map((c) => `positionCaseInsensitive(${c}, {q:String}) > 0`).join(' OR ') + ')'; }
     const rows = await query(`SELECT toUnixTimestamp64Milli(event_time) AS ts, request_id, host, client_ip, client_country, method, path, threat, rule_id, severity, status_code, action, request_time_ms, user_agent FROM ${EVENTS} WHERE ${where} ORDER BY event_time DESC LIMIT {limit:UInt32}`, p);
-    return rows.map((r) => { const u = parseUA(r.user_agent); return { id: r.request_id, ts: new Date(num(r.ts)).toISOString(), host: r.host, ip: r.client_ip, country: country(r.client_ip, r.client_country), method: r.method, path: r.path, action: r.action, threat: r.threat || 'none', rule_id: r.rule_id, severity: r.severity, status: num(r.status_code), ms: num(r.request_time_ms) || null, client: [u.family, u.os].filter(Boolean).join(', '), client_kind: u.clientClass }; });
+    return rows.map((r) => { const u = parseUA(r.user_agent); return { id: r.request_id, ts: new Date(num(r.ts)).toISOString(), host: r.host, ip: r.client_ip, country: country(r.client_ip, r.client_country), method: r.method, path: r.path, action: r.action, threat: r.rule_id === '950100' ? 'app_error' : r.threat || 'none', rule_id: r.rule_id, severity: r.severity, status: num(r.status_code), ms: num(r.request_time_ms) || null, client: [u.family, u.os].filter(Boolean).join(', '), client_kind: u.clientClass }; });
   }
   return { stats, events };
 }

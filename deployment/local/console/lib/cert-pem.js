@@ -14,12 +14,12 @@ const os = require('os');
 const path = require('path');
 const tls = require('tls');
 const { HttpError } = require('./http');
+const { MAX_CHAIN, pemBlocks } = require('./pem');
 const { run } = require('./run');
 
 const DAY = 86400000;
-const PEM_CERT = /-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g;
 
-const parsePem = (text) => (String(text || '').match(PEM_CERT) || []).map((pem) => new crypto.X509Certificate(pem));
+const parsePem = (text) => pemBlocks(text).map((pem) => new crypto.X509Certificate(pem));
 const field = (dn, key) => { const m = String(dn || '').match(new RegExp('(?:^|\\n)' + key + '=([^\\n]+)')); return m ? m[1] : ''; };
 
 // DNS names a certificate is valid for. Browsers ignore the common name; it only counts
@@ -46,7 +46,7 @@ function trustedRoots() {
   roots = new Map();
   let extra = '';
   try { extra = fs.readFileSync(process.env.NODE_EXTRA_CA_CERTS, 'utf8'); } catch (_) { /* not set */ }
-  for (const pem of tls.rootCertificates.concat(extra.match(PEM_CERT) || [])) {
+  for (const pem of tls.rootCertificates.concat(pemBlocks(extra))) {
     try { const x = new crypto.X509Certificate(pem); roots.set(x.subject, (roots.get(x.subject) || []).concat(x)); } catch (_) { /* unusual root */ }
   }
   return roots;
@@ -112,8 +112,9 @@ function readKey(keyPem, passphrase) {
 // Returns the pair to install, normalised: the server certificate first, then its issuers.
 // Throws HttpError 400 with the field at fault.
 function readPair(certPem, keyPem, opts = {}) {
-  let certs;
-  try { certs = parsePem(String(certPem || '') + '\n' + String(opts.chainPem || '')); } catch (_) { bad('cert_pem', 'cert_damaged', 'This certificate cannot be read. Copy the whole text, including the first and the last line.'); }
+  let certs; const text = String(certPem || '') + '\n' + String(opts.chainPem || '');
+  if (pemBlocks(text, MAX_CHAIN).length > MAX_CHAIN) bad('cert_pem', 'too_many_certs', 'This text holds more than 100 certificates. Paste only the certificate of the site and those of its issuers.');
+  try { certs = parsePem(text); } catch (_) { bad('cert_pem', 'cert_damaged', 'This certificate cannot be read. Copy the whole text, including the first and the last line.'); }
   if (!certs.length) bad('cert_pem', 'cert_not_pem', 'This is not a certificate in PEM format. It starts with -----BEGIN CERTIFICATE-----.');
   const key = readKey(keyPem, opts.passphrase);
   const leaf = certs.find((c) => c.checkPrivateKey(key));
@@ -154,7 +155,7 @@ async function readPkcs12(data, passphrase) {
   if (!text) bad('pfx_base64', 'pfx_unreadable', 'This PFX file cannot be opened. Check the file and its password.');
   const key = text.match(/-----BEGIN ([A-Z ]*PRIVATE KEY)-----[\s\S]+?-----END \1-----/);
   if (!key) bad('pfx_base64', 'pfx_no_key', 'This PFX file contains no private key. Export it again, with the private key.');
-  return { certPem: (text.match(PEM_CERT) || []).join('\n'), keyPem: key[0] };
+  return { certPem: pemBlocks(text).join('\n'), keyPem: key[0] };
 }
 
 const SELF_SIGNED_ORG = 'Aerish WAF temporary certificate';

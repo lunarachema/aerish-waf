@@ -77,7 +77,7 @@ func (c *compiledPathRules) check(r *http.Request, clientIP net.IP) (blocked boo
 		return false, 0, ""
 	}
 	methods := methodReadings(r)
-	for _, path := range pathReadings(r) {
+	for _, path := range withoutScript(pathReadings(r)) {
 		for _, method := range methods {
 			if reason := c.refusal(path, method, clientIP); reason != "" {
 				return true, http.StatusForbidden, reason

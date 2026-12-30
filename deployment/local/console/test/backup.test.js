@@ -1,11 +1,13 @@
 'use strict';
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
 const { test } = require('node:test');
 const { startConsole } = require('./helper');
 const { selfSigned, until } = require('./stubs');
+const { exportFile, openFile } = require('../lib/backup-file');
 const mfa = require('../lib/mfa');
 
 const PASS = 'kuda baterai hujan tangga';
@@ -257,4 +259,29 @@ test('copies: 14 days, 12 months, 10 others, and never more than the limit', () 
   assert.equal(kept.slice(0, 14).at(-1), all[13]); assert.equal(kept.at(-1).created_at.slice(0, 7), '2026-01');
   const others = all.slice(0, 30).map((c) => ({ ...c, kind: 'manual' })); assert.equal(30 - outdated(others, 1e9).length, 10);
   assert.deepEqual(outdated(all.slice(0, 5), 3), all.slice(3, 5).map((c) => c.id)); assert.deepEqual(outdated([{ ...all[0], size: 99 }], 3), []);
+});
+
+// A file is made by hand as easily as by the Console, and its servers were not looked at.
+test('restore: no file leads visitors to the WAF itself, to a cloud or to another server than the page shows', async () => {
+  const c = await startConsole({ env: { ALLOWED_PRIVATE_ORIGINS: '', ALLOW_PRIVATE_ORIGINS: 'true' } }); const a = await c.login();
+  try {
+    assert.equal((await a.post('/api/sites', site('toko.test'))).status, 201); const now = () => c.read('sites.json').map((s) => [s.domain, s.origins, s.routes]); const before = now(); const control = new URL(c.env.WAF_CONTROL_URL).port;
+    const good = await openFile(await a.post('/api/backup/export', { passphrase: PASS, include_secrets: true }).then((r) => r.body), PASS);
+    const send = (change, dry_run) => { const b = JSON.parse(JSON.stringify(good)); change(b.data.sites[0]); b.sha256 = crypto.createHash('sha256').update(JSON.stringify([b.sections, b.data])).digest('hex'); return exportFile(b, { passphrase: PASS, include_secrets: true }).then((f) => a.post('/api/backup/import', { bundle: JSON.parse(f.text), passphrase: PASS, mode: 'replace', dry_run })); };
+    const server = (host, port, more) => ({ scheme: 'http', host, port, addr: host + ':' + port, ...more });
+    for (const [what, change] of Object.entries({
+      'the control port': (s) => { s.origins = [server('127.0.0.1', control)]; }, 'a cloud': (s) => { s.origins = [server('169.254.169.254', 80)]; },
+      'behind a path': (s) => { s.routes = [{ path: '/x', match: 'prefix', origins: [server('10.0.0.1', 80), server('100.100.100.200', 80)] }]; },
+      'who signs people in': (s) => { s.routes = [{ path: '/x', match: 'prefix', auth: { external: { url: 'http://169.254.169.254/latest' } } }]; },
+    })) for (const dry of [true, false]) {
+      const r = await send(change, dry); assert.deepEqual([r.status, r.body.code, r.body.errors && r.body.errors[0].domain], [400, 'bad_backup', 'toko.test'], what + r.text);
+      assert.match(r.body.error, /^This backup sends visitors of toko\.test to /); assert.deepEqual(now(), before, what);
+    }
+    assert.ok(Object.keys(words).some((k) => k.startsWith('This backup sends visitors of {domain}')));
+    // The page shows host and port, the engine connects to addr: the second is made from the first.
+    const r = await send((s) => { s.origins = [server('10.0.0.9', 8080, { addr: '127.0.0.1:' + control })]; }, false); assert.equal(r.status, 200, r.text);
+    assert.equal(c.read('sites.json')[0].origins[0].addr, '10.0.0.9:8080'); assert.equal((await a.get('/api/sites')).body.sites[0].origin_summary, 'http://10.0.0.9:8080');
+    for (const o of [server('10.0.0.9;\ninclude /etc/passwd', 80), server('10.0.0.9', '80;x'), server('', '')]) assert.equal((await send((s) => { s.origins = [o]; }, false)).status, 400, JSON.stringify(o));
+    assert.equal((await send((s) => { s.origins = [{ scheme: 'http', addr: '10.0.0.8:81' }]; }, false)).status, 200, 'the form of an early version'); assert.equal(c.read('sites.json')[0].origins[0].host, '10.0.0.8');
+  } finally { await c.stop(); }
 });

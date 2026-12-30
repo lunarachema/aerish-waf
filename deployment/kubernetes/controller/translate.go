@@ -12,6 +12,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net"
 	"regexp"
 	"slices"
@@ -395,7 +396,7 @@ func (t *translator) route(src *hostSource, kind, path string, b *networking.Ing
 	if scheme == "" {
 		scheme, grpc, _ = t.appProtocol(ing.GetNamespace(), b.Service)
 	}
-	r.GRPC = grpc
+	r.GRPC, r.Sticky = grpc, opt.sticky
 	r.Origins, _ = t.origins(ing, types.NamespacedName{Namespace: ing.GetNamespace(), Name: b.Service.Name}, b.Service.Port, scheme)
 	if scheme == "https" || scheme == "h2" {
 		verify := opt.verify
@@ -533,7 +534,35 @@ func (t *translator) externalName(ing client.Object, svc *core.Service, wantedPo
 // ---- One host ------------------------------------------------------------------------------
 
 // structural fields of a site come from the Ingress, never from settings.
-var structural = []string{"id", "domain", "aliases", "origins", "origin_options", "health_check", "routes", "tls", "wildcard_deep"}
+var structural = []string{"id", "domain", "aliases", "origins", "origin_options", "routes", "tls", "wildcard_deep"}
+
+// withoutStructural takes them out of settings and says which there were. Whether a pod is ready
+// is the business of Kubernetes, so health_check has only what to do with one that answers with errors.
+func withoutStructural(settings map[string]any) (dropped []string) {
+	for _, key := range structural {
+		if _, given := settings[key]; given {
+			delete(settings, key)
+			dropped = append(dropped, key)
+		}
+	}
+	value, given := settings["health_check"]
+	if !given {
+		return dropped
+	}
+	delete(settings, "health_check")
+	check, readable := value.(map[string]any)
+	if !readable {
+		return append(dropped, "health_check")
+	}
+	if eject, given := check["eject_errors"]; given {
+		settings["health_check"] = map[string]any{"eject_errors": eject}
+		delete(check, "eject_errors")
+	}
+	for _, key := range slices.Sorted(maps.Keys(check)) {
+		dropped = append(dropped, "health_check."+key)
+	}
+	return dropped
+}
 
 func (t *translator) site(plan *hostPlan) map[string]any {
 	owner := t.owner[plan.name].object
@@ -641,9 +670,7 @@ func policySettings(p *WafPolicy) map[string]any {
 	if len(p.Spec.Settings.Raw) > 0 {
 		_ = json.Unmarshal(p.Spec.Settings.Raw, &values)
 	}
-	for _, key := range structural {
-		delete(values, key)
-	}
+	withoutStructural(values)
 	return values
 }
 
@@ -663,6 +690,9 @@ func (t *translator) findPolicies() map[client.Object][]*WafPolicy {
 		if raw := p.Spec.Settings.Raw; len(raw) > 0 {
 			if err := json.Unmarshal(raw, &values); err != nil {
 				unreadable = "The settings cannot be read: " + err.Error() // but its sign-in counts
+			}
+			if dropped := withoutStructural(values); len(dropped) > 0 {
+				t.note(p, "UnsupportedField", "These settings have no effect in a WafPolicy, because the Ingress or route decides them: %s.", strings.Join(dropped, ", "))
 			}
 		}
 		var missing []string

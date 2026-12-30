@@ -8,51 +8,16 @@ package main
 //
 // A WebSocket or an event stream counts only until its answer starts; an open connection
 // is not a slow request.
+//
+// The times of a request are part of its event (request_time_ms and waf_time_ms). Until
+// 0.1.0-rc.1 they also went to a table of their own, waf_latency.
 
 import (
 	"bufio"
-	"log"
 	"net"
 	"net/http"
 	"time"
 )
-
-// latencyRow is one row of aerish.waf_latency, which the dashboard's percentiles read.
-type latencyRow struct {
-	EventTime     string `json:"event_time"`
-	Host          string `json:"host"`
-	Method        string `json:"method"`
-	StatusCode    uint16 `json:"status_code"`
-	ClientIP      string `json:"client_ip"`
-	RequestTimeMs uint32 `json:"request_time_ms"`
-	WafTimeMs     uint32 `json:"waf_time_ms"`
-}
-
-type latencyEmitter struct {
-	rows *chSink // nil = no ClickHouse
-}
-
-func newLatencyEmitter() *latencyEmitter {
-	target, err := chTargetFromEnv()
-	if err != nil {
-		log.Printf("[aerish-coraza] latency is not shipped: %v", err)
-	}
-	return &latencyEmitter{rows: newCHSink(target, "waf_latency", chBufferBytes()/4)}
-}
-
-func (e *latencyEmitter) emit(ev *wafEvent) {
-	if e.rows == nil {
-		return
-	}
-	e.rows.add(jsonLine(latencyRow{
-		EventTime: ev.EventTime, Host: cutText(ev.Host, maxAuditHost),
-		Method: cutText(ev.Method, maxAuditWord), StatusCode: ev.StatusCode, ClientIP: ev.ClientIP,
-		RequestTimeMs: ev.RequestTimeMs, WafTimeMs: ev.WafTimeMs,
-	}), false)
-}
-
-func (e *latencyEmitter) run()                      { e.rows.start() }
-func (e *latencyEmitter) close(limit time.Duration) { e.rows.close(limit) }
 
 // upstreamTimer holds the time one request spent at the origin.
 type upstreamTimer struct {
@@ -67,12 +32,16 @@ func (u *upstreamTimer) ms() int64 { return roundMs(u.elapsed) }
 func timedProxy(next http.Handler, t *upstreamTimer) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var visitor *tracked
-		if q := reqFrom(r.Context()); q != nil {
+		q := reqFrom(r.Context())
+		if q != nil {
 			visitor = q.tracked
 		}
 		start, waited := time.Now(), visitor.waitedFor()
 		answer := &originAnswer{ResponseWriter: w, visitor: visitor}
 		defer func() {
+			if q != nil && q.kept {
+				return // it says nothing about the origin
+			}
 			total := time.Since(start) - (visitor.waitedFor() - waited)
 			first := total
 			if !answer.started.IsZero() {

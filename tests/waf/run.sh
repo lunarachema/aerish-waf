@@ -96,6 +96,13 @@ bar() { printf '%s\n' "${BLD}${CYN}=============================================
 # ---------------------------------------------------------------------------
 COMMON_CURL=(-s -o /dev/null -w '%{http_code}' --max-time "$TIMEOUT")
 [ -n "$HOST_HEADER" ] && COMMON_CURL+=(-H "Host: ${HOST_HEADER}")
+# Over https the WAF needs the name in the handshake already, a header comes too late. -k: a test
+# site may have a certificate of its own.
+SENT_TO="$TARGET"
+case "$HOST_HEADER $TARGET" in " "*) ;; *" https://"*)
+  at="${TARGET#https://}"; at="${at%%/*}"; case "$at" in *"]") at="$at:443" ;; *:*) ;; *) at="$at:443" ;; esac
+  COMMON_CURL+=(-k --connect-to "::$at"); TARGET="https://$HOST_HEADER" ;;
+esac
 
 http_raw() {
   curl "${COMMON_CURL[@]}" "$@" 2>/dev/null
@@ -111,7 +118,7 @@ http_get() {
 bar
 printf '%s\n' "${BLD}${CYN}  Aerish WAF - automated test suite${RST}"
 bar
-printf '  %-14s %s\n' "Target:"  "$TARGET"
+printf '  %-14s %s\n' "Target:"  "$SENT_TO"
 printf '  %-14s %s\n' "Host hdr:" "${HOST_HEADER:-<none>}"
 printf '  %-14s %s\n' "Mode:"    "$MODE"
 printf '  %-14s %s\n' "Fail-FP:" "$([ "$FAIL_ON_FALSEPOS" -eq 1 ] && echo yes || echo no)"
@@ -119,7 +126,7 @@ echo ""
 
 preflight="$(http_get / )"
 if [ "$preflight" = "000" ]; then
-  echo "${RED}  ✕ Cannot reach the WAF at ${TARGET}${RST}"
+  echo "${RED}  ✕ Cannot reach the WAF at ${SENT_TO}${RST}"
   echo "    Is the stack up? (deployment/local: docker compose up -d; wait for healthy)"
   echo "    Override the target with:  TARGET=http://host:port tests/waf/run.sh"
   exit 3

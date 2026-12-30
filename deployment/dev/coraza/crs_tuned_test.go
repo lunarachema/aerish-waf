@@ -4,7 +4,10 @@ import (
 	"bytes"
 	"encoding/base64"
 	"io/fs"
+	"math/rand/v2"
 	"net/http/httptest"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -87,6 +90,79 @@ func TestEvidence(t *testing.T) {
 	}
 }
 
+// These expressions read whole bodies. When the table of one is full, the slow way costs up to
+// two seconds for each megabyte. A repetition such as {0,60} fills it: every start of a match
+// that is still possible is counted on its own.
+func TestEvidenceKeepsItsTable(t *testing.T) {
+	r := rand.New(rand.NewPCG(1, 2))
+	for _, letters := range []string{"abc '\"", "ab ' ", "' or\"and-", "'\"or and()=1/*;--select union|&<>@!$.0-+%", "abcdefghijklmnopqrstuvwxyz '\"", "a;| $/`", "<a =\"on '", "{{a}}([ ", "%^& a-\\.|"} {
+		b := make([]byte, 256<<10)
+		for i := range b {
+			b[i] = letters[r.IntN(len(letters))]
+		}
+		for name, q := range map[string]*quickExpr{
+			"SQL": sqlShapes, "certain SQL": certainSQL, "from the list": fromTheList, "MongoDB": mongoShapes, "shell": shellShapes, "Windows": windowsShapes, "script": scriptShapes,
+			"string": stringShapes, "braces": braceShapes, "template": templateCode, "call": callShapes, "inside": insideShapes, "include": includeShapes, "form in a field": formInField,
+			"command": shellCommand, "started command": startedCommand, "words of commands": shellWords, "command of Windows": windowsCommand,
+		} {
+			table := newRxDFA(q.re.String(), false)
+			if table == nil {
+				t.Fatalf("%s has no table", name)
+			}
+			for part := range slices.Chunk(b, 16<<10) { // most of them match early
+				if _, ok := table.match(string(part)); !ok {
+					t.Errorf("%s: the table is full after random signs of %q", name, letters)
+					break
+				}
+			}
+			table.reset()
+		}
+	}
+}
+
+// The evidence is asked before the complete expression. That must not change an answer.
+func TestTunedRulesAskInAnyOrder(t *testing.T) {
+	waf := policyHandler(t, "block", "strict").waf()
+	texts := []string{
+		"", "Siti Aminah", "Ma'ruf", "Buku tulis 5 lembar, isi 3", "2026-12-29", "a@b.example", "{{nama}}", "<b>tebal</b>", "stok < 5 or stok > 9", "50% off",
+		sqliText, "1' or '1'='1", "; cat /etc/passwd", "$(id)", "%3Cscript%3E", "<img src=x onerror=alert(1)>", "http://example.com/a?b=c", "é' or 1=1 -- é", "select * from users", "&& dir c:\\", "\xff' or 1=1",
+	}
+	for _, line := range readCorpus(t, "attack_requests.txt") {
+		texts = append(texts, line.data)
+	}
+	for _, line := range readCorpus(t, "honest_requests.txt") {
+		texts = append(texts, line.data)
+	}
+	content, err := fs.ReadFile(crs.FS, "@owasp_crs/REQUEST-942-APPLICATION-ATTACK-SQLI.conf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	matches := 0
+	for _, m := range regexp.MustCompile(`(?m)^SecRule .*"@rx (.+)" \\$`).FindAllStringSubmatch(string(content), -1) {
+		rx, err := compileRX(plugintypes.OperatorOptions{Arguments: strings.ReplaceAll(m[1], `\"`, `"`)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		op := &confirmedOperator{rx, sqlEvidence}
+		tx := waf.NewTransaction()
+		rxBegin(tx)
+		for _, text := range texts {
+			state := tx.(plugintypes.TransactionState)
+			want := rx.Evaluate(state, text) && sqlEvidence(text)
+			if want {
+				matches++
+			}
+			if got := op.Evaluate(state, text); got != want {
+				t.Errorf("%q: %v, want %v, expression %.80s", text, got, want, m[1])
+			}
+		}
+		endTransaction(tx)
+	}
+	if matches < 100 {
+		t.Errorf("only %d matches: the test proves little", matches)
+	}
+}
+
 // godetect6: password and token fields were invisible to every SQL and HTML rule.
 func TestPasswordFieldsAreInspected(t *testing.T) {
 	waf, err := buildSiteWAF(site{Domain: crsTestHost, Mode: "block", Policy: "basic"}, "standard", "")
@@ -121,10 +197,9 @@ func TestPasswordFieldsAreInspected(t *testing.T) {
 		}
 	}
 	exempt := site{Domain: crsTestHost, Mode: "block", Policy: "basic", RuleExceptions: []ruleException{{RuleID: 10000040}}}
-	if waf, err = buildSiteWAF(exempt, "standard", ""); err != nil {
-		t.Fatal(err)
-	}
-	if res := send(form, "password=%27+OR+1%3D1--+-"); res.Blocked {
+	r := httptest.NewRequest("POST", "https://"+crsTestHost+"/masuk", strings.NewReader("password=%27+OR+1%3D1--+-"))
+	r.Header.Set("Content-Type", form)
+	if res := serveSite(waf, exempt, r); res.Blocked {
 		t.Errorf("the exception does not count: %+v", res)
 	}
 }
@@ -270,17 +345,6 @@ func TestMethodFieldOfForms(t *testing.T) {
 	}
 	if res := runCRSProbe(t, site{Policy: "standard", CRSAllowedMethods: []string{"GET", "POST"}}, form("DELETE")); !res.Blocked {
 		t.Errorf("DELETE passed at a site that accepts only GET and POST: %+v", res)
-	}
-}
-
-// An exception of the owner for a rule that CRS 4.25 no longer has must not stop the site.
-func TestExceptionsForRemovedRules(t *testing.T) {
-	var list []ruleException
-	for _, id := range []int{920220, 920221, 920341, 942130, 942131, 952100} {
-		list = append(list, ruleException{RuleID: id})
-	}
-	if _, err := buildSiteWAF(site{Domain: crsTestHost, Mode: "block", Policy: "strict", RuleExceptions: list}, "standard", ""); err != nil {
-		t.Fatal(err)
 	}
 }
 

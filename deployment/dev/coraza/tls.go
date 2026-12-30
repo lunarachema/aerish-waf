@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"log"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -64,6 +65,9 @@ func tlsMinVersion(s string) uint16 {
 type certStore struct {
 	dir     string
 	siteFor func(host string) *siteHandler
+	// missing returns the domain of the site that should answer for host and cannot, because
+	// its settings do not work. Visitors need a certificate to read that. nil = nobody knows.
+	missing func(host string) string
 
 	mu      sync.Mutex
 	certs   map[string]*certEntry  // by folder name
@@ -160,11 +164,15 @@ func (s *certStore) certFolders(name string) []string {
 		out = append(out, folder)
 	}
 	add(name)
+	domain := ""
 	if sh := s.siteFor(name); sh != nil {
-		add(sh.domain)
-		if parent, ok := strings.CutPrefix(sh.domain, "*."); ok {
-			add("_." + parent) // the visitor's name may lie deeper (wildcard_deep)
-		}
+		domain = sh.domain
+	} else if s.missing != nil {
+		domain = s.missing(name)
+	}
+	add(domain)
+	if parent, ok := strings.CutPrefix(domain, "*."); ok {
+		add("_." + parent) // the visitor's name may lie deeper (wildcard_deep)
 	}
 	if _, parent, ok := strings.Cut(name, "."); ok {
 		add("_." + parent)
@@ -253,6 +261,9 @@ type siteConfig struct {
 
 // configFor returns nil for sites with standard settings.
 func (s *certStore) configFor(hello *tls.ClientHelloInfo) (*tls.Config, error) {
+	if c, ok := hello.Conn.(*proxyConn); ok && slices.Contains(hello.SupportedProtos, "h2") {
+		c.unfolds.http2.Store(true) // it is our first choice
+	}
 	sh := s.siteFor(hostOnly(hello.ServerName))
 	if sh == nil || (sh.tlsMin == tls.VersionTLS12 && !sh.mtls.Enabled) {
 		return nil, nil

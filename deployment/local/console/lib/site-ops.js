@@ -14,7 +14,8 @@
 // { apply(sites, tx), action, target, detail, note }; apply works on the current list.
 // ---------------------------------------------------------------------------
 const crypto = require('crypto');
-const { hold, required, weakens } = require('./approval');
+const { refilledAddresses } = require('./address-keys');
+const { hold, required } = require('./approval');
 const { auditLog } = require('./audit');
 const { certInfo, hasCert, readPair, storedPair } = require('./certs');
 const { covers } = require('./cert-pem');
@@ -24,10 +25,14 @@ const { checkSites } = require('./jobs/dns');
 const { checkNewSite } = require('./license');
 const { normalizeIpList } = require('./net');
 const { validatePayload } = require('./policy');
+const { getRevision } = require('./revisions');
+const { fill } = require('./i18n');
+const { refilled, usableOnly, withoutPasswords } = require('./routes');
 const exceptions = require('./site-exceptions');
 const { presetSettings } = require('./site-presets');
 const { publicSites, toInput } = require('./site-view');
-const { getRevision, isFact, loadStore } = require('./store');
+const { diffPolicy, isFact, loadStore } = require('./store');
+const { weakens } = require('./weaker');
 
 const siteIn = (sites, id) => {
   const s = sites.find((x) => x.id === id);
@@ -124,6 +129,8 @@ async function remove({ id, seen }) {
   };
 }
 
+const NO_KEY = 'The key in the address {address} is not stored in that version. Enter the whole address again.';
+const NO_PASSWORDS = 'The passwords of that version are not stored here. These people cannot sign in to their path until you add them again: {names}.';
 // Everything goes back except the domain. What cannot is reported in value.not_restored.
 async function rollback({ id, version, seen }) {
   const old = siteIn(loadStore(), id);
@@ -135,8 +142,20 @@ async function rollback({ id, version, seen }) {
     delete snapshot.tls;
     kept.push({ field: 'tls', message: 'The uploaded certificate of that version is no longer stored, so HTTPS stays as it is.' });
   }
+  // The work of that day is over: its end lies in the past, and the site stays open.
+  const work = snapshot.maintenance;
+  if (work && work.enabled && Date.parse(work.until) <= Date.now()) snapshot.maintenance = { ...work, enabled: false };
+  // A version from a backup without passwords: those of today count. Whoever has none is left
+  // out, so the path stays closed for them.
+  if (snapshot.routes) {
+    const { routes, without } = refilled(snapshot.routes, old.routes); const names = [...new Set(without)].join(', ').slice(0, 300);
+    snapshot.routes = without.length ? usableOnly(routes) : routes;
+    if (without.length) kept.push({ field: 'routes', message: fill(NO_PASSWORDS, { names }), key: NO_PASSWORDS, params: { names } });
+  }
+  const { value: whole, without: noKey } = refilledAddresses(snapshot, old);
+  for (const address of noKey) kept.push({ field: 'routes', message: fill(NO_KEY, { address }), key: NO_KEY, params: { address } });
   let settings;
-  try { settings = await validatePayload(snapshot, { partial: true, existing: old }); } catch (e) {
+  try { settings = await validatePayload(whole, { partial: true, existing: old }); } catch (e) {
     if (e.status !== 400) throw e;
     throw fail(400, 'This version cannot be used any more: {reason}', { reason: e.message }, { code: 'version_invalid', field: 'version', errors: (e.extra && e.extra.errors) || [] });
   }
@@ -155,6 +174,8 @@ async function rollback({ id, version, seen }) {
 
 async function except({ id, entries, seen, event_id }) {
   const old = siteIn(loadStore(), id);
+  // Approved after its own end it would open nothing, and nobody would know why.
+  if (entries.every((e) => !exceptions.isActive(e))) throw fail(409, 'This exception has ended while it waited for approval. Ask for it again.', null, { code: 'stale' });
   return {
     action: 'site.exception.add', target: old.domain, note: 'exception',
     detail: entries.map((e) => e.rule_id + (e.scoped ? ' ' + [e.path, e.param, e.method, e.source_ip].filter(Boolean).join(' ') : ' whole site')).join('; ') + (event_id ? ' event=' + event_id : ''),
@@ -172,7 +193,7 @@ async function unexcept({ id, ref, seen }) {
 // ---- Several sites at once ------------------------------------------------
 // These belong to the site itself, not to its protection. The mode stays too: copying
 // settings must not make a site start blocking.
-const OWN = new Set(['domain', 'aliases', 'origins', 'origin_options', 'health_check', 'tls', 'tls_min', 'redirect', 'mtls', 'mode']);
+const OWN = new Set(['domain', 'aliases', 'origins', 'origin_options', 'health_check', 'sticky', 'maintenance', 'compression', 'cache', 'routes', 'tls', 'tls_min', 'redirect', 'mtls', 'mode']);
 function bulkEdit(change) {
   const keys = Object.keys(change || {});
   if (keys.length !== 1) throw fail(400, 'Choose one change at a time.', null, { field: 'change' });
@@ -231,16 +252,19 @@ async function bulk({ ids, change: wanted, seen }) {
 const OPS = { create, replace: change, patch: change, delete: remove, rollback, except, unexcept, bulk };
 
 // request: the stored change request when a second person approved it.
-async function runOp(op, { req, ctx, request } = {}) {
+async function runOp(asked, { req, ctx, request } = {}) {
+  const op = asked.body ? { ...asked, body: withoutPasswords(asked.body) } : asked;
   const by = request ? { user: request.requested_by } : ctx;
   const seen = request ? (op.type === 'bulk' ? request.base : request.base[op.id]) : undefined;
-  const { apply, warnings = [], ...opts } = await OPS[op.type]({ ...op, ...(request ? { seen, body: op.body && { ...op.body, if_updated_at: undefined } } : {}) });
+  const { apply, warnings = [], ...opts } = await OPS[op.type]({ ...op, ...(request ? { seen, body: op.body && op.type !== 'create' ? { ...op.body, if_updated_at: undefined } : op.body } : {}) });
   const review = async (before, sites, changes) => {
     if (request || !required()) return null;
     const reasons = weakens(before, sites);
     if (!reasons.length) return null;
     if (op.body && op.body.key_pem) throw fail(409, 'Save the certificate first, on its own. The other change has to wait for a second administrator.', null, { code: 'split_change', field: 'cert_pem' });
-    return hold(op, { ctx, before, changes, reasons });
+    // A new site has nothing to compare with, but who decides has to see what it would be.
+    const shown = changes.map((c) => (before.some((s) => s.id === c.site_id) ? c : { ...c, diff: diffPolicy({}, sites.find((s) => s.id === c.site_id)) }));
+    return hold(op, { ctx, before, changes: shown, reasons });
   };
   let r;
   try {
@@ -257,7 +281,9 @@ async function runOp(op, { req, ctx, request } = {}) {
   const id = typeof r.value === 'string' ? r.value : r.value && r.value.id;
   const site = r.sites.find((s) => s.id === id);
   if (site && !site.dns_checked_at) checkSites([id]); // in the background
-  const engine = { ...r.engine, warnings: warnings.map((w) => ({ domain: site ? site.domain : '', ...w })).concat(r.engine.warnings || []) };
+  const own = warnings.map((w) => ({ domain: site ? site.domain : '', ...w }));
+  // The Console and the engine say some things in two ways; one of them is enough.
+  const engine = { ...r.engine, warnings: own.concat((r.engine.warnings || []).filter((w) => !own.some((x) => x.domain === w.domain && x.field === w.field))) };
   return { value: r.value, changed: r.changed, engine, site: site ? (await publicSites([site]))[0] : null };
 }
 

@@ -3,7 +3,8 @@ package main
 // routes[]: one site, several applications. Every path can have its own origins, as a
 // Kubernetes Ingress describes it ("/" -> web, "/api" -> api). The first route that matches
 // wins, so whoever writes the list puts the most specific one first. Without a match the
-// request goes to the origins of the site, or gets 404 when the site has none.
+// request goes to the origins of the site, or gets 404 when the site has none. A route without
+// origins of its own has those of the site: a path of the same application that needs a sign-in.
 //
 // Routing comes after every protection layer: those see the path the visitor asked for,
 // not a rewritten one.
@@ -23,6 +24,7 @@ type siteRoute struct {
 	Origins       []origin          `json:"origins"`
 	OriginOptions originOptions     `json:"origin_options"`
 	HealthCheck   originHealthCheck `json:"health_check"`
+	Sticky        *stickyCfg        `json:"sticky"` // missing = as the site
 	// ReplacePrefix takes the place of the matched prefix: "/" turns /api/users into /users.
 	ReplacePrefix *string `json:"replace_prefix"`
 	// Rewrite is the whole new path of a regex route; $1, $2 ... stand for its groups.
@@ -46,6 +48,7 @@ type siteRoute struct {
 
 type compiledRoute struct {
 	path   pathMatcher
+	loose  pathMatcher        // the same in small letters, for routeRefusal
 	change pathChange         // of the path the application gets
 	when   *compiledCondition // nil = every request
 	split  *splitter          // nil only with a redirect
@@ -73,24 +76,25 @@ type routedProxy struct {
 
 func buildRoutedProxy(s site) (*routedProxy, error) {
 	rp := &routedProxy{}
-	for i, r := range s.Routes {
-		cr, err := compileRoute(s, r)
-		if err != nil {
-			return nil, fmt.Errorf("routes[%d]: %w", i, err)
-		}
-		rp.routes = append(rp.routes, cr)
-		rp.guarded = rp.guarded || cr.auth != nil || cr.limits || hasText(r.BlockIPs)
-	}
 	if len(s.Origins) > 0 {
 		var err error
 		if rp.fallback, err = newSiteProxy(s); err != nil {
 			return nil, err
 		}
 	}
+	for i, r := range s.Routes {
+		cr, err := compileRoute(s, r, rp.fallback)
+		if err != nil {
+			return nil, fmt.Errorf("routes[%d]: %w", i, err)
+		}
+		rp.routes = append(rp.routes, cr)
+		rp.guarded = rp.guarded || cr.auth != nil || cr.limits || hasText(r.BlockIPs)
+	}
 	return rp, nil
 }
 
-func compileRoute(s site, r siteRoute) (cr compiledRoute, err error) {
+// compileRoute: ofSite is the proxy of the site, nil when it has no origins (Kubernetes).
+func compileRoute(s site, r siteRoute, ofSite *siteProxy) (cr compiledRoute, err error) {
 	path := strings.TrimSpace(r.Path)
 	kind := strings.ToLower(strings.TrimSpace(r.Match))
 	if kind == "" || kind == "prefix" {
@@ -103,7 +107,7 @@ func compileRoute(s site, r siteRoute) (cr compiledRoute, err error) {
 		return cr, errors.New(problem)
 	}
 	cr = compiledRoute{
-		path: m, grpc: r.GRPC, signIn: r.Auth,
+		path: m, loose: m.inSmallLetters(), grpc: r.GRPC, signIn: r.Auth,
 		limits: hasText(r.AllowIPs), allow: buildCIDRSet(r.AllowIPs), block: buildCIDRSet(r.BlockIPs),
 	}
 	if cr.change, err = newPathChange(m, r.RewritePath, r.ReplacePrefix, r.Rewrite); err != nil {
@@ -137,12 +141,27 @@ func compileRoute(s site, r siteRoute) (cr compiledRoute, err error) {
 		}
 		return cr, nil
 	}
-	backends := r.Backends
-	if len(backends) == 0 {
-		backends = []routeBackend{{Weight: 1, Origins: r.Origins, OriginOptions: r.OriginOptions, HealthCheck: r.HealthCheck}}
+	if r.Sticky != nil {
+		s.Sticky = *r.Sticky
 	}
-	if cr.split, err = compileSplit(s, backends); err != nil {
-		return cr, err
+	backends := r.Backends
+	switch {
+	case len(backends) == 0 && len(r.Origins) == 0 && ofSite != nil:
+		// The same servers are known once, with one state. What changes their pool needs its own.
+		own := ofSite.pool.proxy()
+		if r.Sticky != nil || host != "" {
+			if own, err = newSiteProxy(s); err != nil {
+				return cr, err
+			}
+		}
+		cr.split = &splitter{total: 1, backends: []compiledBackend{{weight: 1, origin: firstOrigin(s), proxy: own}}}
+	case len(backends) == 0:
+		backends = []routeBackend{{Weight: 1, Origins: r.Origins, OriginOptions: r.OriginOptions, HealthCheck: r.HealthCheck}}
+		fallthrough
+	default:
+		if cr.split, err = compileSplit(s, backends); err != nil {
+			return cr, err
+		}
 	}
 	for i := range cr.split.backends {
 		if err = cr.split.backends[i].adapt(host, cr.response); err != nil {
@@ -164,6 +183,9 @@ func routeWarnings(routes []siteRoute, report reportFunc) {
 			if o.TLSVerify != nil && !*o.TLSVerify {
 				at(field, "The certificate of the origin is not checked. Anyone between the WAF and the origin can read the traffic.")
 			}
+		}
+		if r.Sticky != nil {
+			r.Sticky.check(func(message string) { at("sticky.mode", message) })
 		}
 		unchecked("origin_options.tls_verify", r.OriginOptions)
 		visitors := false
@@ -259,8 +281,8 @@ func (cr *compiledRoute) serve(w http.ResponseWriter, r *http.Request) {
 // routing itself, so what it lets through is what the route gets.
 //
 // The application may read a path in another way than we do ("/open/..;/admin", "/%2561dmin",
-// requestpath.go). Such a request must not get to a page past the protection that the route
-// of this page has.
+// "/ADMIN", requestpath.go). Such a request must not get to a page past the protection that the
+// route of this page has.
 func (sh *siteHandler) routeRefusal(r *http.Request, ip net.IP) *refusal {
 	rp, ok := sh.proxy.(*routedProxy)
 	if !ok || !rp.guarded {
@@ -273,10 +295,9 @@ func (sh *siteHandler) routeRefusal(r *http.Request, ip net.IP) *refusal {
 	if cr == nil && rp.fallback == nil || cr != nil && cr.redirect != nil {
 		return nil // no application gets it
 	}
-	for _, path := range pathReadings(r)[1:] {
-		other := rp.searchPath(r, path)
+	past := func(other *compiledRoute) *refusal {
 		if other == nil || other == cr || other.redirect != nil {
-			continue
+			return nil
 		}
 		if no := other.addressRefusal(ip); no != nil {
 			return no
@@ -284,6 +305,36 @@ func (sh *siteHandler) routeRefusal(r *http.Request, ip net.IP) *refusal {
 		if other.auth != nil && (cr == nil || !reflect.DeepEqual(cr.signIn, other.signIn)) {
 			return refuse("path_rule", "the path can also be read as one of the route "+other.path.String()+", which has a sign-in")
 		}
+		return nil
+	}
+	for i, path := range withoutScript(pathReadings(r)) {
+		if i > 0 {
+			if no := past(rp.searchPath(r, path)); no != nil {
+				return no
+			}
+		}
+		if no := past(rp.searchLoose(r, path, cr)); no != nil {
+			return no
+		}
+	}
+	return nil
+}
+
+// searchLoose is searchPath for applications that take "/Admin" and "/admin/" for "/admin".
+// chosen is the route that gets the request: when it is written for just this spelling, the
+// owner tells the two apart, and so do we.
+func (rp *routedProxy) searchLoose(r *http.Request, path string, chosen *compiledRoute) *compiledRoute {
+	path = strings.ToLower(mergeSlashes(path))
+	bare := func(s string) string { return strings.ToLower(strings.TrimRight(s, "/")) }
+	for i := range rp.routes {
+		cr := &rp.routes[i]
+		if !cr.loose.matches(path) && (cr.path.kind != "exact" || bare(cr.path.literal) != bare(path)) || !cr.fits(r) {
+			continue
+		}
+		if chosen != nil && chosen.path.kind == cr.path.kind && bare(chosen.path.literal) == bare(cr.path.literal) {
+			return nil
+		}
+		return cr
 	}
 	return nil
 }
@@ -338,7 +389,7 @@ func hasDotSegment(path string) bool {
 	return false
 }
 
-// sitePools lists the origin pools behind the proxy of a site.
+// sitePools lists the origin pools behind the proxy of a site, each of them once.
 func sitePools(h http.Handler) []*originPool {
 	switch p := h.(type) {
 	case *siteProxy:
@@ -350,7 +401,7 @@ func sitePools(h http.Handler) []*originPool {
 				continue
 			}
 			for _, b := range p.routes[i].split.backends {
-				if b.proxy != nil {
+				if b.proxy != nil && (p.fallback == nil || b.proxy.pool != p.fallback.pool) {
 					out = append(out, b.proxy.pool)
 				}
 			}

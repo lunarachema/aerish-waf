@@ -23,6 +23,7 @@ async function startCluster(objects = []) {
   objects.forEach(put);
   // gatewayApi: false = the cluster does not have it, 'forbidden' = the Console may not list it.
   // oldCrd: the definition of WafPolicy knows only targetRefs and settings.
+  // trim(settings): takes out settings that the definition does not know.
   const c = { store, calls, put, forbid: false, gatewayApi: false, classes: [], oldCrd: false, get: (o) => store.get(pathOf(o)) };
   const { server, port } = await listen((req, res) => {
     const chunks = []; req.on('data', (d) => chunks.push(d));
@@ -39,6 +40,7 @@ async function startCluster(objects = []) {
         if (req.url === GATEWAY_API + '/gatewayclasses') return send(200, { items: c.classes });
       }
       if (c.oldCrd && body && body.kind === 'WafPolicy') body.spec = { targetRefs: body.spec.targetRefs, settings: body.spec.settings };
+      if (c.trim && body && body.kind === 'WafPolicy') c.trim(body.spec.settings || {});
       const old = store.get(req.url);
       if (req.method === 'GET') {
         if (old) return send(200, old);
@@ -91,11 +93,39 @@ test('gateway pods get the files with the key, and hear of a change at once', as
     const known = { ...headers, 'If-None-Match': first.headers.etag };
     assert.equal((await visitor.get(url + '?wait=0', { headers: known })).status, 304);
     const waiting = visitor.get(url + '?wait=20', { headers: known }); const began = Date.now();
-    setTimeout(() => fs.writeFileSync(c.file('sites.json'), '[]'), 300);
+    // Like the Console itself: in one step, or a busy machine reads the file while it is still empty.
+    setTimeout(() => { fs.writeFileSync(c.file('sites.json.new'), '[]'); fs.renameSync(c.file('sites.json.new'), c.file('sites.json')); }, 300);
     const second = await waiting;
     assert.equal(second.status, 200); assert.equal(file(second, 'sites.json'), '[]');
     assert.ok(Date.now() - began < 5000);
   } finally { await stop(); }
+});
+
+// console-12: every waiting pod looked at every certificate file, three times a second.
+test('waiting gateway pods share one look at the files', () => {
+  const data = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'aerish-look-'));
+  const out = require('node:child_process').execFileSync(process.execPath, ['-e', `
+    const fs = require('fs'); const p = require('path'); const { CERTS_DIR } = require('./lib/config'); const { serveGatewayFiles } = require('./lib/gateway-files');
+    const cert = (d, text) => { fs.mkdirSync(p.join(CERTS_DIR, d), { recursive: true }); fs.writeFileSync(p.join(CERTS_DIR, d, 'fullchain.pem'), text); };
+    let looks = 0; const readdir = fs.readdirSync; fs.readdirSync = (...a) => { looks += 1; return readdir(...a); };
+    const ask = (wait, etag) => new Promise((done) => { const res = { writeHead(s, h) { this.s = s; this.h = h; }, end() { done({ status: this.s, etag: this.h.ETag, at: Date.now() }); } }; serveGatewayFiles({ method: 'GET', headers: { 'x-aerish-key': process.env.WAF_CONTROL_KEY, 'if-none-match': etag } }, res, new URL('http://x/?wait=' + wait)); });
+    const all = (n, ...a) => Promise.all(Array.from({ length: n }, () => ask(...a)));
+    (async () => {
+      const result = [];
+      for (const folders of [3, 250]) {
+        for (let i = 0; i < folders; i += 1) cert('s' + i + '.test', 'x');
+        const { etag } = await ask(0, ''); looks = 0;
+        const idle = (await all(20, 2, etag)).every((r) => r.status === 304); const shared = looks - 20;
+        const waiting = all(20, 10, etag); await new Promise((r) => setTimeout(r, 100)); const changed = Date.now(); cert('s1.test', 'renewed' + folders);
+        const news = await waiting; result.push({ folders, idle, shared, all: news.every((r) => r.status === 200 && r.etag !== etag), late: Math.max(...news.map((r) => r.at)) - changed });
+      }
+      console.log(JSON.stringify(result));
+    })();`], { cwd: path.join(__dirname, '..'), env: { ...process.env, STORE: path.join(data, 'sites.json'), CERTS_DIR: path.join(data, 'certs'), WAF_CONTROL_KEY: KEY, WAF_ENGINE: 'coraza' } }).toString();
+  fs.rmSync(data, { recursive: true });
+  const [few, many] = JSON.parse(out);
+  for (const r of [few, many]) assert.ok(r.idle && r.all, out);
+  assert.ok(few.shared >= 3 && few.shared <= 8, 'one look per 300 ms, not one per pod: ' + out); assert.ok(many.shared <= 3, 'one per second with many certificates: ' + out);
+  assert.ok(few.late < 1500 && many.late < 3000, out);
 });
 
 test('a new or unreadable volume is never handed out as an empty list of sites', async () => {
@@ -170,6 +200,21 @@ test('old copies are deleted, today stays', () => {
   assert.equal(out, '3 2'); // today, other.txt and the file of the engine here; two copies are not fetched again
 });
 
+// scale-cost-8: the statistics of a busy cluster left three days of 90 in the record of blocks.
+test('statistics of many sites never push out the record of blocks', () => {
+  const os = require('node:os'); const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aerish-logs-')); const data = fs.mkdtempSync(path.join(os.tmpdir(), 'aerish-logs-data-'));
+  const day = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10); const MB = 1024 * 1024;
+  // Files with a size but without content: 3 pods, 10 days, 195 MB of numbers and 2 MB of blocks each.
+  for (let n = 0; n < 10; n += 1) for (const pod of ['gw-a', 'gw-b', 'gw-c']) for (const [kind, size] of [['stats', 195], ['blocked', 2], ['detected', 4]]) { const f = path.join(dir, kind + '-' + day(n) + '.' + pod + '.jsonl'); fs.writeFileSync(f, ''); fs.truncateSync(f, size * MB); }
+  require('node:child_process').execFileSync(process.execPath, ['-e', "require('./lib/jobs/gateway-logs').cleanUp()"], { cwd: path.join(__dirname, '..'), env: { ...process.env, SECURITY_LOG_DIR: dir, STORE: path.join(data, 'sites.json'), SECURITY_LOG_RETENTION_DAYS: '90', SECURITY_LOG_TOTAL_MB: '2048' } });
+  const left = fs.readdirSync(dir); const days = (kind) => new Set(left.filter((f) => f.startsWith(kind)).map((f) => f.slice(kind.length + 1, kind.length + 11)));
+  const total = left.reduce((n, f) => n + fs.statSync(path.join(dir, f)).size, 0); const dropped = Object.keys(JSON.parse(fs.readFileSync(path.join(data, 'gateway-logs-dropped.json'))));
+  for (const d of [dir, data]) fs.rmSync(d, { recursive: true });
+  assert.deepEqual([days('blocked').size, days('detected').size], [10, 10]); assert.ok(days('stats').has(day(0)) && days('stats').size >= 3, [...days('stats')].join());
+  assert.ok(total <= 2048 * MB && total > 1800 * MB, String(total / MB));
+  assert.equal(left.length + dropped.length, 90, 'what was removed is not fetched again');
+});
+
 test('the page shows our Ingresses with their protection and problems', async () => {
   const { c, cluster, state, stop } = await startAll({ objects: [service, ingress('one', { labels: { 'app.kubernetes.io/managed-by': 'Helm' } }), ingress('two'), ingress('foreign', { cls: 'nginx' })] });
   try {
@@ -233,6 +278,37 @@ test('protection goes into a WafPolicy and keeps what the page does not know', a
     });
     assert.equal((await put('two', { mode: 'off' })).body.code, 'shared_policy');
     for (const [bad, field] of [[{ mode: 'blok' }, 'mode'], [{ access_rules: { allow_ips: ['office'] } }, 'access_rules.allow_ips'], [{ rate_limit: { enabled: true, rate: 0, burst: 1 } }, 'rate_limit.rate']]) assert.equal((await put('one', bad)).body.field, field);
+  } finally { await stop(); }
+});
+
+test('the newer settings of a site are in a WafPolicy with the same checks', async () => {
+  const { c, cluster, stop } = await startAll({ objects: [service, ingress('one')] });
+  const policy = () => cluster.get({ kind: 'WafPolicy', metadata: { namespace: 'shop', name: 'one' } }).spec.settings;
+  try {
+    const admin = await c.login(); const put = (settings) => admin.put('/api/kubernetes/ingresses/shop/one/protection', { settings });
+    // Everything the Console can store for a site, and the definition of WafPolicy knows all of it.
+    const text = (f) => JSON.parse(fs.readFileSync(path.join(__dirname, '../../../..', f), 'utf8')); const sites = text('deployment/dev/coraza/testdata/console_limits.json');
+    const unknown = (v, s, at) => (!s || s['x-kubernetes-preserve-unknown-fields'] ? (s ? [] : [at]) : Array.isArray(v) ? v.flatMap((x) => unknown(x, s.items, at + '[]')) : v && typeof v === 'object' ? Object.keys(v).flatMap((k) => unknown(v[k], (s.properties || {})[k], at + '.' + k)) : s.enum && !s.enum.includes(v) ? [at + '=' + v] : []);
+    const schema = text('deployment/kubernetes/chart/aerish-waf/files/site-settings.schema.json').properties;
+    for (const { sticky, maintenance, compression, cache, websocket, bot_block, api_security: { graphql, jwt }, custom_rules } of sites) {
+      const all = { sticky, maintenance, compression, cache, websocket, bot_block, api_security: { enabled: true, graphql, jwt }, custom_rules };
+      const r = await put(all); assert.equal(r.status, 200, r.text); assert.equal(r.body.warnings, undefined);
+      for (const [k, v] of Object.entries(all)) if (v !== undefined) { assert.deepEqual(k === 'api_security' ? { enabled: true, graphql: policy()[k].graphql, jwt: policy()[k].jwt } : policy()[k], v, k); assert.deepEqual(unknown(policy()[k], schema[k], k), []); }
+    }
+    // One is changed, the others stay; null takes a value out, so that the defaults count again.
+    assert.equal((await put({ sticky: null, websocket: { mode: 'monitor' } })).status, 200); assert.deepEqual([policy().sticky, policy().websocket, policy().cache], [undefined, { mode: 'monitor' }, sites[2].cache]);
+    // Wrong values: the same sentences and fields as for a site, and nothing is written.
+    const before = JSON.stringify(policy());
+    for (const { settings, field } of text('deployment/dev/coraza/testdata/console_refused.json')) { if (settings.health_check || settings.routes) continue; const r = await put(settings); assert.deepEqual([r.status, r.body.field], [400, field], r.text); }
+    assert.deepEqual([(await put({ routes: [{ path: '/admin' }] })).body.field], ['routes'], 'the Ingress says these itself');
+    assert.equal(JSON.stringify(policy()), before);
+    // A rule can hold a secret value: the audit log says only that the rules changed.
+    assert.equal((await put({ custom_rules: [{ when: [{ field: 'header', name: 'X-Kunci', op: 'equals', value: 'rahasia-dapur' }] }] })).status, 200);
+    const audit = JSON.stringify(c.read('audit.log')); assert.match(audit, /kubernetes\.policy\.update/); assert.ok(!audit.includes('rahasia-dapur'));
+    // A cluster whose definition is older drops fields without a word.
+    cluster.trim = (s) => { delete s.websocket; for (const r of s.custom_rules || []) delete r.when; };
+    const old = await put({ websocket: { mode: 'block' }, compression: { enabled: true } }); assert.deepEqual([old.status, old.body.code, old.body.field], [409, 'old_crd', 'websocket']);
+    const rules = await put({ custom_rules: [{ when: [{ field: 'path', op: 'prefix', value: '/a' }] }] }); assert.deepEqual([rules.status, rules.body.field], [409, 'custom_rules']);
   } finally { await stop(); }
 });
 

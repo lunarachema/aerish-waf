@@ -30,6 +30,13 @@ allowPrivilegeEscalation: false
 readOnlyRootFilesystem: true
 capabilities: { drop: [ALL] }
 {{- end }}
+{{/* The name "aerish" on Docker Hub is not ours, so images with only that name are never fetched. Call
+     with .Values.gateway.image or .Values.console.image. */}}
+{{- define "aerish.pullPolicy" -}}
+{{- if .pullPolicy }}{{ .pullPolicy }}
+{{- else if regexMatch "^((index\\.)?docker\\.io/)?aerish/" .repository }}Never
+{{- else }}IfNotPresent{{ end }}
+{{- end }}
 {{/* Namespaces that need a Role of their own; empty = the whole cluster. */}}
 {{- define "aerish.gatewayRules" -}}
 - apiGroups: [networking.k8s.io]
@@ -105,4 +112,19 @@ capabilities: { drop: [ALL] }
 {{- $ns := .Values.controller.watchNamespaces }}
 {{- if and .Values.gatewayApi.enabled .Values.gatewayApi.gateway.create $ns (not (has .Release.Namespace $ns)) }}{{ fail (printf "gatewayApi.gateway.create makes a Gateway in the namespace %s, which is not in controller.watchNamespaces, so nothing would serve it" .Release.Namespace) }}{{ end }}
 {{- if and .Values.console.acme.enabled (not .Values.console.acme.email) }}{{ fail "console.acme.email is needed with console.acme.enabled" }}{{ end }}
+{{- end }}
+
+{{- /* Somebody else made the GatewayClass. Helm would refuse the whole upgrade because of it. Without a
+cluster (helm template) nothing is known about that. */}}
+{{- define "aerish.foreignClass" -}}
+{{- include "aerish.foreign" (list . (lookup "gateway.networking.k8s.io/v1" "GatewayClass" "" .Values.gatewayApi.className)) }}
+{{- end }}
+
+{{- /* aerish.foreign (list $ object): "true" when the object exists and belongs to no or another release. */}}
+{{- define "aerish.foreign" -}}
+{{- $root := index . 0 }}{{ $object := index . 1 }}
+{{- if $object }}
+{{- $notes := default dict $object.metadata.annotations }}
+{{- if or (ne (toString (get $notes "meta.helm.sh/release-name")) $root.Release.Name) (ne (toString (get $notes "meta.helm.sh/release-namespace")) $root.Release.Namespace) }}true{{ end }}
+{{- end }}
 {{- end }}

@@ -5,7 +5,8 @@
 //
 // Stored: { enabled, require_auth: { enabled, header }, allowed_methods, json_only,
 //           openapi: { enabled, spec_name, rules: [{ method, pathRegex, params, body, open_query }],
-//                      check: off | monitor | block, only_listed, schemas } }
+//                      check: off | monitor | block, only_listed, schemas },
+//           graphql?: { mode, paths, max_*, introspection }, jwt?: { mode, jwks_url, jwks, ... } }
 //   openapi.enabled   refuse every address that is not in the document
 //   openapi.check     compare parameters and JSON bodies: not at all, only record, refuse
 //   only_listed       with check: also names that the document does not mention
@@ -16,6 +17,7 @@
 // ---------------------------------------------------------------------------
 const { bool, isObject, list, object, oneOf, text, whole } = require('./check');
 const { WAF_ENGINE } = require('./config');
+const { graphql, jwt } = require('./graphql-jwt');
 const { MAX_RULES, MAX_SIZE, METHODS, readOpenApi } = require('./openapi-read');
 
 const EMPTY = () => ({ enabled: false, require_auth: { enabled: false, header: 'Authorization' }, allowed_methods: [], json_only: false, openapi: { enabled: false, rules: [], spec_name: '', check: 'off', only_listed: false } });
@@ -49,7 +51,7 @@ const byName = (item) => (v, field, c) => {
 const parameter = object({ in: [oneOf('path', 'query', 'header'), ''], name: [text(200), ''], group: [whole(1, 200)], required: [bool], style: [oneOf('comma', 'space', 'pipe', 'deep', 'json')], schema: [schema] }, (p, field, c) => { if (!p.in || !p.name || (p.in === 'path' && !p.group)) c.bad(field, SCHEMA); });
 const body = object({ required: [bool], types: [byName(schema), () => ({})] });
 
-// checks: { header, methods, pathRegex } from site-fields.js.
+// checks: { header, methods, pathRegex, pathStart, pathStarts } from site-fields.js.
 function apiSecurity(checks) {
   const rule = object({ method: [oneOf(...METHODS), ''], pathRegex: [checks.pathRegex, ''], params: [list(parameter, 500)], body: [body], open_query: [bool] }, (r, field, c) => { if (!r.method || !r.pathRegex) c.bad(field, 'Enter a path.'); });
   const document = object({
@@ -64,10 +66,11 @@ function apiSecurity(checks) {
   const shape = object({
     enabled: [bool], require_auth: [object({ enabled: [bool, false], header: [checks.header, 'Authorization'] }), () => EMPTY().require_auth],
     allowed_methods: [checks.methods, () => []], json_only: [bool, false], openapi: [document, () => EMPTY().openapi],
+    graphql: [graphql(checks)], jwt: [jwt(checks)],
   }, (o) => {
     if (!o.require_auth.header) o.require_auth.header = 'Authorization';
-    const enabled = o.require_auth.enabled || o.json_only || o.allowed_methods.length > 0 || o.openapi.enabled || (o.openapi.check || 'off') !== 'off';
-    return { enabled, require_auth: o.require_auth, allowed_methods: o.allowed_methods, json_only: o.json_only, openapi: o.openapi };
+    const enabled = o.require_auth.enabled || o.json_only || o.allowed_methods.length > 0 || o.openapi.enabled || (o.openapi.check || 'off') !== 'off' || [o.graphql, o.jwt].some((x) => x && x.mode !== 'off');
+    return { ...o, enabled };
   });
   return (v, field, c, old) => {
     if (!isObject(v)) return shape(v, field, c, old);

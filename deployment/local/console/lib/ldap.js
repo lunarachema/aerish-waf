@@ -13,6 +13,7 @@
 const net = require('net');
 const tls = require('tls');
 const { URL } = require('url');
+const { lookup, refusal } = require('./cloud-addresses');
 const { getSso, roleFrom } = require('./sso-config');
 
 const TIMEOUT = Math.max(1000, parseInt(process.env.SSO_LDAP_TIMEOUT_MS, 10) || 6000);
@@ -82,8 +83,9 @@ const codeOf = (answer) => (answer.parts[0] && answer.parts[0].tag === 0x0a ? an
 function open(c) {
   const u = new URL(c.url); const secure = u.protocol === 'ldaps:';
   const host = u.hostname.replace(/^\[|\]$/g, '');
-  const options = { host, port: Number(u.port) || (secure ? 636 : 389), ...tlsOptions(host, c) };
+  const options = { host, port: Number(u.port) || (secure ? 636 : 389), lookup, ...tlsOptions(host, c) };
   return new Promise((resolve, reject) => {
+    if (refusal(host)) { reject(refusal(host)); return; }
     const s = secure ? tls.connect(options, () => resolve({ s, host })) : net.connect(options, () => resolve({ s, host }));
     s.once('error', reject);
   });

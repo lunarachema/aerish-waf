@@ -5,6 +5,7 @@ package main
 // everything except /healthz pretends not to exist for other peers.
 
 import (
+	"compress/gzip"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -30,12 +31,10 @@ func (e *engine) controlServer(addr string) *http.Server {
 func (e *engine) controlHandler() http.Handler {
 	inner := http.NewServeMux()
 	inner.HandleFunc("GET /status", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, http.StatusOK, e.status()) })
-	inner.HandleFunc("GET /metrics", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
-		e.writeMetrics(w)
-	})
+	inner.HandleFunc("GET /metrics", e.serveMetrics)
 	inner.HandleFunc("POST /validate", e.withKey(e.serveValidate))
 	inner.HandleFunc("POST /reload", e.withKey(e.serveReload))
+	inner.HandleFunc("POST /cache/purge", e.withKey(e.servePurge))
 	inner.HandleFunc("GET /logs", e.withKey(e.serveLogList))
 	inner.HandleFunc("GET /logs/{name}", e.withKey(e.serveLogPart))
 	inner.HandleFunc("/bans", e.withKey(e.handleBans))
@@ -44,6 +43,11 @@ func (e *engine) controlHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", e.serveHealth)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if throughGateway(r.Header) {
+			logSeldom("A site of this WAF has the control port of a gateway as its origin. Visitors get 404 there; correct the origins of that site.")
+			http.NotFound(w, r)
+			return
+		}
 		if ip := peerIP(r); ip == nil || !(ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()) {
 			http.NotFound(w, r)
 			return
@@ -51,6 +55,19 @@ func (e *engine) controlHandler() http.Handler {
 		inner.ServeHTTP(w, r)
 	})
 	return mux
+}
+
+// throughGateway: a site led here, so a visitor asks and not the gateway next door whose address we
+// see. In a cluster that can be any gateway, reached by its own address, a Service or a name. All
+// of these headers are in every request to an origin (rewrite); a visitor cannot remove one of
+// them or add X-Forwarded-Port, which ingress-nginx sends as well.
+func throughGateway(h http.Header) bool {
+	for _, name := range []string{"X-Forwarded-For", "X-Real-Ip", "X-Forwarded-Proto", "X-Forwarded-Host", "X-Request-Id"} {
+		if _, sent := h[name]; !sent { // it can be empty
+			return false
+		}
+	}
+	return h.Get("X-Forwarded-Port") == ""
 }
 
 func (e *engine) withKey(next http.HandlerFunc) http.HandlerFunc {
@@ -61,6 +78,20 @@ func (e *engine) withKey(next http.HandlerFunc) http.HandlerFunc {
 		}
 		next(w, r)
 	}
+}
+
+// serveMetrics packs the answer when asked to, as Prometheus does: 500 sites are half a
+// megabyte every 30 seconds, and a twentieth of it packed.
+func (e *engine) serveMetrics(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+	if !acceptsGzip(r) {
+		e.writeMetrics(w)
+		return
+	}
+	w.Header().Set("Content-Encoding", "gzip")
+	z, _ := gzip.NewWriterLevel(w, gzip.BestSpeed)
+	e.writeMetrics(z)
+	_ = z.Close()
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

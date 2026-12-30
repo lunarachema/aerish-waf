@@ -7,14 +7,17 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { ACME_DIRECTORY, ACME_DIRECTORY_STAGING, ACME_ENABLED, STORE, WAF_ENGINE } = require('./config');
+const { ACME_DIRECTORY, ACME_DIRECTORY_STAGING, ACME_ENABLED, AERISH_CLI, STORE, WAF_ENGINE } = require('./config');
 const acme = require('./acme');
+const acmeDns = require('./acme-dns');
+const target = require('./backup-target');
 const backups = require('./backups');
-const { configured, expected } = require('./dns-check');
+const { NO_ADDRESS, configured, expected } = require('./dns-check');
 const { listLogs } = require('./events/files');
 const { ZONE } = require('./events/time');
 const { pick } = require('./events/source');
 const { engineStatus } = require('./engine-client');
+const { engineOverride, engineWarnings } = require('./engine-warnings');
 const { fill } = require('./i18n');
 const { feedState } = require('./feeds');
 const { licenseStatus } = require('./license');
@@ -75,6 +78,14 @@ function engineChecks(e, engines) {
     else if (e.in_sync === null) out.push(check('settings', 'warn', 'This WAF engine cannot say which settings it uses. Update it to the version of the Console.'));
     else out.push(check('settings', 'ok', 'The WAF uses the latest settings.'));
   }
+  const forced = engineOverride(engines);
+  if (forced) out.push(check('engine_override', forced.mode === 'off' || forced.mode === 'monitor' ? 'fail' : 'warn', forced.text.key, forced.text.params));
+  const said = engineWarnings(engines);
+  if (said.list.length) out.push(check('settings_warnings', 'warn', 'Settings that do not work as they were written: {n}. They are listed below.', { n: said.total }));
+  const p = said.patches;
+  if (p && p.error) out.push(check('virtual_patches', 'warn', 'The file with the virtual patches has a mistake: {error}', { error: p.error }));
+  else if (p && p.differ) out.push(check('virtual_patches', 'warn', 'The WAF servers use different virtual patches. After a change of the file this passes within minutes.'));
+  else if (p) out.push(p.rules.length ? check('virtual_patches', 'ok', 'Virtual patches against known holes in use: {n}.', { n: p.rules.length }) : check('virtual_patches', 'off', 'No virtual patches are in use.'));
   const lost = engines.filter((r) => r.status && r.status.security_log && (r.status.security_log.last_error || r.status.security_log.dropped > 0));
   if (lost.length) out.push(check('log_writing', 'fail', 'The WAF could not write some events. Check the free space and the permissions of the log folder. {error}', { error: String(lost[0].status.security_log.last_error || '').slice(0, 200) }));
   const db = engines.find((r) => r.status && r.status.clickhouse && r.status.clickhouse.enabled);
@@ -105,11 +116,14 @@ function feedChecks(list, geoData) {
 }
 
 function certificateCheck() {
-  if (!ACME_ENABLED) return check('certificates', 'off', 'Automatic certificates are switched off. Set ACME_ENABLED=true to use them.');
+  if (!ACME_ENABLED) return check('certificates', 'off', AERISH_CLI ? acme.REASONS.acme_off : 'Automatic certificates are switched off. Set ACME_ENABLED=true to use them.');
   const problem = acme.toolProblem();
   if (problem === 'no_client') return check('certificates', 'fail', 'Automatic certificates are switched on, but the program for them is missing in this Console. Update the Console.');
-  if (problem) return check('certificates', 'fail', 'Automatic certificates need an e-mail address. Set ACME_EMAIL.');
+  if (problem) return check('certificates', 'fail', AERISH_CLI ? acme.REASONS.no_email : 'Automatic certificates need an e-mail address. Set ACME_EMAIL.');
   if (ACME_DIRECTORY === ACME_DIRECTORY_STAGING) return check('certificates', 'warn', 'Automatic certificates come from the test server and are not trusted by browsers. Change ACME_DIRECTORY for real ones.');
+  const dns = acmeDns.publicSettings();
+  if (dns.error || dns.missing.length) return check('certificates', 'warn', 'Automatic certificates are switched on, but the values of the DNS provider are missing. Enter them on the page Certificates.');
+  if (dns.provider) return check('certificates', 'ok', 'Automatic certificates are switched on, over the DNS of {provider}.', { provider: dns.name });
   return check('certificates', 'ok', 'Automatic certificates are switched on.');
 }
 
@@ -119,9 +133,15 @@ function careChecks(store) {
   else if (!b.last_ok_at) out.push(check('backup', 'warn', 'There is no automatic backup yet. The first one is made within a day.'));
   else if (ageDays(b.last_ok_at) > 2) out.push(check('backup', 'warn', 'The last automatic backup is {days} days old.', { days: ageDays(b.last_ok_at) }));
   else out.push(check('backup', 'ok', 'Automatic backups work.'));
+  const away = target.result();
+  if (away.last_error && (away.enabled || !away.set_up)) out.push(check('backup_target', 'fail', 'The last copy did not reach the storage outside this server: {error}', { error: away.last_error }));
+  else if (away.enabled && !away.last_ok_at) out.push(check('backup_target', 'warn', 'No copy was sent to the storage outside this server yet. The first one goes within the hour.'));
+  else if (away.enabled && ageDays(away.last_ok_at) > 2) out.push(check('backup_target', 'warn', 'The last copy outside this server is {days} days old.', { days: ageDays(away.last_ok_at) }));
+  else if (away.cleanup_error) out.push(check('backup_target', 'warn', 'Copies reach the storage outside this server, but old ones cannot be removed there: {error}', { error: away.cleanup_error }));
+  else if (away.enabled) out.push(check('backup_target', 'ok', 'Copies reach the storage outside this server.'));
   const fullest = Math.max(store.data.used_percent || 0, (store.logs && store.logs.used_percent) || 0);
   out.push(fullest >= FULL ? check('disk', fullest >= 97 ? 'fail' : 'warn', 'The disk is {percent}% full. Free some space soon, or events and settings can no longer be saved.', { percent: fullest }) : check('disk', 'ok', 'There is enough free space ({percent}% used).', { percent: fullest }));
-  out.push(configured ? check('public_address', 'ok', 'The public address of this WAF is {address}.', { address: expected[0] }) : check('public_address', 'warn', 'The Console does not know the public address of this WAF, so it cannot check DNS records. Set WAF_PUBLIC_IP.'));
+  out.push(configured ? check('public_address', 'ok', 'The public address of this WAF is {address}.', { address: expected[0] }) : check('public_address', 'warn', NO_ADDRESS));
   const l = licenseStatus();
   if (l.enabled) out.push(['valid', 'expiring'].includes(l.state) ? check('license', l.state === 'valid' ? 'ok' : 'warn', 'The licence is valid for {days} more days.', { days: l.days_left }) : check('license', 'fail', 'There is no valid licence for this number of sites. Open the page License.'));
   return out;
@@ -137,7 +157,7 @@ async function system() {
     versions: { console: VERSION, engine: e.version, rules: known[0] ? known[0].crs_version || null : null, node: process.version, system: os.type() + ' ' + os.release() + ' ' + os.arch() },
     engine: { type: WAF_ENGINE, state: e.state, replicas: e.replicas, expected: e.expected, in_sync: e.in_sync },
     replicas: engines.map((r) => ({ address: r.address, ok: r.ok, error: r.error, node: r.status ? r.status.node : null, version: r.status ? r.status.version : null, started_at: r.status ? r.status.started_at : null, loaded_at: r.status && r.status.config ? r.status.config.loaded_at : null, sites: r.status && r.status.config ? r.status.config.sites : null })),
-    storage: store, log_retention_days: parseInt(process.env.SECURITY_LOG_RETENTION_DAYS || '30', 10) || 30, feeds: list, geo: geoData,
+    warnings: engineWarnings(engines), storage: store, log_retention_days: parseInt(process.env.SECURITY_LOG_RETENTION_DAYS || '30', 10) || 30, feeds: list, geo: geoData,
     acme: { enabled: ACME_ENABLED, directory: ACME_DIRECTORY, staging: ACME_DIRECTORY === ACME_DIRECTORY_STAGING }, time_zone: ZONE, time: new Date().toISOString(), uptime_seconds: Math.round(process.uptime()), checks,
   };
 }

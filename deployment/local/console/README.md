@@ -60,7 +60,7 @@ The tests start real Console processes with an empty folder and a stand-in for t
 
 ## Settings and API
 
-Environment variables, all addresses of the API, and what to check before an upgrade are in
+Environment variables and all addresses of the API are in
 [docs/19-console-api.md](../../../docs/19-console-api.md) (Indonesian).
 
 Data lives in the folder of `STORE` (`/data` in the image): sites, accounts, audit trail, backups. It

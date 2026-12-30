@@ -1,5 +1,5 @@
 // Topic "History": who changed what, and the way back.
-import { api, badge, busy, confirmDialog, empty, failed, fill, fmtExact, h, icon, notice, skeletonRows, t, timeEl, titled, toast, tServer, tx } from '../ui.js';
+import { api, badge, busy, confirmDialog, empty, failed, fill, fmtExact, fmtNum, h, icon, notice, openDialog, skeletonRows, t, timeEl, titled, toast, tServer, tx } from '../ui.js';
 import { changeList } from '../forms.js';
 import { FIELD_KEYS, fieldName, fieldText } from './fields.js';
 
@@ -29,11 +29,13 @@ function entry(ctx, r, isCurrent) {
     try {
       const x = await api(url + '/rollback', { method: 'POST', body: { version: r.rev } });
       if (!x.pending) await ctx.reload();
+      const left = x.not_restored || [];
+      if (left.length) { const dlg = openDialog({ title: t('Version {n} is in use again, except for this:', { n: r.rev }), body: h('div.stack', left.map((w) => notice(tServer(w), 'warn'))), actions: [h('button.btn.btn-primary', { type: 'button', onclick: () => dlg.close() }, t('Close'))] }); return; }
       toast(x.pending ? t('Your change waits for a second administrator. Until then the old settings stay in use.') : t('Version {n} is in use again.', { n: r.rev }));
     } catch (e) { toast(e.message, { danger: true }); }
   }) }, icon('undo'), t('Go back to this version'));
   return h('li', { class: isCurrent ? 'is-current' : '' }, h('div.row', h('b', t('Version {n}', { n: r.rev })), isCurrent ? badge(t('In use'), 'ok') : null, h('span.muted.small', timeEl(r.ts), ' ', t('by {name}', { name: r.actor || t('the system') }), r.approved_by ? ', ' + t('approved by {name}', { name: r.approved_by }) : '')),
-    r.note ? h('div', tServer(r.note)) : null, changed.length ? h('p.muted.small', changed.join(', ')) : null,
+    r.note_text ? h('div', tServer(r.note_text)) : null, changed.length ? h('p.muted.small', changed.join(', ')) : null,
     h('div.row', { style: 'margin-top:8px' }, open, back), detail);
 }
 
@@ -50,7 +52,8 @@ export default {
         const more = h('button.btn', { type: 'button', onclick: () => add() }, t('Show older versions'));
         const add = () => { const from = ul.children.length; ul.append(...list.slice(from, from + PAGE).map((x, i) => entry(ctx, x, from + i === 0))); more.hidden = ul.children.length >= list.length; };
         add();
-        fill(box, h('div.card-body', ul, more));
+        const k = r.kept;
+        fill(box, h('div.card-body', ul, more, k ? h('p.help', t('Versions stay for a year, and the newest {n} longer. When the versions of a site need more than {mb} MB together, the oldest go first.', { n: fmtNum(k.entries), mb: fmtNum(k.max_mb) })) : null));
       } catch (e) { fill(box, failed(e, load)); }
     };
     load();

@@ -42,7 +42,7 @@ function serveAcme(res, pathname) {
   // Read before answering: a directory or a missing file must become a clean 404.
   try { if (file.startsWith(root)) token = fs.readFileSync(file); } catch (_) { /* 404 below */ }
   if (token === null) return plain(res, 404, 'not found');
-  res.writeHead(200, { 'Content-Type': 'text/plain' });
+  res.writeHead(200, { 'Content-Type': 'text/plain', 'X-Content-Type-Options': 'nosniff' });
   return res.end(token);
 }
 
@@ -62,7 +62,7 @@ function tokenCtx(req) {
   const m = String(req.headers.authorization || '').match(/^Bearer\s+(aer_\S+)$/i);
   if (!m) return null;
   const t = verifyToken(m[1]);
-  return t && { user: 'token:' + t.name, role: t.role, token: true, must: null };
+  return t && { user: 'token:' + t.name, role: t.role, token: true, by: t.by, must: null };
 }
 
 function servePage(req, res, url, ctx) {
@@ -113,7 +113,11 @@ async function route(req, res, url) {
   return servePage(req, res, url, ctx);
 }
 
+const FULL = new HttpError(507, 'The disk of this server is full, so nothing can be saved. Free some space and try again.', { code: 'disk_full' });
+const isFull = (e) => !!e && (e.code === 'ENOSPC' || e.code === 'EDQUOT' || isFull(e.cause));
+
 function answerError(req, res, pathname, e) {
+  if (isFull(e)) { console.error('[aerish-console] ' + req.method + ' ' + pathname + ' failed: ' + e.message); e = FULL; }
   const status = e instanceof HttpError ? e.status : 500;
   if (status >= 500) console.error('[aerish-console] ' + req.method + ' ' + pathname + ' failed: ' + ((e && e.stack) || e));
   // The answer already started: a second one would throw outside every handler and

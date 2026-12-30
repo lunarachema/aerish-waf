@@ -39,8 +39,8 @@ Login admin itu juga tercatat di papan skor Juice Shop sebagai tantangan yang te
 - XSS yang seluruhnya terjadi di browser, seperti alamat `#/search?q=...`, tidak melewati server, jadi tidak terlihat oleh WAF.
 - Jalur tanpa WAF hanya diuji lewat HTTP.
 - **Bug yang ditemukan:** di 0.1.0-rc.1, galat 500 dari aplikasi tercatat "Diblokir" di halaman Kejadian, padahal jawabannya
-  tetap sampai ke pengunjung. Kalau blokir otomatis menyala, galat itu juga dihitung sebagai serangan. Hitung blokir dari
-  status 403. Putaran HTTPS memakai mesin yang sudah diperbaiki; perbaikannya belum ada di repo ini.
+  tetap sampai ke pengunjung. Sejak 0.1.0-rc.2 galat seperti itu hanya tercatat sebagai terdeteksi (aturan 950100). Angka di atas
+  dihitung dari status 403, jadi tidak berubah; putaran HTTPS sudah memakai mesin yang diperbaiki.
 
 ## Ulangi sendiri
 

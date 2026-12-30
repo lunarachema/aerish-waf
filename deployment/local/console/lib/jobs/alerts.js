@@ -18,6 +18,7 @@ const { createHealthWatcher } = require('../alerts/engine-watch');
 const { createLoginWatcher } = require('../alerts/login-watch');
 const { createCounter, createTrafficWatcher } = require('../alerts/traffic-watch');
 const approval = require('../approval');
+const { onTargetResult } = require('../backup-target');
 const backups = require('../backups');
 const { listCertificates } = require('../certs');
 const { STORE, WAF_ENGINE } = require('../config');
@@ -104,15 +105,21 @@ function guarded(what, fn) {
     try { await fn(); } catch (e) { console.error('[aerish-alert] ' + what + ': ' + e.message); } finally { busy = false; }
   };
 }
-const WEAKER = { mode: 'Attacks are no longer stopped', bypass: 'Part of the site is no longer inspected', exception: 'A rule is no longer applied everywhere', delete: 'A site is deleted' };
+const WEAKER = {
+  mode: 'Attacks are no longer stopped', bypass: 'Part of the site is no longer inspected', exception: 'A rule is no longer applied everywhere', delete: 'A site is deleted',
+  name: 'A name of a site is no longer served', attacks: 'Fewer attacks are recognised', access: 'Visitors who were refused can get in', limits: 'A limit is higher or gone', data: 'Data and connections are protected less',
+};
 function listen() {
   onFailedSignIn(createLoginWatcher({ notify: center.notify, limit: () => loadAlertConfig().thresholds.failed_logins, isUser: (n) => !!accounts.getUser(n) }));
   backups.onBackupResult(({ ok, error }) => { if (ok) center.solved('backup_failed'); else center.notify('backup_failed', { error }); });
+  onTargetResult(({ ok, error }) => { if (ok) center.solved('backup_failed', { away: true }); else center.notify('backup_failed', { away: true, error }); });
   approval.onChangeRequest((event, c) => {
     if (event !== 'waiting') return;
     const kinds = [...new Set(c.reasons.map((r) => r.kind))];
     center.notify('change_pending', { id: c.id, change: kinds.length === 1 ? WEAKER[kinds[0]] : 'Several settings', site: c.domains.join(', '), requested_by: c.requested_by });
   });
+  approval.onSwitchedOff(({ by, at }) => center.notify('approval_off', { by, at }));
+  approval.onAdministratorGiven((p) => center.notify('admin_given', p));
 }
 function start() {
   listen();

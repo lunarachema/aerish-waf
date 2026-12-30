@@ -45,6 +45,14 @@ type rxOperator struct {
 // \s includes the vertical tab and (?i) is about A to Z only. Macros in an expression are
 // not supported; no rule has one.
 func newRXOperator(o plugintypes.OperatorOptions) (plugintypes.Operator, error) {
+	return compileRX(o)
+}
+
+func compileRX(o plugintypes.OperatorOptions) (*rxOperator, error) {
+	if op, ok := rxCompiled.byRule.Load(o.Arguments); ok {
+		own := *op.(*rxOperator)
+		return &own, nil
+	}
 	expr := "(?s)" + asciiFold(pcreSpaceClasses(o.Arguments))
 	bytes := matchesArbitraryBytes(expr)
 	compile := func(e string) (anyRegexp, error) { return regexp.Compile(e) }
@@ -55,6 +63,7 @@ func newRXOperator(o plugintypes.OperatorOptions) (plugintypes.Operator, error) 
 	if err != nil {
 		return nil, err
 	}
+	rxCompiled.byRule.Store(o.Arguments, op)
 	own := *op // CharMatchOnly is about one rule, the rest is shared
 	return &own, nil
 }
@@ -70,6 +79,18 @@ func (o *rxOperator) Evaluate(tx plugintypes.TransactionState, value string) boo
 		return true
 	}
 	return o.bytewise && !isASCII(value) && o.match(tx, bytesAsRunes(value), true)
+}
+
+// mayMatch is the part of Evaluate that costs little. false: Evaluate would say no as well.
+func (o *rxOperator) mayMatch(tx plugintypes.TransactionState, value string) bool {
+	if len(o.needs) > 0 && !rxMayMatch(tx, value, o.needs) {
+		return false
+	}
+	if o.dfa == nil || o.bytewise && !isASCII(value) {
+		return true
+	}
+	matched, ok := o.dfa.match(value)
+	return matched || !ok
 }
 
 // match runs the expression. asRunes: value comes from bytesAsRunes.
@@ -108,11 +129,12 @@ func isASCII(s string) bool {
 
 // rxRegistry keeps every expression once: all sites use the same rules.
 type rxRegistry struct {
-	mu    sync.Mutex
-	byRE  map[string]*rxOperator
-	sets  [][]string // word sets by number
-	scan  atomic.Pointer[wordScanner]
-	stale bool
+	mu     sync.Mutex
+	byRE   map[string]*rxOperator
+	byRule sync.Map   // the same by the expression as it stands in the rule: string -> *rxOperator
+	sets   [][]string // word sets by number
+	scan   atomic.Pointer[wordScanner]
+	stale  bool
 }
 
 var rxCompiled = &rxRegistry{byRE: map[string]*rxOperator{}}
@@ -218,8 +240,8 @@ type wordScanner struct {
 	classes int
 	next    []int32 // state*classes+class
 	found   [][]int32
-	ends    []bool       // found[state] is not empty
-	single  [256][]int32 // the sets with a word that is only this byte
+	ends    []bool        // found[state] is not empty
+	single  [256][]uint64 // the sets with a word that is only this byte, one bit each; nil = none
 }
 
 // wordStart: only the beginning of a word is looked for. That keeps the table small
@@ -246,7 +268,10 @@ func newWordScanner(sets [][]string) *wordScanner {
 	for n, set := range sets {
 		for _, word := range set {
 			if len(word) == 1 {
-				w.single[word[0]] = append(w.single[word[0]], int32(n))
+				if w.single[word[0]] == nil {
+					w.single[word[0]] = make([]uint64, len(sets)/64+1)
+				}
+				mark(w.single[word[0]], []int32{int32(n)})
 				continue
 			}
 			word = word[:min(len(word), wordStart)]
@@ -262,6 +287,9 @@ func newWordScanner(sets [][]string) *wordScanner {
 				w.found[state] = append(f, int32(n))
 			}
 		}
+	}
+	for b := 'A'; b <= 'Z'; b++ {
+		w.single[b] = w.single[b+'a'-'A']
 	}
 	w.link()
 	for _, f := range w.found {
@@ -319,24 +347,32 @@ func union(a, b []int32) []int32 {
 
 // scan returns the sets that occur in value, nil when it cannot tell: (?i)k and (?i)s also
 // match the letters K (U+212A) and ſ (U+017F).
-func (w *wordScanner) scan(value string) []uint64 {
+func (w *wordScanner) scan(value string) []uint64 { return w.scanInto(nil, value) }
+
+// scanInto is scan with an old result that is no longer needed.
+func (w *wordScanner) scanInto(out []uint64, value string) []uint64 {
 	if strings.Contains(value, "\u212a") || strings.Contains(value, "\u017f") {
 		return nil
 	}
-	out := make([]uint64, w.sets/64+1)
+	if n := w.sets/64 + 1; cap(out) < n {
+		out = make([]uint64, n)
+	} else {
+		out = out[:n]
+		clear(out)
+	}
 	var bytes [256]bool
 	state := 0
 	for i := 0; i < len(value); i++ {
 		b := value[i]
-		bytes[b] = true
+		if !bytes[b] {
+			bytes[b] = true
+			for n, sets := range w.single[b] {
+				out[n] |= sets
+			}
+		}
 		state = int(w.next[state*w.classes+int(w.class[b])])
 		if w.ends[state] {
 			mark(out, w.found[state])
-		}
-	}
-	for b, there := range bytes {
-		if there {
-			mark(out, w.single[lowerByte(byte(b))])
 		}
 	}
 	return out

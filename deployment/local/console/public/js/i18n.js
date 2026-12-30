@@ -26,17 +26,28 @@ const patterns = Object.keys(dict).filter((k) => /\{\w+\}/.test(k) && fixed(k) >
   const src = k.replace(/[.*+?^$()|[\]\\]/g, '\\$&').replace(/\{(\w+)\}/g, (_, n) => { names.push(n); return '(.+?)'; });
   return { re: new RegExp('^' + src + '$'), names, key: k };
 });
+// A value can be a sentence of ours again: "The copy failed: The bucket is full."
+const value = (v) => (typeof v === 'string' && v.includes(' ') ? tServer(v) : v);
+function known(text) {
+  if (dict[text]) return dict[text];
+  for (const p of patterns) {
+    const m = text.match(p.re);
+    if (m) return t(p.key, Object.fromEntries(p.names.map((n, i) => [n, value(m[i + 1])])));
+  }
+  return null;
+}
 // Takes the text, or an object with the text and, when it contains values, key + params.
 export function tServer(message) {
   if (message && typeof message === 'object') {
-    if (message.key && dict[message.key]) return t(message.key, message.params);
+    // In English there is no dictionary: the key itself is the sentence, and its values belong in it.
+    if (message.key && (dict[message.key] || !(message.error || message.message))) return t(message.key, message.params && Object.fromEntries(Object.entries(message.params).map(([k, v]) => [k, value(v)])));
     return tServer(message.error || message.message);
   }
   const text = String(message || '');
   if (dict[text]) return dict[text];
-  for (const p of patterns) {
-    const m = text.match(p.re);
-    if (m) return t(p.key, Object.fromEntries(p.names.map((n, i) => [n, m[i + 1]])));
-  }
-  return text;
+  // The WAF puts its warnings together from several sentences. Each of them has a translation, and
+  // one that is newer than this Console stays in English instead of taking the others with it.
+  const parts = text.split(/(?<=[.?!]) (?=[A-Z])/); const said = parts.length > 1 ? parts.map(known) : [];
+  if (said.length && said.every((s) => s !== null)) return said.join(' ');
+  return known(text) ?? (said.some((s) => s !== null) ? parts.map((p, i) => said[i] ?? p).join(' ') : text);
 }

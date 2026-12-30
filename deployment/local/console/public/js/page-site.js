@@ -8,12 +8,14 @@
 // ctx: { site (as stored), draft (change this), changed() (call after changing the draft),
 //   redraw() (draw the topic again), reload() (fetch the site again), readonly }
 // ---------------------------------------------------------------------------
-import { $, api, ApiError, badge, can, confirmDialog, failed, fill, guardUnsaved, h, icon, menuButton, notice, openDialog, page, t, toast, tServer } from './ui.js';
+import { $, api, ApiError, badge, can, confirmDialog, failed, fill, guardUnsaved, h, icon, markTab, menuButton, notice, openDialog, page, t, toast, tServer } from './ui.js';
 import { canon, changeList, saveBar, showErrors } from './forms.js';
-import { MODE, MODE_TONE } from './labels.js';
-import { FIELD_KEYS, fieldName, fieldText, loadKinds } from './site/fields.js';
+import { MODE, MODE_TONE, modeNow } from './labels.js';
+import { FIELD_KEYS, fieldName, fieldText, loadKinds, serversOf } from './site/fields.js';
 import summary from './site/summary.js';
 import servers from './site/servers.js';
+import paths from './site/paths.js';
+import speed from './site/speed.js';
 import protection from './site/protection.js';
 import access from './site/access.js';
 import limits from './site/limits.js';
@@ -24,18 +26,22 @@ import rules from './site/rules.js';
 import history from './site/history.js';
 import { merge, openStandards } from './site/standards.js';
 
-const TOPICS = [summary, servers, protection, access, limits, data, apiRules, https, rules, history];
+const TOPICS = [summary, servers, paths, speed, protection, access, limits, data, apiRules, https, rules, history];
 const root = $('#site');
 const url = '/api/sites/' + encodeURIComponent(page.siteId);
 const dirty = guardUnsaved();
 const readonly = !can('operator');
 const clone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
 const same = (a, b) => JSON.stringify(canon(a)) === JSON.stringify(canon(b));
+// A sign-in without people closes a page, no sign-in opens it: here "empty" says something.
+const sorted = (v) => JSON.stringify(v, (_, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x));
+const unchanged = (f) => (f === 'routes' ? sorted(site[f]) === sorted(draft[f]) : same(site[f], draft[f]));
 const DEFAULTS = {
   aliases: [], origins: [], origin_options: {}, health_check: {}, protection: {}, semantic: { enabled: true }, rule_exceptions: [],
   access_rules: { allow_ips: [], block_ips: [], trusted_ips: [] }, geo_block: { mode: 'off', countries: [] }, vpn_block: { enabled: false, level: 'standard', extra_cidrs: [] }, path_rules: [], bypass_rules: [], custom_rules: [],
   rate_limit: { enabled: false }, rate_rules: [], conn_limit: 0, body_limit: {}, bot_block: { enabled: false, block_empty_ua: false }, challenge: { enabled: false }, dynamic_protection: { enabled: false },
   upload_check: { mode: 'off' }, dlp: { enabled: false, mode: 'monitor', detectors: {} }, security_headers: {}, api_security: {}, crs_allowed_methods: [], mtls: { enabled: false, mode: 'require', ca_pem: '' }, tls_min: '1.2', redirect: false,
+  sticky: {}, maintenance: { enabled: false }, compression: { enabled: false }, cache: { enabled: false, paths: [] }, websocket: {}, routes: [],
 };
 function complete(s) {
   for (const [k, v] of Object.entries(DEFAULTS)) {
@@ -47,7 +53,7 @@ function complete(s) {
 }
 
 let site = null; let draft = null; let bar = null;
-const changedFields = () => FIELD_KEYS.filter((f) => !same(site[f], draft[f])).concat(draft.cert_pem ? ['cert_pem', 'key_pem'] : []);
+const changedFields = () => FIELD_KEYS.filter((f) => !unchanged(f)).concat(draft.cert_pem ? ['cert_pem', 'key_pem'] : []);
 const topicOf = (field) => TOPICS.find((x) => (x.fields || []).includes(field));
 const current = () => TOPICS.find((x) => x.id === location.hash.slice(1).split('/')[0]) || TOPICS[0];
 
@@ -66,10 +72,10 @@ const ctx = {
 };
 
 function header() {
-  const open = (site.tls === 'off' ? 'http://' : 'https://') + site.domain + '/';
+  const open = (site.tls === 'off' ? 'http://' : 'https://') + site.domain + '/'; const mode = modeNow(site);
   return h('div.page-head', h('div', h('h1.break', site.domain), h('div.row', { style: 'margin-top:8px' },
-    badge(MODE[site.mode] || site.mode, MODE_TONE[site.mode] || '', site.mode === 'block' ? 'shield-check' : 'shield'),
-    h('span.muted.small.break', (site.origins || []).map((o) => o.scheme + '://' + o.host + ':' + o.port).join(', ')))),
+    badge(MODE[mode] || mode, MODE_TONE[mode] || '', mode === 'block' ? 'shield-check' : 'shield'),
+    h('span.muted.small.break', serversOf(site).join(', ')))),
   h('div.page-actions', h('button.btn', { type: 'button', onclick: standards }, icon('shield-check'), t('Security standards')), h('a.btn', { href: open, target: '_blank', rel: 'noopener noreferrer' }, icon('external'), t('Open the site')),
     readonly ? null : menuButton(t('More'), [
       { label: t('Copy these settings to other sites'), icon: 'copy', onclick: copySettings },
@@ -78,7 +84,7 @@ function header() {
 }
 function drawTopic() {
   const topic = current();
-  TOPICS.forEach((x) => { const a = $('#tab-' + x.id); if (a) a.setAttribute('aria-current', String(x === topic)); });
+  TOPICS.forEach((x) => { const a = $('#tab-' + x.id); if (a) markTab(a, x === topic); });
   const box = $('#topic');
   fill(box, topic.render(ctx));
   document.title = t(topic.title) + ' - ' + site.domain + ' - Aerish WAF';
@@ -190,7 +196,7 @@ async function copySettings() {
       toast(bad.length ? t('Not copied to: {list}', { list: bad.map((x) => x.domain).join(', ') }) : t('Copied to {n} sites.', { n: ids.length }), { danger: bad.length > 0 });
     } catch (e) { toast(e.message, { danger: true }); }
   } }, t('Copy settings'));
-  const dlg = openDialog({ title: t('Copy these settings to other sites'), body: h('div.stack', h('p', t('Protection, access rules and limits are copied. The domain, server and certificate of the other sites stay as they are.')), h('div.stack-s', boxes)),
+  const dlg = openDialog({ title: t('Copy these settings to other sites'), body: h('div.stack', h('p', t('Protection, access rules and limits are copied. The other sites keep their own domain, servers, paths with a sign-in, certificate, maintenance page and speed settings, and they go on blocking or only recording attacks as before.')), h('div.stack-s', boxes)),
     actions: [h('button.btn', { type: 'button', onclick: () => dlg.close() }, t('Cancel')), go] });
 }
 

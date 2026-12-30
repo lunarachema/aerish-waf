@@ -59,7 +59,8 @@ type contractTypes map[string]ast.Expr
 
 func contractReadTypes(t *testing.T) contractTypes {
 	t.Helper()
-	files, err := parser.ParseDir(token.NewFileSet(), contractEngineDir, func(f fs.FileInfo) bool { return !strings.HasSuffix(f.Name(), "_test.go") }, 0) //nolint:staticcheck // one folder without build tags
+	//lint:ignore SA1019 one folder without build tags needs no package loader
+	files, err := parser.ParseDir(token.NewFileSet(), contractEngineDir, func(f fs.FileInfo) bool { return !strings.HasSuffix(f.Name(), "_test.go") }, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,6 +216,7 @@ func TestContractFields(t *testing.T) {
 		ownPrefix + "mode": "block", ownPrefix + "level": "strict", ownPrefix + "rate-limit": "5", ownPrefix + "conn-limit": "5",
 		ownPrefix + "body-size": "5m", ownPrefix + "block-countries": "kp", ownPrefix + "tls-min": "1.3", nginxPrefix + "limit-rpm": "60",
 	}, "a.test/=web")
+	l.policy("a", "one", `{"health_check":{"eject_errors":false}}`, "all")
 	contractCompare(t, known, siteOf(t, l.run(), "a.test"), "site")
 }
 
@@ -852,6 +854,7 @@ var contractParts = []contractPart{
 		contractHeader(t, "identity", a.seen.Header, "X-Forwarded-Email", "ana@a.test")
 		contractHeader(t, "original address", a.seen.Header, "X-Wanted", "http://ext.test/x?a=1")
 		contractHeader(t, "cookie of the service", a.header, "Set-Cookie", "renewed=1")
+		//lint:ignore SA1008 a forged header is looked for as it would arrive
 		if v := a.seen.Header["X_auth_user"]; v != nil || a.seen.Header["X_Auth_User"] != nil {
 			t.Errorf("a forged X_Auth_User reached the application: %v", a.seen.Header)
 		}
@@ -919,6 +922,38 @@ var contractParts = []contractPart{
 			"http://all.test/", "v2 /",
 		)
 		contractShare(t, e, "http://canary.test/", 30, contractBasic("budi", "s3cret"))
+	}},
+
+	{"sticky", func(l *contractLab) {
+		l.add("kept", []string{"affinity", "cookie"}, "kept.test/=web")
+		l.add("kept-next", []string{"canary", "true", "canary-weight", "50"}, "kept.test/=v2")
+		l.apply(`
+kind: HTTPRoute
+metadata: {name: kept}
+spec:
+  parentRefs: [{name: gw}]
+  hostnames: [kept-route.test]
+  rules:
+  - backendRefs: [{name: web, port: 80, weight: 1}, {name: v2, port: 80, weight: 1}]
+    sessionPersistence: {type: Cookie}`)
+	}, func(t *testing.T, e *contractEngine) {
+		for _, address := range []string{"http://kept.test/", "http://kept-route.test/"} {
+			met := map[string]bool{}
+			for range 20 {
+				first := e.ask(t, address)
+				cookie, _, _ := strings.Cut(first.header.Get("Set-Cookie"), ";")
+				if !strings.HasPrefix(cookie, "__aerish_srv=") {
+					t.Fatalf("%s: no cookie in %v", address, first.header)
+				}
+				met[first.seen.App] = true
+				for range 5 {
+					if a := e.ask(t, address, "Cookie: "+cookie); a.seen.App != first.seen.App || a.header.Get("Set-Cookie") != "" {
+						t.Fatalf("%s: from %s to %s, %v", address, first.seen.App, a.seen.App, a.header)
+					}
+				}
+			}
+			expect(t, address+": applications", len(met), 2)
+		}
 	}},
 
 	{"policies", func(l *contractLab) {

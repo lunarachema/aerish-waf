@@ -18,8 +18,8 @@ ingressClass:
 gatewayApi:
   enabled: true
   className: aerish
-  # auto: make the GatewayClass when the cluster has the definitions. true | false: always | never.
-  # Use false when the class was made by hand: Helm does not take over objects of others.
+  # auto: make the GatewayClass when the cluster has the definitions and no class of that name that
+  # was made by hand: Helm does not take over objects of others. true | false: always | never.
   createClass: auto
   # A second installation in the same cluster needs another value here.
   controllerName: waf.aerish.com/gateway-controller
@@ -49,21 +49,38 @@ controller:
     policy: standard        # basic | standard | strict
   resources:
     requests: { cpu: 20m, memory: 64Mi }
-    limits: { memory: 256Mi }
+    limits: { memory: 384Mi }   # it also holds the files with sites and certificates (up to 192 MB)
 
 # ---- The pods that visitors reach -----------------------------------------------------------
 gateway:
   image:
     repository: aerish/waf-gateway
     tag: ""                 # empty = appVersion of the chart
-    pullPolicy: IfNotPresent
+    # Empty = Never for images named aerish/..., because that name on Docker Hub is not ours: they have to
+    # be on the nodes already. IfNotPresent for images of a registry.
+    pullPolicy: ""
   kind: Deployment          # or DaemonSet: one pod on every node
   replicas: 2
+  # More pods when the engines need more than this percentage of resources.requests.cpu on average. The two
+  # numbers belong together. One whole processor inspects about 750 small requests per second (measured on
+  # an Apple M5; count on less on a rented server). With the 200m below, the next pod already comes at 0.14
+  # processors, and all ten are there at about 1000 requests per second. With requests.cpu 500m, as in
+  # examples/values-autoscaling.yaml, that is at about 2700, and the reserved processors really exist.
   autoscaling:
     enabled: false
     minReplicas: 2
     maxReplicas: 10
     targetCPUUtilizationPercentage: 70
+    # Up at once, but at most twice as many pods every 30 seconds: a pod that starts needs its processor
+    # for the rules and looks busy. Down after five quiet minutes, one pod per minute, because each one
+    # still serves its visitors for drainSeconds. null = the way of Kubernetes itself.
+    behavior:
+      scaleUp:
+        stabilizationWindowSeconds: 0
+        policies: [{ type: Percent, value: 100, periodSeconds: 30 }]
+      scaleDown:
+        stabilizationWindowSeconds: 300
+        policies: [{ type: Pods, value: 1, periodSeconds: 60 }]
   service:
     enabled: true
     type: LoadBalancer      # LoadBalancer | NodePort | ClusterIP
@@ -94,6 +111,8 @@ gateway:
   trustedProxies: "127.0.0.0/8"
   httpTrustedProxies: ""    # HTTP proxies and CDNs; the word cloudflare stands for its addresses
   maxBodySize: 50m
+  # Of error and block pages, for visitors whose program names no language: id | en. Empty = console.language.
+  language: ""
   enforceThreatFeeds: false
   securityLog:
     stdout: false           # blocked and detected requests also in "kubectl logs", as JSON
@@ -106,7 +125,37 @@ gateway:
   # redis://:password@redis.example:6379/0. When Redis is away each pod counts for itself again.
   sharedLimits:
     existingSecret: ""
-  extraEnv: []              # for example CLICKHOUSE_URL
+  # Further settings of the engine, for example { name: CLICKHOUSE_URL, value: ... }. Its limits against
+  # overload follow from limits.memory and the processors by themselves, and seldom need a value here:
+  #   GOMEMLIMIT                empty = 85% of limits.memory; from there on memory is cleaned up more often
+  #   BODY_MEMORY_MB            memory for all uploads and forms together; empty = half of limits.memory
+  #   LARGE_BODY_WAIT_SECONDS   5: so long a large upload waits for its inspection
+  #   MAX_CONNECTIONS           connections at the same time; empty = follows from limits.memory
+  #   MAX_INSPECTIONS           requests inspected at the same time; empty = from the processors, 0 = no limit
+  #   INSPECTION_WAIT_MS        1000: so long a request waits for its turn (sixty times that in a queue that has just begun), then 503 with Retry-After
+  #   CLIENT_MAX_HEADER_SIZE    64k: all headers of a request together, from 8k to 1m
+  #   CLIENT_IDLE_SECONDS       60: visitors who send or take nothing for so long are disconnected
+  #   CLIENT_MIN_BODY_RATE      500: the slowest upload that is accepted, in bytes per second; 0 = no limit
+  #   RESPONSE_CACHE_MB         memory in each pod for kept answers, only taken by sites that switch the cache on;
+  #                             empty = an eighth of limits.memory, at most 512; 0 = nothing is kept
+  #   RATE_LIMIT_REDIS_TIMEOUT_MS   100: so long a pod waits for the Redis of sharedLimits, then it counts alone
+  #   RATE_LIMIT_REDIS_PREFIX   aerish:waf:ratelimit: another one for each installation that shares a Redis
+  #   HTTP2_CLEARTEXT           on: HTTP/2 without TLS on the HTTP port, for gRPC behind a load balancer; off
+  #   SHUTDOWN_TIMEOUT_SECONDS  20: open requests get so long after drainSeconds; more needs more
+  #                             terminationGracePeriodSeconds (drainSeconds + this + 5)
+  #   SECURITY_LOG_MAX_MB       100: size of one file of the security log
+  #   CLICKHOUSE_URL            http://clickhouse:8123, for the charts of the traffic dashboard, which is no part of this chart
+  #   CLICKHOUSE_BUFFER_MB      32: events that are kept while ClickHouse does not answer
+  #   ALLOWED_PRIVATE_ORIGINS   applications at link-local and other addresses where a cloud hands out access keys, which are
+  #                             never connected to otherwise (names, *.name, addresses, ranges)
+  #   DEFAULT_POLICY            standard: for sites of the Console that name no level (basic | standard | strict)
+  #   ENGINE_OVERRIDE           for an emergency, one mode for ALL sites: DetectionOnly = only record, Off = no
+  #                             attack rules, On = block
+  # A value that cannot be read is named in the log of the container waf, and the default is used.
+  extraEnv: []
+  # What a pod gets for certain (requests) and what it may not pass (limits). An idle engine with one site
+  # uses about 80 MB; own rules per site, uploads and many visitors at once need more. There is no limit for
+  # the processor on purpose: a pod may use what the node has left, instead of being slowed down.
   resources:
     requests: { cpu: 200m, memory: 384Mi }
     limits: { memory: 1Gi }
@@ -136,7 +185,7 @@ console:
   image:
     repository: aerish/console
     tag: ""
-    pullPolicy: IfNotPresent
+    pullPolicy: ""          # as above
   user: admin               # the first password is printed in the log of the pod
   # What the page "Kubernetes" may do in the cluster: write | read | none
   kubernetesAccess: write
@@ -158,6 +207,7 @@ console:
     accessModes: [ReadWriteOnce]
     existingClaim: ""
   timezone: Asia/Jakarta
+  language: ""              # of the Console: id | en. Empty = id. Everybody can switch on the page
   logRetentionDays: 90
   logTotalMB: 2048
   publicIp: ""              # address that domains must point to; only shown and checked
@@ -166,6 +216,31 @@ console:
     enabled: false
     email: ""
     directory: https://acme-v02.api.letsencrypt.org/directory
+  # Further settings of the Console, for example { name: SESSION_TTL_HOURS, value: "4" }. Secrets belong into a
+  # Secret, with valueFrom.
+  #   CONSOLE_PASSWORD          the first password, instead of one that is made and printed in the log
+  #   CONSOLE_SECRET            the key of the sessions; empty = made at the first start and kept in the volume
+  #   COOKIE_SECURE             true when the Console is only opened over HTTPS
+  #   CONSOLE_TRUSTED_PROXIES   proxies in front of the Console itself, as addresses or ranges
+  #   SESSION_TTL_HOURS         8: longest time somebody stays signed in
+  #   LOGIN_MAX_FAILS, LOGIN_LOCKOUT_MINUTES, LOGIN_FAIL_WINDOW_MINUTES    5, 15, 15: failed sign-ins of one address
+  #   API_TOKEN_TTL_DAYS, API_TOKEN_MAX_TTL_DAYS    90, 3650: how long tokens for programs are valid
+  #   AUDIT_RETENTION_DAYS      365: how long the audit trail is kept; 0 = for ever
+  #   REVISIONS_MAX, REVISIONS_SITE_MB    50, 20: history of each site, versions that stay after a year, and MB
+  #   BACKUP_MAX_MB             200: all automatic backups together
+  #   CERT_RENEW_THRESHOLD_DAYS 30: certificates of console.acme are renewed so many days before their end
+  #   DNS_CHECK_SERVERS         1.1.1.1,8.8.8.8: to check the addresses of sites
+  #   ORIGIN_HOST_ALLOWLIST     when set, sites may only use these applications (names, *.name, addresses, ranges)
+  #   ALLOWED_PRIVATE_ORIGINS   applications at an address that is refused otherwise: this machine itself, and where a
+  #                             cloud hands out access keys; put it into gateway.extraEnv as well
+  #   THREAT_INTEL_FEEDS, THREAT_INTEL_REFRESH_HOURS    public lists of attackers, and every 12 hours
+  #   ABUSEIPDB_KEY, ABUSEIPDB_CONFIDENCE    one more list with your key, and 90
+  #   TOR_EXIT_LIST_URL, VPN_DC_FEED_URLS    copies of these lists for a cluster without internet
+  #   OIDC_ENABLED, OIDC_ISSUER, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET, OIDC_REDIRECT_URI, OIDC_ALLOWED_DOMAINS, OIDC_SCOPES,
+  #   OIDC_ROLE_CLAIM, OIDC_DEFAULT_ROLE    sign-in with an office account; easier on the page Users, which tests it
+  #   LDAP_ENABLED, LDAP_URL, LDAP_START_TLS, LDAP_TLS_REJECT_UNAUTHORIZED, LDAP_BIND_DN_TEMPLATE, LDAP_BASE_DN,
+  #   LDAP_ROLE_ATTRIBUTE, LDAP_DEFAULT_ROLE    the same with a directory
+  #   AERISH_LICENSE_PUBKEY     public key to check a licence; empty = none
   extraEnv: []
   resources:
     requests: { cpu: 50m, memory: 128Mi }
@@ -179,12 +254,32 @@ console:
 networkPolicy:
   enabled: true
   metricsFrom: []           # peers that may read the metrics, as in a NetworkPolicy
+  # What the pods may reach themselves. false: this chart limits nothing, which is right for most clusters.
+  # true: for a namespace where another policy forbids everything that goes out. Then these work: names (DNS), all
+  # pods of the cluster (your applications), and the ports 80, 443 and 6443 everywhere, for the API server, the keys
+  # of tokens (jwks_url), lists of attackers, certificates and webhooks. Nothing else, and never the web address
+  # with the secrets of a cloud (169.254.169.254).
+  egress:
+    enabled: false
+    to: []                  # more, as rules of a NetworkPolicy: applications outside the cluster, mail, Redis, LDAP
+    #  - to: [{ ipBlock: { cidr: 10.20.0.0/16 } }]
+    #    ports: [{ port: 8080 }, { port: 6379 }]
 
+# The numbers for Prometheus. The three parts below need programs that this chart does not install.
 metrics:
   serviceMonitor:           # needs the Prometheus Operator
     enabled: false
     interval: 30s
     labels: {}
+  # Alerts with what they mean and what to do, the same as deployment/monitoring/alerts.yaml.
+  prometheusRule:           # needs the Prometheus Operator
+    enabled: false
+    labels: {}              # kube-prometheus-stack looks for its own: { release: NAME-OF-THAT-RELEASE }
+  # The dashboard deployment/monitoring/grafana-aerish.json in a ConfigMap, for the sidecar of Grafana.
+  dashboard:
+    enabled: false
+    labels: { grafana_dashboard: "1" }
+    annotations: {}         # for example a folder: { grafana_folder: Aerish }
 
 crds:
   install: true             # they stay in the cluster when the chart is removed

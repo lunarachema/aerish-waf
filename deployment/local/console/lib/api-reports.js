@@ -14,6 +14,7 @@ const { fail } = require('./fail');
 const { sendJson } = require('./http');
 const { controls } = require('./report-controls');
 const { getSettings } = require('./settings');
+const { engineView, modeNow } = require('./site-view');
 const { isActive } = require('./site-exceptions');
 
 // Reading, signing in and out are no changes.
@@ -29,10 +30,10 @@ async function adminChanges(from, to) {
   return { total, by_action: top(byAction, 30).map(({ key, count }) => ({ action: key, count })) };
 }
 
-function coverageOf(s) {
+function coverageOf(s, engine) {
   const tls = s.tls !== 'off'; const c = tls ? certInfo(s) : null; const active = (list) => (Array.isArray(list) ? list.filter(isActive).length : 0);
   return {
-    site_id: s.id, domain: s.domain, mode: s.mode, policy: s.policy || null, tls, tls_min: tls ? s.tls_min || '1.2' : null, redirect: !!s.redirect,
+    site_id: s.id, domain: s.domain, mode: modeNow(s, engine), policy: s.policy || null, tls, tls_min: tls ? s.tls_min || '1.2' : null, redirect: !!s.redirect,
     cert_source: c ? c.source : null, cert_trusted: !!(c && c.trusted), cert_days_left: c ? c.days_left : null, dns: s.dns_status || 'unknown',
     exceptions: active(s.rule_exceptions), bypass_rules: active(s.bypass_rules), rate_limit: !!(s.rate_limit && s.rate_limit.enabled), data_protection: !!(s.dlp && s.dlp.enabled),
   };
@@ -60,9 +61,9 @@ async function handleReportsApi(req, res, pathname, method) {
   if (pathname !== '/api/reports/summary') throw fail(404, 'Unknown address.', null, { code: 'not_found' });
   const f = parseFilter(new URL(req.url, 'http://localhost').searchParams, '30d');
   // Everything else in the filter belongs to the page Events.
-  Object.assign(f, { action: '', threat: null, rule: '', ip: '', country: '', method: '', q: '' });
-  const { source, reason } = await pick(); const { sites } = siteIndex();
-  const chosen = f.site ? sites.filter((s) => s.domain === f.site.name) : sites; const coverage = chosen.map(coverageOf);
+  Object.assign(f, { attacks: true, action: '', threat: null, rule: '', ip: '', country: '', method: '', q: '' });
+  const [{ source, reason }, engine] = await Promise.all([pick(), engineView()]); const { sites } = siteIndex();
+  const chosen = f.site ? sites.filter((s) => s.domain === f.site.name) : sites; const coverage = chosen.map((s) => coverageOf(s, engine));
   const [figures, changes, audit] = await Promise.all([source ? events(source, f) : NOTHING, adminChanges(f.from, f.to), verifyAudit()]);
   const days = parseInt(process.env.SECURITY_LOG_RETENTION_DAYS || '30', 10) || 30;
   return sendJson(res, 200, {

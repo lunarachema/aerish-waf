@@ -372,10 +372,12 @@ func newAuthClient(verify bool) *http.Client {
 
 // authMayDial decides which addresses may be asked. Whoever may create an Ingress writes
 // the address, and the control port and other helpers trust their own machine; link-local
-// is where clouds hand out credentials. Tests change it.
-var authMayDial = func(ip netip.Addr) bool { return ip.Unmap().IsGlobalUnicast() }
+// and a few others are where clouds hand out credentials. Tests change it.
+var authMayDial = func(ip netip.Addr) bool {
+	return ip.Unmap().IsGlobalUnicast() && !inPrefixes(ip, cloudServices) && !inPrefixes(ip, noServer)
+}
 
-var errOwnMachine = errors.New("it must not be on the machine of the WAF itself or on a link-local address")
+var errOwnMachine = errors.New("it must not be on the machine of the WAF itself or at an address of the cloud around it")
 
 // refuseOwnMachine sees the address after the name was looked up, so no DNS answer gets
 // around it.

@@ -9,6 +9,7 @@ package main
 
 import (
 	"html"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -37,6 +38,7 @@ var pageKinds = map[int]pageKind{
 	http.StatusBadRequest: {"bad_request",
 		pageText{"Permintaan tidak lengkap", "Server tidak dapat membaca permintaan ini.", "Muat ulang halaman sebelumnya, lalu coba lagi."},
 		pageText{"Incomplete request", "The server could not read this request.", "Reload the previous page and try again."}},
+	http.StatusUnauthorized: signInNeeded,
 	http.StatusForbidden: {"blocked",
 		pageText{"Permintaan ditolak", "Sistem keamanan situs ini menolak permintaan Anda.", adviceContactID},
 		pageText{"Request blocked", "The security system of this site refused your request.", adviceContactEN}},
@@ -83,8 +85,13 @@ func writeBlock(w http.ResponseWriter, r *http.Request, status int) {
 }
 
 // writeGatewayError answers for an origin that failed (502, 503, 504) or a request the
-// WAF could not read (400, 408, 413).
-func writeGatewayError(w http.ResponseWriter, r *http.Request, status int) { writePage(w, r, status) }
+// WAF could not read (400, 408, 413). Programs learn from the first ones when to come back.
+func writeGatewayError(w http.ResponseWriter, r *http.Request, status int) {
+	if status >= http.StatusBadGateway && status <= http.StatusGatewayTimeout && w.Header().Get("Retry-After") == "" {
+		w.Header().Set("Retry-After", "5")
+	}
+	writePage(w, r, status)
+}
 
 // writeUnknownHost answers for a name that belongs to no site.
 func writeUnknownHost(w http.ResponseWriter, r *http.Request) { writePage(w, r, http.StatusNotFound) }
@@ -110,6 +117,11 @@ func writePage(w http.ResponseWriter, r *http.Request, status int) {
 }
 
 func writePageKind(w http.ResponseWriter, r *http.Request, status int, kind pageKind) {
+	writePageUntil(w, r, status, kind, time.Time{})
+}
+
+// writePageUntil also says when the site will be back; a zero time says nothing.
+func writePageUntil(w http.ResponseWriter, r *http.Request, status int, kind pageKind, until time.Time) {
 	id, settings := "", &engineSettings{}
 	if q := reqFrom(r.Context()); q != nil {
 		id, q.ownPage = q.id, true
@@ -134,12 +146,16 @@ func writePageKind(w http.ResponseWriter, r *http.Request, status int, kind page
 		h.Del(name) // may be left over from an origin's answer that is not delivered
 	}
 	if wantsJSON(r) {
-		body := jsonLine(map[string]string{"error": kind.code, "reference": id, "message": text.message + " " + text.advice})
+		answer := map[string]string{"error": kind.code, "reference": id, "message": text.message + " " + text.advice}
+		if !until.IsZero() {
+			answer["until"] = until.UTC().Format(time.RFC3339)
+		}
+		body := jsonLine(answer)
 		sendPage(w, r, status, "application/json; charset=utf-8", string(body))
 		return
 	}
 	h.Set("Content-Security-Policy", pageCSP)
-	sendPage(w, r, status, "text/html; charset=utf-8", errorPageHTML(status, lang, text, id, settings))
+	sendPage(w, r, status, "text/html; charset=utf-8", errorPageHTML(status, lang, text, id, settings, until))
 }
 
 func sendPage(w http.ResponseWriter, r *http.Request, status int, contentType, body string) {
@@ -164,8 +180,23 @@ func wantsJSON(r *http.Request) bool {
 		strings.EqualFold(r.Header.Get("Sec-Fetch-Dest"), "empty")
 }
 
+// defaultLang is the language of the installation, id or en. main sets it before the first visitor.
+var defaultLang = "id"
+
+// langEnv reads it from the environment.
+func langEnv() string {
+	switch lang := strings.ToLower(strings.TrimSpace(env("DEFAULT_LANG", "id"))); lang {
+	case "id", "en":
+		return lang
+	case "":
+	default:
+		log.Printf("[aerish-coraza] DEFAULT_LANG is %q, not id or en. id is used.", lang)
+	}
+	return "id"
+}
+
 // pageLanguage is the owner's choice (id or en), else the first of the two languages in
-// Accept-Language. Without a preference it is Indonesian; another language gets English.
+// Accept-Language. Without a preference it is that of the installation; another language gets English.
 func pageLanguage(r *http.Request, setting string) string {
 	if setting == "id" || setting == "en" {
 		return setting
@@ -181,7 +212,7 @@ func pageLanguage(r *http.Request, setting string) string {
 		}
 	}
 	if strings.TrimSpace(accept) == "" || accept == "*" {
-		return "id"
+		return defaultLang
 	}
 	return "en"
 }
@@ -197,10 +228,10 @@ func pageHead(lang, title string, status int) string {
 		"<title>" + html.EscapeString(title) + "</title>\n<style>" + pageStyle + "</style></head>\n<body><main>" + pageScene(status, lang) + "\n<div class=\"text\">\n"
 }
 
-func errorPageHTML(status int, lang string, text pageText, id string, s *engineSettings) string {
-	labels := map[string]string{"ref": "Reference number", "time": "Time", "contact": "Contact", "copy": "Copy", "copied": "Copied", "help": "Get help"}
+func errorPageHTML(status int, lang string, text pageText, id string, s *engineSettings, until time.Time) string {
+	labels := map[string]string{"until": "Expected back", "ref": "Reference number", "time": "Time", "contact": "Contact", "copy": "Copy", "copied": "Copied", "help": "Get help"}
 	if lang == "id" {
-		labels = map[string]string{"ref": "Nomor referensi", "time": "Waktu", "contact": "Kontak", "copy": "Salin", "copied": "Tersalin", "help": "Dapatkan bantuan"}
+		labels = map[string]string{"until": "Diperkirakan kembali", "ref": "Nomor referensi", "time": "Waktu", "contact": "Kontak", "copy": "Salin", "copied": "Tersalin", "help": "Dapatkan bantuan"}
 	}
 	esc := html.EscapeString
 	var b strings.Builder
@@ -212,7 +243,14 @@ func errorPageHTML(status int, lang string, text pageText, id string, s *engineS
 	if s.BlockPage.Note != "" {
 		b.WriteString("<p>" + esc(s.BlockPage.Note) + "</p>\n")
 	}
-	b.WriteString("<dl><dt>" + labels["ref"] + "</dt><dd><code id=\"ref\">" + esc(id) + "</code><button id=\"copy\" type=\"button\" hidden>" + labels["copy"] + "</button></dd>\n")
+	b.WriteString("<dl>")
+	if !until.IsZero() {
+		// The browser knows the visitor's time zone; without JavaScript it stays UTC.
+		until = until.UTC()
+		b.WriteString("<dt>" + labels["until"] + "</dt><dd><time id=\"until\" datetime=\"" + until.Format(time.RFC3339) + "\">" + until.Format("2006-01-02 15:04") + " UTC</time></dd>\n" +
+			"<script>try{(function(t){t.textContent=new Date(t.getAttribute('datetime')).toLocaleString('" + lang + "',{dateStyle:'long',timeStyle:'short'})})(document.getElementById('until'))}catch(e){}</script>\n")
+	}
+	b.WriteString("<dt>" + labels["ref"] + "</dt><dd><code id=\"ref\">" + esc(id) + "</code><button id=\"copy\" type=\"button\" hidden>" + labels["copy"] + "</button></dd>\n")
 	b.WriteString("<dt>" + labels["time"] + "</dt><dd>" + time.Now().UTC().Format("2006-01-02 15:04:05") + " UTC</dd>\n")
 	if s.BlockPage.Contact != "" {
 		b.WriteString("<dt>" + labels["contact"] + "</dt><dd>" + esc(s.BlockPage.Contact) + "</dd>\n")

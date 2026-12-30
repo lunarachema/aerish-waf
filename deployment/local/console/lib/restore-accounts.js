@@ -8,7 +8,9 @@
 //   - the emergency account from the server's environment is never removed: removing it
 //     would bring back the password in the .env file;
 //   - at least one administrator with a password must remain.
+const { isDeepStrictEqual } = require('util');
 const { CONSOLE_PASSWORD, CONSOLE_USER } = require('./config');
+const { giveSignIn } = require('./accounts');
 const { fail } = require('./fail');
 const { isOn } = require('./mfa');
 
@@ -17,6 +19,8 @@ const RESERVED = ['__proto__', 'constructor', 'prototype'];
 const ROLES = ['admin', 'operator', 'viewer'];
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const canSignIn = (name, u) => !!(u.pass_hash && u.pass_salt) || (!!u.env_bootstrap && name === CONSOLE_USER && !!CONSOLE_PASSWORD);
+// Whoever could sign in before, and nobody else: the same password, or the same person at the office.
+const sameSignIn = (a, b) => ['pass_hash', 'pass_salt', 'source', 'external_id'].every((k) => (a[k] || '') === (b[k] || ''));
 const administrators = (users) => Object.keys(users).filter((n) => users[n].role === 'admin' && !users[n].disabled && !users[n].source && canSignIn(n, users[n]));
 
 function merged(mine, theirs, name, report) {
@@ -37,11 +41,12 @@ function created(theirs, name, report, now) {
 }
 
 // current, incoming: { users: { name: record } }. actor: name of the signed-in administrator,
-// or null for an API token. Returns { next, report }; throws when nobody could sign in afterwards.
-function planAccounts(current, incoming, { mode, actor }) {
+// or null for an API token; by: the person behind it. Returns { next, report, given }: given are
+// the administrators with a sign-in from the file. Throws when nobody could sign in afterwards.
+function planAccounts(current, incoming, { mode, actor, by }) {
   const report = { added: [], changed: [], unchanged: 0, removed: [], kept: [], need_password: [], need_mfa: [] };
   const now = new Date().toISOString();
-  const users = {};
+  const users = {}; const given = [];
   for (const [name, raw] of Object.entries(incoming.users)) {
     if (!NAME.test(name) || RESERVED.includes(name) || !ROLES.includes(raw.role)) {
       throw fail(400, 'This backup contains an account that cannot be used here.', null, { field: 'bundle', code: 'bad_backup', errors: [{ field: 'accounts', error: String(name).slice(0, 60) }] });
@@ -53,8 +58,18 @@ function planAccounts(current, incoming, { mode, actor }) {
     // This flag means "the password in this server's .env"; only our own emergency account may have it.
     if (name !== CONSOLE_USER) delete theirs.env_bootstrap;
     users[name] = mine ? merged(mine, theirs, name, report) : created(theirs, name, report, now);
+    // Since when somebody is an administrator decides what they may approve (lib/approval.js),
+    // so it is never taken from the file.
+    const u = users[name]; delete u.admin_since;
+    if (u.role === 'admin' && !(mine && mine.role === 'admin')) u.admin_since = now;
+    else if (u.role === 'admin') { u.created_at = mine.created_at; if (mine.admin_since) u.admin_since = mine.admin_since; }
+    // The same for who gave the way in: the one who brings the file may have written it, also that
+    // this is from now on the office account of somebody else.
+    const kept = mine && sameSignIn(mine, u);
+    if (kept) { if (mine.sign_in_given) u.sign_in_given = mine.sign_in_given; else delete u.sign_in_given; } else giveSignIn(u, by);
+    if (u.role === 'admin' && !(kept && mine.role === 'admin')) given.push(name);
     if (!mine) report.added.push(name);
-    else if (JSON.stringify(users[name]) === JSON.stringify(mine)) report.unchanged += 1;
+    else if (isDeepStrictEqual(users[name], mine)) report.unchanged += 1; // whoever changed has to sign in again
     else report.changed.push(name);
   }
   for (const [name, mine] of Object.entries(current.users)) {
@@ -65,7 +80,7 @@ function planAccounts(current, incoming, { mode, actor }) {
   if (!administrators(users).length && administrators(current.users).length) {
     throw fail(409, 'After this restore no administrator could sign in, so nothing was changed. Sign in with your own account and try again.', null, { code: 'would_lock_out' });
   }
-  return { next: { ...current, users }, report };
+  return { next: { ...current, users }, report, given };
 }
 
 module.exports = { administrators, planAccounts };

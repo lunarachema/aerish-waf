@@ -1,6 +1,8 @@
 # Aerish WAF for Kubernetes, without Helm. Made by build-manifest.sh from the chart: change the
 # chart, not this file.
 #   kubectl apply -f aerish-waf.yaml
+# Images named aerish/... are never fetched, because that name on Docker Hub is not ours. For images in
+# your registry: VERSION=0.1.0 REGISTRY=registry.example.com/team build-manifest.sh
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -397,8 +399,67 @@ spec:
                           type: array
                         enabled:
                           type: boolean
+                        graphql:
+                          properties:
+                            introspection:
+                              enum:
+                              - allow
+                              - block
+                              type: string
+                            max_aliases:
+                              type: integer
+                            max_batch:
+                              type: integer
+                            max_depth:
+                              type: integer
+                            max_root_fields:
+                              type: integer
+                            mode:
+                              enum:
+                              - "off"
+                              - monitor
+                              - block
+                              type: string
+                            paths:
+                              items:
+                                type: string
+                              type: array
+                          type: object
                         json_only:
                           type: boolean
+                        jwt:
+                          properties:
+                            algorithms:
+                              items:
+                                type: string
+                              type: array
+                            audience:
+                              items:
+                                type: string
+                              type: array
+                            cookie:
+                              type: string
+                            exempt_paths:
+                              items:
+                                type: string
+                              type: array
+                            header:
+                              type: string
+                            issuer:
+                              type: string
+                            jwks:
+                              type: string
+                            jwks_url:
+                              type: string
+                            leeway:
+                              type: integer
+                            mode:
+                              enum:
+                              - "off"
+                              - monitor
+                              - block
+                              type: string
+                          type: object
                         openapi:
                           properties:
                             check:
@@ -470,6 +531,8 @@ spec:
                       type: object
                     bot_block:
                       properties:
+                        ai_training:
+                          type: boolean
                         block_empty_ua:
                           type: boolean
                         enabled:
@@ -492,9 +555,29 @@ spec:
                             type: array
                         type: object
                       type: array
+                    cache:
+                      properties:
+                        enabled:
+                          type: boolean
+                        max_mb:
+                          type: integer
+                        paths:
+                          items:
+                            type: string
+                          type: array
+                        stale_if_error:
+                          type: integer
+                      type: object
                     challenge:
                       properties:
                         enabled:
+                          type: boolean
+                      type: object
+                    compression:
+                      properties:
+                        enabled:
+                          type: boolean
+                        html:
                           type: boolean
                       type: object
                     conn_limit:
@@ -506,8 +589,16 @@ spec:
                     custom_rules:
                       items:
                         properties:
+                          action:
+                            enum:
+                            - block
+                            - log
+                            - challenge
+                            type: string
                           description:
                             type: string
+                          enabled:
+                            type: boolean
                           field:
                             type: string
                           name:
@@ -515,7 +606,20 @@ spec:
                           op:
                             type: string
                           value:
-                            type: string
+                            x-kubernetes-preserve-unknown-fields: true
+                          when:
+                            items:
+                              properties:
+                                field:
+                                  type: string
+                                name:
+                                  type: string
+                                op:
+                                  type: string
+                                value:
+                                  x-kubernetes-preserve-unknown-fields: true
+                              type: object
+                            type: array
                         type: object
                       type: array
                     dlp:
@@ -574,6 +678,24 @@ spec:
                           enum:
                           - allow
                           - block
+                          type: string
+                      type: object
+                    health_check:
+                      properties:
+                        eject_errors:
+                          type: boolean
+                      type: object
+                    maintenance:
+                      properties:
+                        allow_ips:
+                          items:
+                            type: string
+                          type: array
+                        enabled:
+                          type: boolean
+                        message:
+                          type: string
+                        until:
                           type: string
                       type: object
                     mode:
@@ -748,6 +870,14 @@ spec:
                         enabled:
                           type: boolean
                       type: object
+                    sticky:
+                      properties:
+                        mode:
+                          enum:
+                          - "off"
+                          - cookie
+                          type: string
+                      type: object
                     tls_min:
                       enum:
                       - "1.1"
@@ -781,6 +911,17 @@ spec:
                           enum:
                           - standard
                           - strict
+                          type: string
+                      type: object
+                    websocket:
+                      properties:
+                        max_message_kb:
+                          type: integer
+                        mode:
+                          enum:
+                          - "off"
+                          - monitor
+                          - block
                           type: string
                       type: object
                   type: object
@@ -1072,7 +1213,7 @@ spec:
       containers:
         - name: console
           image: aerish/console:local
-          imagePullPolicy: IfNotPresent
+          imagePullPolicy: Never
           env:
             - { name: AERISH_VERSION, value: "local" }
             - { name: WAF_ENGINE, value: coraza }
@@ -1172,6 +1313,8 @@ spec:
         kubectl.kubernetes.io/default-container: waf
     spec:
       serviceAccountName: aerish-waf-gateway
+      # Only the controller may read Secrets. Its key is not mounted in the container that visitors reach.
+      automountServiceAccountToken: false
       # After drainSeconds the engine still gives open requests 20 seconds.
       terminationGracePeriodSeconds: 55
       securityContext:
@@ -1183,7 +1326,7 @@ spec:
       containers:
         - name: waf
           image: aerish/waf-gateway:local
-          imagePullPolicy: IfNotPresent
+          imagePullPolicy: Never
           command: [/coraza-waf]
           env:
             - { name: WAF_NODE, valueFrom: { fieldRef: { fieldPath: metadata.name } } }
@@ -1199,6 +1342,7 @@ spec:
             - { name: CLIENT_MAX_BODY_SIZE, value: "50m" }
             - { name: THREAT_INTEL_ENFORCE, value: "false" }
             - { name: SECURITY_LOG_DIR, value: /var/log/aerish }
+            - { name: LAST_GOOD_FILE, value: /state/last-good.json }   # for a restart of this container with settings that are refused
             - { name: SECURITY_LOG_STDOUT, value: "false" }
             - { name: SECURITY_LOG_TOTAL_MB, value: "512" }
             - { name: SECURITY_LOG_RETENTION_DAYS, value: "7" }
@@ -1207,15 +1351,21 @@ spec:
             - { name: http, containerPort: 8080 }
             - { name: https, containerPort: 8443 }
             - { name: control, containerPort: 18081 }
-          # /healthz is 503 until the sites are loaded, and while the pod is shutting down.
+          # The control port opens when all sites are loaded. With many sites on a busy node that takes
+          # minutes: up to ten, before the pod counts as stuck and is started again.
+          startupProbe:
+            tcpSocket: { port: control }
+            periodSeconds: 2
+            failureThreshold: 300
+          # /healthz is 503 until the sites are loaded, and while the pod is shutting down. A crowd of
+          # visitors makes the answer slow. That must not take all pods away at the same moment.
           readinessProbe:
             httpGet: { path: /healthz, port: control }
             periodSeconds: 3
-            timeoutSeconds: 3
-            failureThreshold: 2
+            timeoutSeconds: 5
+            failureThreshold: 3
           livenessProbe:
             tcpSocket: { port: control }
-            initialDelaySeconds: 20
             periodSeconds: 10
             timeoutSeconds: 5
             failureThreshold: 6
@@ -1236,10 +1386,11 @@ spec:
             - { name: data, mountPath: /data, readOnly: true }
             - { name: certs, mountPath: /etc/aerish/certs, readOnly: true }
             - { name: logs, mountPath: /var/log/aerish }
+            - { name: state, mountPath: /state }
             - { name: tmp, mountPath: /tmp }
         - name: controller
           image: aerish/waf-gateway:local
-          imagePullPolicy: IfNotPresent
+          imagePullPolicy: Never
           command: [/ingress-controller]
           env:
             - { name: POD_NAME, valueFrom: { fieldRef: { fieldPath: metadata.name } } }
@@ -1267,15 +1418,17 @@ spec:
           readinessProbe:
             httpGet: { path: /readyz, port: controller }
             periodSeconds: 3
+            timeoutSeconds: 5         # the engine next to it may need all processors
           livenessProbe:
             httpGet: { path: /healthz, port: controller }
             initialDelaySeconds: 90   # it waits for the API server and for its key first
             periodSeconds: 10
+            timeoutSeconds: 5
             failureThreshold: 6
           lifecycle: { preStop: { exec: { command: [/coraza-waf, --wait, "30"] } } }
           resources:
             limits:
-              memory: 256Mi
+              memory: 384Mi
             requests:
               cpu: 20m
               memory: 64Mi
@@ -1284,11 +1437,20 @@ spec:
             readOnlyRootFilesystem: true
             capabilities: { drop: [ALL] }
           volumeMounts:
+            - { name: account, mountPath: /var/run/secrets/kubernetes.io/serviceaccount, readOnly: true }
             - { name: data, mountPath: /data }
             - { name: certs, mountPath: /etc/aerish/certs }
       volumes:
+        # What Kubernetes mounts in every container by itself. The key ends after an hour and is renewed.
+        - name: account
+          projected:
+            sources:
+              - serviceAccountToken: { path: token, expirationSeconds: 3607 }
+              - configMap: { name: kube-root-ca.crt, items: [{ key: ca.crt, path: ca.crt }] }
+              - downwardAPI: { items: [{ path: namespace, fieldRef: { fieldPath: metadata.namespace } }] }
         - { name: data, emptyDir: { medium: Memory, sizeLimit: 128Mi } }   # with the copy of the Console's certificates: private keys never reach a disk
         - { name: certs, emptyDir: { medium: Memory, sizeLimit: 64Mi } }
+        - { name: state, emptyDir: { medium: Memory, sizeLimit: 32Mi } }   # settings can hold passwords for the application
         - { name: logs, emptyDir: { sizeLimit: 768Mi } }
         - { name: tmp, emptyDir: { sizeLimit: 256Mi } }
       tolerations:

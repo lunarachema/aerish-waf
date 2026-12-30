@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 )
 
@@ -29,6 +30,10 @@ type site struct {
 	Routes         []siteRoute       `json:"routes"`         // other origins for some paths (routes.go)
 	OriginOptions  originOptions     `json:"origin_options"` // timeouts, Host and TLS towards the origins (upstream.go)
 	HealthCheck    originHealthCheck `json:"health_check"`   // background checks of the origins (origins.go)
+	Sticky         stickyCfg         `json:"sticky"`         // a visitor stays with one origin (sticky.go)
+	Maintenance    maintenanceCfg    `json:"maintenance"`    // 503 for everybody but a few addresses (maintenance.go)
+	Compression    compressionCfg    `json:"compression"`    // gzip for what the origin sends unpacked (compress.go)
+	Cache          cacheCfg          `json:"cache"`          // answers for everybody are kept in memory (cache.go)
 	Policy         string            `json:"policy"`         // basic | standard | strict
 	Mode           string            `json:"mode"`           // off | monitor | block
 	RuleExceptions []ruleException   `json:"rule_exceptions"`
@@ -36,7 +41,7 @@ type site struct {
 	// rule 911100) for THIS host. Empty = defaultCRSAllowedMethods. Not to be confused
 	// with api_security.allowed_methods, which is a separate pre-WAF positive gate.
 	CRSAllowedMethods []string `json:"crs_allowed_methods"`
-	// Pre-WAF policy layers (ported from the nginx path - see policy.go / enrich.go).
+	// Pre-WAF policy layers (policy.go).
 	AccessRules accessRules  `json:"access_rules"`
 	RateLimit   rateLimitCfg `json:"rate_limit"`
 	RateRules   []rateRule   `json:"rate_rules"` // limits for single pages (raterules.go)
@@ -62,6 +67,7 @@ type site struct {
 	Challenge   challengeCfg         `json:"challenge"`          // browser check (challenge.go)
 	UploadCheck uploadCheckCfg       `json:"upload_check"`       // is a file what its name says? (uploadcheck.go)
 	Dynamic     dynamicProtectionCfg `json:"dynamic_protection"` // inject /__aerish/cdp.js into HTML (client_protection.go)
+	WebSocket   websocketCfg         `json:"websocket"`          // inspection of the messages that visitors send (websocket.go)
 }
 
 func env(k, d string) string {
@@ -75,6 +81,7 @@ func env(k, d string) string {
 // the others down, so it carries its error instead.
 type siteEntry struct {
 	site    site
+	raw     json.RawMessage // as it was read
 	err     error
 	ingress bool // from the ingress controller (ingress.go), not from the Console
 	taken   bool // an ingress site whose name belongs to a site of the Console
@@ -95,11 +102,18 @@ func decodeSites(b []byte) ([]siteEntry, error) {
 	for i, item := range raw {
 		if err := json.Unmarshal(item, &entries[i].site); err != nil {
 			var name struct {
-				Domain string `json:"domain"`
+				Domain  string   `json:"domain"`
+				Aliases []string `json:"aliases"`
+				Deep    bool     `json:"wildcard_deep"`
 			}
 			_ = json.Unmarshal(item, &name)
-			entries[i] = siteEntry{site: site{Domain: name.Domain}, err: err}
+			entries[i] = siteEntry{site: site{Domain: name.Domain, Aliases: name.Aliases, WildcardDeep: name.Deep}, err: err}
 		}
+		entries[i].raw = item
+	}
+	// ["a.test"] or a list of something else. An empty list has a meaning: there are no sites.
+	if len(entries) > 0 && !slices.ContainsFunc(entries, func(e siteEntry) bool { return e.domain() != "" }) {
+		return nil, errors.New("no entry of the list is a site with a domain")
 	}
 	return entries, nil
 }

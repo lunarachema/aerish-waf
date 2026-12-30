@@ -1,5 +1,24 @@
 {{- $name := include "aerish.fullname" . -}}
 Aerish WAF is installed. Ingresses with "ingressClassName: {{ .Values.ingressClass.name }}" are served by it.
+{{- $ours := list }}{{ $fetched := list }}
+{{- range $i := ternary (list .Values.gateway.image .Values.console.image) (list .Values.gateway.image) .Values.console.enabled }}
+{{- if regexMatch "^((index\\.)?docker\\.io/)?aerish/" $i.repository }}
+{{- $image := printf "%s:%s" $i.repository (default $.Chart.AppVersion $i.tag) }}
+{{- if eq (include "aerish.pullPolicy" $i) "Never" }}{{ $ours = append $ours $image }}{{ else }}{{ $fetched = append $fetched $image }}{{ end }}
+{{- end }}
+{{- end }}
+{{- with $ours }}
+
+THE IMAGES ARE NOT FETCHED: {{ join " and " . }}
+The name "aerish" on Docker Hub is not ours. Without these images on every node the pods stay at "ErrImageNeverPull".
+Send them to your own registry (deployment/kubernetes/publish-images.sh), then set gateway.image.repository,
+console.image.repository and both tags, as in examples/values-registry.yaml.
+{{- end }}
+{{- with $fetched }}
+
+WARNING: {{ join " and " . }} may be fetched from Docker Hub, where the name "aerish" is not ours. The gateway may
+read the Secrets of this cluster. Set the repository of your own registry, or pullPolicy: "" to fetch nothing.
+{{- end }}
 
 Address for your domains:
   kubectl -n {{ .Release.Namespace }} get service {{ $name }}-gateway
@@ -8,6 +27,9 @@ Address for your domains:
 {{- if .Capabilities.APIVersions.Has "gateway.networking.k8s.io/v1" }}
 
 Gateway API: Gateways with "gatewayClassName: {{ .Values.gatewayApi.className }}" are served as well. They all have the address above.
+{{- if and (eq (toString .Values.gatewayApi.createClass) "auto") (include "aerish.foreignClass" .) }}
+The GatewayClass "{{ .Values.gatewayApi.className }}" was not made by this release and stays as it is. It has to name the controller {{ .Values.gatewayApi.controllerName }}.
+{{- end }}
 {{- else }}
 
 Gateway API: this cluster does not have it. To use Gateways and HTTPRoutes, install its definitions,
@@ -35,7 +57,22 @@ Look at the events for a few days, then block with the annotation waf.aerish.com
 
 Every gateway pod counts rate limits for itself, so with several pods a limit is higher than you set it. For one common count set gateway.sharedLimits.existingSecret (a Redis).
 {{- end }}
+{{- if and (eq $g.kind "Deployment") $g.autoscaling.enabled (eq (toString (dig "requests" "cpu" "" $g.resources)) "200m") }}
+
+Autoscaling: every pod reserves only 200m, so the next one already starts at {{ mulf 0.002 $g.autoscaling.targetCPUUtilizationPercentage | printf "%.2f" }} processors. Set gateway.resources.requests.cpu to 500m,
+as in examples/values-autoscaling.yaml.
+{{- end }}
 {{- if and (eq $g.kind "Deployment") (lt (int $g.minNodes) 2) }}
 
 High availability: with two or more nodes set gateway.minNodes=2. The gateway pods then never all run on one node. With exactly two nodes keep gateway.replicas=2, or a node cannot be drained.
+{{- end }}
+{{- $m := .Values.metrics }}
+{{- if and $m.serviceMonitor.enabled .Values.networkPolicy.enabled (not .Values.networkPolicy.metricsFrom) }}
+
+Metrics: only Prometheus in the namespace {{ .Release.Namespace }} can read them. For one in another namespace set, for example,
+  --set-json 'networkPolicy.metricsFrom=[{"namespaceSelector":{"matchLabels":{"kubernetes.io/metadata.name":"monitoring"}}}]'
+{{- end }}
+{{- if and (dig "prometheusRule" "enabled" false $m) (not $m.serviceMonitor.enabled) }}
+
+Alerts: they need the numbers. Without metrics.serviceMonitor.enabled only "AerishNoNumbers" fires, unless your Prometheus finds the pods itself.
 {{- end }}

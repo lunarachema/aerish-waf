@@ -1,0 +1,29 @@
+# The same without Docker, on a server that has Node.js 18 or later:
+#   install -D -m 644 crowdsec-bridge.js /usr/local/lib/aerish-crowdsec/crowdsec-bridge.js
+#   install -D -m 600 crowdsec-bridge.env.example /etc/aerish-crowdsec.env        # then fill it in
+#   install -m 644 aerish-crowdsec.service /etc/systemd/system/
+#   systemctl daemon-reload && systemctl enable --now aerish-crowdsec && journalctl -fu aerish-crowdsec
+[Unit]
+Description=Bridge from CrowdSec to Aerish WAF
+After=network-online.target crowdsec.service docker.service
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/env node /usr/local/lib/aerish-crowdsec/crowdsec-bridge.js
+EnvironmentFile=/etc/aerish-crowdsec.env
+Restart=on-failure
+RestartSec=30
+# Exit code 2 = a setting is wrong. Starting again would not help.
+RestartPreventExitStatus=2
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target

@@ -1,13 +1,8 @@
-// Aerish WAF - Coraza data plane: protection{} category toggles.
+// The switches for whole kinds of attack in the setting `protection` of a site.
 //
-// The Console exposes a customer-facing "Managed WAF" group as a handful of
-// coarse booleans (protection { sqli, xss, rce, fileinclusion, protocol,
-// scanner, ... }) instead of hundreds of individual CRS rule-ID checkboxes
-// (see docs/05-policy-engine.md 5.3 "Protection Groups"). When a category is
-// turned OFF the nginx/ModSecurity path drops the matching CRS rule group for
-// that site ("protections.<x> = false -> hapus/skip kategori rule terkait";
-// 05-policy-engine.md 5.4). This file gives the Coraza path the SAME behaviour
-// so a site behaves identically on either data plane, from the SAME sites.json.
+// The Console offers a handful of switches (protection { sqli, xss, rce, fileinclusion,
+// protocol, scanner, ... }) instead of hundreds of single rules. When one is turned off,
+// the group of CRS rules behind it is left out for that site.
 //
 // HOW A CATEGORY IS DISABLED
 // --------------------------

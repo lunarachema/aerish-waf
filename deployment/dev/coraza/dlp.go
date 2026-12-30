@@ -50,6 +50,7 @@ type dlpRules struct {
 	limit                   int    // bytes
 	nik, card, phone, email bool
 	custom                  []dlpPattern
+	leavesPacking           bool // compress.go packs, by its own rules about pages
 }
 
 type dlpPattern struct {

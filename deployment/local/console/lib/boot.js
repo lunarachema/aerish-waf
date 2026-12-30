@@ -9,6 +9,7 @@ const passwords = require('./passwords');
 const {
   ALLOW_DEFAULT_SECRET, CONSOLE_PASSWORD, CONSOLE_SECRET, CONSOLE_USER, DEFAULT_CONSOLE_PASSWORD, DEFAULT_CONSOLE_SECRET,
 } = require('./config');
+const { wrongValues } = require('./env-check');
 const { log } = require('./jobs/util');
 const { placeCountryData } = require('./geo-data');
 const { prepareFiles } = require('./startup-files');
@@ -49,6 +50,7 @@ function firstPassword() {
 
 function prepare() {
   checkSecrets();
+  for (const w of wrongValues()) console.warn('[aerish-console] WARNING: ' + w);
   const files = prepareFiles();
   log('files for the WAF written for ' + files.written + '/' + files.sites + ' sites' + (files.failures.length ? ', failed: ' + files.failures.join('; ') : ''));
   applyResets();

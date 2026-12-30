@@ -8,24 +8,24 @@
 //   THREATS key -> [title, text, advice]; used when nothing better is known
 // ---------------------------------------------------------------------------
 const RULES = [
-  ['911100 920650',
+  ['911100 920650 10000049 10000050',
     'Request method not allowed', 'The request used a method such as PUT or DELETE that is not on the list of allowed methods.',
     'Applications with an API often use PUT, PATCH and DELETE. Allow the methods your application needs in the settings of the site instead of adding an exception.'],
   ['913100 10040',
     'Attack tool recognised', 'The program introduced itself with the name of a known attack tool, for example sqlmap or nikto.'],
-  ['920100 920160 920170 920171 920180 920181 920190 920210 920220 920221 920250 920260 920480 920530 920540 920600 920610 920620 920660 921250',
+  ['920100 920160 920170 920171 920180 920181 920190 920210 920220 920221 920250 920260 920480 920530 920540 920600 920610 920620 920660 921250 10000059',
     'Request that breaks the HTTP rules', 'The request is not built the way browsers build it. Attack tools do this to slip past checks.',
     'Home-made programs and old devices sometimes send such requests too.'],
   ['920120 920121 922100 922110 922120 922130 922140 922150 922160',
     'File upload in an unusual form', 'The name or the headers of an uploaded file contain characters that can confuse the application.',
     'File names with quotation marks or semicolons trigger this.'],
-  ['920270 920271 920272 920273 920274 920275 920460',
+  ['920270 920271 920272 920273 920274 920275 920460 10000054',
     'Characters that do not belong there', 'The request contains control characters or signs that are rare in ordinary input.',
     'Binary data in a field and texts in other scripts can trigger this.'],
   ['920280 920290 920300 920310 920311 920320 920330',
     'Header missing that every browser sends', 'A header such as Host, User-Agent or Accept is missing or empty, so this was probably not a browser.',
     'Monitoring tools, mobile apps and connections between servers often leave these headers out.'],
-  ['920340 920341 920640 920420 920470 920450 920451 920490',
+  ['920340 920341 920640 920420 920470 920450 920451 920490 10000039 10000055 10000056',
     'Content type or header not allowed', 'The request sent data of a kind, or a header, that is not on the allowed list.',
     'An application or partner that sends an unusual content type triggers this on every request.'],
   ['920350',
@@ -61,7 +61,7 @@ const RULES = [
   ['10000042 931100 931110 931120 931130 931131',
     'Address of another server in a field', 'A field contains the web address of another server. Attackers use this to make the application load their file.',
     'Return addresses after signing in or paying, and profile fields with a website, trigger this very often.'],
-  ['10000010 10000012 932100 932105 932106 932110 932115 932120 932125 932130 932131 932140 932160 932161 932175 932220 932230 932231 932232 932235 932236 932237 932238 932239 932250 932260 932270 932330 932331 932340 932350 932370 932371 932380 932390',
+  ['10000010 10000012 10000053 10000058 932100 932105 932106 932110 932115 932120 932125 932130 932131 932140 932160 932161 932175 932220 932230 932231 932232 932235 932236 932237 932238 932239 932250 932260 932270 932330 932331 932340 932350 932370 932371 932380 932390',
     'System command in the input', 'The input contains a command of the operating system, such as cat, curl or powershell.',
     'Ordinary words are sometimes also commands: "time", "id", "more" or "find" at the start of a value trigger this.'],
   ['932170 932171',
@@ -139,8 +139,59 @@ const RULES = [
   ['10145 10146',
     'Template expression in the input', 'The input contains {{...}} or a similar expression that a template would calculate.',
     'Editors for e-mail templates send such expressions on purpose.'],
+  ['10147',
+    'Database operator in a sign-in field', 'A field for signing in, such as the password, contains an operator such as $in or $or. With it an attacker tries a whole list of guesses in one request.',
+    'Applications that filter lists of users or roles with such operators trigger this.'],
   ['10155',
     'Attack on a directory service', 'The input contains signs that change a search in a directory such as LDAP.'],
+  // Places that the other rules for SQL, HTML and commands do not look at, or not decoded.
+  ['10000043',
+    'SQL in a session cookie or sign-in header', 'The cookie that keeps somebody signed in, or the header Authorization, contains a piece of a database query. No browser writes that there by itself.',
+    'An application that stores readable text in its session cookie can trigger this. Limit the exception to that cookie.'],
+  ['10000044',
+    'Script in a session cookie or sign-in header', 'The cookie that keeps somebody signed in, or the header Authorization, contains HTML or a script. No browser writes that there by itself.',
+    'An application that stores HTML in its session cookie can trigger this. Limit the exception to that cookie.'],
+  ['10000045',
+    'SQL in the page address', 'A part of the page address, or of the address the visitor came from, contains a piece of a database query.',
+    'A page whose address contains such text on purpose can trigger this. Limit the exception to that page.'],
+  ['10000046',
+    'Command in the page address', 'A part of the page address, or of the address the visitor came from, contains a command for the operating system.',
+    'A page whose address contains such text on purpose can trigger this. Limit the exception to that page.'],
+  ['10000047',
+    'Program code in the name of the browser', 'The header User-Agent or Referer contains program code. Attackers hide it there, because many programs write these headers into their logs.'],
+  ['10000048',
+    'Hidden command in a cookie', 'A cookie contains a command for the operating system, written in code so that it is not noticed.',
+    'An application that stores readable text in its cookies can trigger this. Limit the exception to that cookie.'],
+  ['10000038',
+    'Far too many cookies', 'The request carried more than 250 cookies. No browser needs that many, but checking them keeps a server busy.',
+    'An application that sets a new cookie on every visit and never removes one can get there. The visitor then has to delete the cookies of this site.'],
+  // Virtual patches (aerish-vpatch.conf): one known hole each.
+  ['10060 10065 10066',
+    'Attack on Java (Java4Shell)', 'The request contains a coded text with a wrong end. In Java versions with the hole CVE-2026-114938, reading it can let the attacker take over the program.',
+    'Honest tokens with something written in front of them can look the same, so this is only recorded and never blocked. If your site does not run on Java, it cannot do any harm.'],
+  ['10061 10062 10068 10069',
+    'Attack on PHP (PHP2Shell)', 'The names of the form fields are nested far deeper, or are far longer or far more, than any form needs. In PHP versions with the hole CVE-2026-109618, an attacker can run code that way.'],
+  ['10063',
+    'Attack on PHP through the upload progress', 'The form uses a field with which PHP reports the progress of an upload. In PHP versions with one of the holes CVE-2026-109619, CVE-2026-115560 and CVE-2026-126714, an attacker can run code that way.',
+    'The few sites that really show the progress of uploads with this PHP function trigger this on every upload. Update PHP first, then add an exception.'],
+  ['10064 10067',
+    'Attack on Ruby (Ruby2Shell)', 'The form field _method contains signs that no form sends. In Ruby versions with the hole CVE-2026-132825, an attacker can run code that way.'],
+  // Off in the file as it is delivered (aerish-managed-rules.conf).
+  ['10020 10021',
+    'WordPress sign-in from outside', 'Somebody sent data to xmlrpc.php or wp-login.php. Programs that try out passwords do this all day.',
+    'On a real WordPress site everybody who signs in triggers this. Leave the rule off there and use a request limit instead.'],
+];
+// Every virtual patch, also one that is newer than this Console: [numbers, title, text, advice].
+const VIRTUAL_PATCH = [/^100[6-9]\d$/, 'Attack on a known hole', 'The request has the form of an attack on a known hole in the software behind the WAF. A virtual patch recognised it.',
+  'Update the software of your site: a virtual patch only bridges the time until then. If one of your own visitors was stopped, add an exception for exactly this page and field.'];
+// Our own rules that look for the same kind of attack at the same place. Each of them stops
+// the request by itself, so the event names only the first one: without the others an
+// exception is followed by the next block. [rules of the event, kind of place -> own rules]
+// 94242x, 94243x and 942460 only count special characters; that says nothing about SQL.
+const COMPANIONS = [
+  ['sql', /^(942(?!4[23]\d|460)\d{3}|10000040|1011\d|1013[0146])$/, { field: [10110, 10130, 10134], name: [10111, 10130], header: [10113], address: [10112, 10131], xml: [10136] }],
+  ['script', /^(941\d{3}|10000041|1012\d|1013[2357])$/, { field: [10120, 10132, 10135], name: [10121, 10132], header: [10122], address: [10133], xml: [10137] }],
+  ['file', /^930\d{3}$/, { address: [10011] }],
 ];
 const THREATS = {
   sql_injection: ['Attack on the database', 'Somebody tried to change a database query through your site, to read or delete data.',
@@ -219,6 +270,20 @@ const THREATS = {
     'Nothing to do.'],
   bypass: ['Inspection skipped', 'One of your rules says that requests to this path are not inspected.',
     'Check from time to time whether you still need this rule.'],
+  overload: ['WAF at its limit', 'More requests arrived at once than this server can check, so the WAF asked the visitor to try again in a moment. This is no attack by itself.',
+    'If it happens often, look for a flood of requests in the events, or give the WAF more processor cores or memory.'],
+  maintenance: ['Site under maintenance', 'You switched on the maintenance page of this site, and the visitor saw it. This is no attack.',
+    'Switch the maintenance page off when the work is done. People who have to get in now need an allowed address.'],
+  app_error: ['Error page of your application', 'Your application answered with an error (code 500 to 599), or did not answer at all. The visitor did nothing wrong, and nobody was refused.',
+    'Look at the log of your application at this time. The WAF only writes such answers down, because error pages can show details that help attackers.'],
+  graphql: ['GraphQL query refused', 'The query is nested deeper or asks for more at once than you allow. Such queries can bring a server to a standstill.',
+    'If one of your own applications sends it, raise the limits in the API settings of the site.'],
+  jwt: ['Sign-in token not valid', 'The token was missing, expired, or not signed by your sign-in service.',
+    'If it happens to everybody, compare the address of the sign-in service and its keys in the API settings of the site.'],
+  websocket: ['WebSocket message refused', 'A message on an open WebSocket connection was too large or not built as it should be, so it could not be checked.',
+    'If one of your own applications sends such messages, raise the limit for messages in the WebSocket settings of the site, or only record them for now.'],
+  ai_crawler: ['AI crawler', 'A program that collects pages for artificial intelligence visited the site, and you do not accept that.',
+    'If you want this program to read the site, allow it in the settings for bots.'],
 };
 
-module.exports = { RULES, THREATS };
+module.exports = { COMPANIONS, RULES, THREATS, VIRTUAL_PATCH };

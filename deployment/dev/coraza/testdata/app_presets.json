@@ -1,0 +1,249 @@
+{
+ "laravel": {
+  "rate_rules": [
+   {
+    "id": "login",
+    "name": "Sign-in",
+    "enabled": true,
+    "path": "/login",
+    "path_match": "exact",
+    "methods": [
+     "POST"
+    ],
+    "key": "ip",
+    "key_name": "",
+    "requests": 20,
+    "period": 60,
+    "action": "monitor"
+   }
+  ],
+  "path_rules": [
+   {
+    "path": "/.env",
+    "match": "exact",
+    "methods": [],
+    "action": "block",
+    "ips": []
+   },
+   {
+    "path": "/.git",
+    "match": "prefix",
+    "methods": [],
+    "action": "block",
+    "ips": []
+   }
+  ]
+ },
+ "nextcloud": {
+  "crs_allowed_methods": [
+   "GET",
+   "HEAD",
+   "POST",
+   "OPTIONS",
+   "PUT",
+   "PATCH",
+   "DELETE",
+   "PROPFIND",
+   "PROPPATCH",
+   "REPORT",
+   "MKCOL",
+   "MKCALENDAR",
+   "COPY",
+   "MOVE",
+   "LOCK",
+   "UNLOCK",
+   "SEARCH"
+  ],
+  "body_limit": {
+   "max_body_size": "1g"
+  },
+  "rate_rules": [
+   {
+    "id": "nextcloud-login",
+    "name": "Sign-in",
+    "enabled": true,
+    "path": "/login",
+    "path_match": "exact",
+    "methods": [
+     "POST"
+    ],
+    "key": "ip",
+    "key_name": "",
+    "requests": 20,
+    "period": 60,
+    "action": "monitor"
+   },
+   {
+    "id": "nextcloud-login-php",
+    "name": "Sign-in",
+    "enabled": true,
+    "path": "/index.php/login",
+    "path_match": "exact",
+    "methods": [
+     "POST"
+    ],
+    "key": "ip",
+    "key_name": "",
+    "requests": 20,
+    "period": 60,
+    "action": "monitor"
+   }
+  ],
+  "path_rules": [
+   {
+    "path": "/data",
+    "match": "prefix",
+    "methods": [],
+    "action": "block",
+    "ips": []
+   },
+   {
+    "path": "/config",
+    "match": "prefix",
+    "methods": [],
+    "action": "block",
+    "ips": []
+   }
+  ],
+  "rule_exceptions": [
+   {
+    "rule_id": 920440,
+    "path": "/remote.php/dav/files/",
+    "path_match": "prefix",
+    "param": "REQUEST_BASENAME",
+    "scoped": true,
+    "enabled": true,
+    "reason": "Files of people may have any name here. On other pages, names such as .key, .log or .ini are files of the server."
+   },
+   {
+    "rule_id": 920440,
+    "path": "/remote.php/webdav/",
+    "path_match": "prefix",
+    "param": "REQUEST_BASENAME",
+    "scoped": true,
+    "enabled": true,
+    "reason": "Files of people may have any name here. On other pages, names such as .key, .log or .ini are files of the server."
+   },
+   {
+    "rule_id": 920440,
+    "path": "/public.php/dav/files/",
+    "path_match": "prefix",
+    "param": "REQUEST_BASENAME",
+    "scoped": true,
+    "enabled": true,
+    "reason": "Files of people may have any name here. On other pages, names such as .key, .log or .ini are files of the server."
+   },
+   {
+    "rule_id": 920440,
+    "path": "/public.php/webdav/",
+    "path_match": "prefix",
+    "param": "REQUEST_BASENAME",
+    "scoped": true,
+    "enabled": true,
+    "reason": "Files of people may have any name here. On other pages, names such as .key, .log or .ini are files of the server."
+   },
+   {
+    "rule_id": 920440,
+    "path": "/s/",
+    "path_match": "prefix",
+    "param": "REQUEST_BASENAME",
+    "scoped": true,
+    "enabled": true,
+    "reason": "Files of people may have any name here. On other pages, names such as .key, .log or .ini are files of the server."
+   },
+   {
+    "rule_id": 920440,
+    "path": "/index.php/s/",
+    "path_match": "prefix",
+    "param": "REQUEST_BASENAME",
+    "scoped": true,
+    "enabled": true,
+    "reason": "Files of people may have any name here. On other pages, names such as .key, .log or .ini are files of the server."
+   }
+  ]
+ },
+ "nextjs": {
+  "rate_rules": [
+   {
+    "id": "nextauth-login",
+    "name": "Sign-in",
+    "enabled": true,
+    "path": "/api/auth/callback/credentials",
+    "path_match": "exact",
+    "methods": [
+     "POST"
+    ],
+    "key": "ip",
+    "key_name": "",
+    "requests": 20,
+    "period": 60,
+    "action": "monitor"
+   }
+  ]
+ },
+ "wordpress": {
+  "rate_rules": [
+   {
+    "id": "wp-login",
+    "name": "WordPress sign-in",
+    "enabled": true,
+    "path": "/wp-login.php",
+    "path_match": "exact",
+    "methods": [
+     "POST"
+    ],
+    "key": "ip",
+    "key_name": "",
+    "requests": 20,
+    "period": 60,
+    "action": "monitor"
+   },
+   {
+    "id": "wp-xmlrpc",
+    "name": "WordPress XML-RPC",
+    "enabled": true,
+    "path": "/xmlrpc.php",
+    "path_match": "exact",
+    "methods": [
+     "POST"
+    ],
+    "key": "ip",
+    "key_name": "",
+    "requests": 20,
+    "period": 60,
+    "action": "monitor"
+   }
+  ],
+  "path_rules": [
+   {
+    "path": "/wp-content/debug.log",
+    "match": "exact",
+    "methods": [],
+    "action": "block",
+    "ips": []
+   }
+  ],
+  "rule_exceptions": [
+   {
+    "rule_id": 932260,
+    "path": "/wp-json/wp/v2/posts/",
+    "path_match": "prefix",
+    "param": "ARGS:json.content",
+    "method": "POST",
+    "scoped": true,
+    "enabled": true,
+    "reason": "Text of a post: words such as \"sudo\" and code samples are not commands there."
+   },
+   {
+    "rule_id": 932260,
+    "path": "/wp-json/wp/v2/pages/",
+    "path_match": "prefix",
+    "param": "ARGS:json.content",
+    "method": "POST",
+    "scoped": true,
+    "enabled": true,
+    "reason": "Text of a post: words such as \"sudo\" and code samples are not commands there."
+   }
+  ]
+ }
+}

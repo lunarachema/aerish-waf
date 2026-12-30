@@ -25,12 +25,14 @@ const { readCertificates } = require('./backup-certs');
 const { fail } = require('./fail');
 const { readJson } = require('./json-store');
 const { redact } = require('./redact');
+const history = require('./revisions');
 const { VERSION } = require('./version');
 
 const KIND = 'aerish-console-backup';
 const FORMAT = 2;
 const MAX_FILE = 32 * 1024 * 1024;       // what a restore accepts, so also the most an export produces
 const MAX_CONTENT = 64 * 1024 * 1024;    // after decompression
+const MAX_HISTORY = 24 * 1024 * 1024;    // of all sites together; the rest of the room is for the settings
 const KDF = { N: 1 << 16, r: 8, p: 2 };  // 64 MB and about 0.3 s per guess
 const MIN_PASSPHRASE = 12;
 
@@ -60,12 +62,12 @@ const signed = (b) => ({ ...b, sha256: checksum(b) });
 function collect({ damaged } = {}) {
   const sections = {}; const data = {};
   for (const s of STORES) {
-    let value;
-    try { value = readJson(s.file, null, { check: s.check }); } catch (e) {
+    let value; let shortened = false;
+    try { if (s.id === 'revisions') ({ revisions: value, shortened } = history.loadAll(MAX_HISTORY)); else value = readJson(s.file, null, { check: s.check }); } catch (e) {
       if (!damaged) throw fail(500, 'A backup cannot be made because a file of this Console is damaged: {file}. Restore an earlier copy first.', { file: path.basename(s.file) }, { code: 'damaged_store' });
       damaged.push(s.id); sections[s.id] = { state: 'omitted', count: 0 }; continue;
     }
-    sections[s.id] = { state: value === null ? 'empty' : 'full', count: value === null ? 0 : countOf(s.id, value) };
+    sections[s.id] = { state: value === null ? 'empty' : 'full', count: value === null ? 0 : countOf(s.id, value), ...(shortened ? { shortened } : {}) };
     if (value !== null) data[s.id] = value;
   }
   data.certificates = readCertificates(data.sites || []);
@@ -83,7 +85,7 @@ function withoutSecrets(b) {
     if (data[s.id] === undefined || s.plain === 'all') continue;
     const { count } = sections[s.id];
     if (s.plain === 'none') { delete data[s.id]; sections[s.id] = { state: 'omitted', count }; continue; }
-    const r = redact(data[s.id], { also: s.also });
+    const r = s.hide ? s.hide(data[s.id]) : redact(data[s.id], { also: s.also });
     data[s.id] = r.value;
     if (r.removed.length) sections[s.id] = { state: 'redacted', count, removed: r.removed };
   }

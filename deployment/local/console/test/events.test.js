@@ -7,7 +7,9 @@ const https = require('node:https');
 const { test } = require('node:test');
 const { listen, startConsole } = require('./helper');
 const { selfSigned, until } = require('./stubs');
-const { ruleTitle } = require('../lib/events/rules');
+const { matchedList } = require('../lib/events/event');
+const { explain, ruleTitle } = require('../lib/events/rules');
+const { STEP_SECONDS, codeAt } = require('../lib/mfa');
 const { localDate } = require('../lib/events/time');
 
 const HOUR = 3600000;
@@ -90,6 +92,67 @@ test('one event: explanation, related counts and an exception for exactly this r
   await c.stop();
 });
 
+// console-1: a rule without a place was glued to the one before it, the page sent that, and got
+// a 400 every time. Lines as the engine writes them.
+test('one event: a rule without a place, and the rules that would stop the request next', async () => {
+  const names = (vars) => matchedList(vars).map((m) => (m.rule_id + ' ' + m.variable).trim());
+  assert.deepEqual(names('942100 ARGS:q; 942133; 942180 ARGS:q'), ['942100 ARGS:q', '942133', '942180 ARGS:q']);
+  assert.deepEqual(names('942133; 942100 ARGS:q; 942134'), ['942133', '942100 ARGS:q', '942134']);
+  assert.deepEqual(names('942100 ARGS:a; b; 942133'), ['942100 ARGS:a; b', '942133']);
+  assert.deepEqual(names('dlp:nik x3; dlp:email x1'), ['dlp:nik', 'dlp:email']);
+
+  const long = 'x'.repeat(64);
+  const event = (path, method, threat, vars) => ({ timestamp: at(60000), action: 'blocked', path, method, threat, rule_id: vars.split(' ')[0], matched_vars: vars });
+  const c = await startConsole({ files: { ...logs([
+    event('/search', 'GET', 'sql_injection', '942100 ARGS:q; 942133; 942440 MATCHED_VARS:ARGS:q; 942440 ARGS:q'), event('/post', 'POST', 'xss', '941100 ARGS:isi; 942430 ARGS:isi; 10120 ARGS:isi'),
+    event('/view', 'GET', 'lfi', '930100 ARGS:file'), event('/save', 'POST', 'lfi', '930100 ARGS:file'), event('/long', 'POST', 'rce', '932160 ARGS:' + long + '; 942190 ARGS:q'), event('/cookie', 'GET', 'sql_injection', '942100 REQUEST_COOKIES:f'),
+  ]), 'sites.json': [site()] } });
+  const a = await c.login(); const list = (await whole(a, '/api/events')).events; const short = (l) => l.map((r) => [r.rule_id, r.param].filter(Boolean).join(' '));
+  const one = async (path) => { const r = await whole(a, '/api/events/' + encodeURIComponent(list.find((e) => e.path === path).id)); return [short(r.exception.rules), short(r.companions.filter((x) => x.likely)), short(r.companions.filter((x) => !x.likely)), r]; };
+  const search = await one('/search');
+  assert.deepEqual(search.slice(0, 3), [['942100 ARGS:q', '942133', '942440 ARGS:q'], ['10110 ARGS:q', '10130 ARGS:q', '10134 ARGS:q', '10112 REQUEST_URI', '10131 REQUEST_URI'], []], 'a field of a GET is also part of the address');
+  assert.deepEqual((await one('/post')).slice(0, 3), [['941100 ARGS:isi', '942430 ARGS:isi', '10120 ARGS:isi'], ['10132 ARGS:isi', '10135 ARGS:isi'], []], 'counting special characters is no sign of SQL');
+  assert.deepEqual((await one('/view')).slice(1, 3), [[], ['10011']]); assert.deepEqual((await one('/save')).slice(1, 3), [[], []], 'the field is not in the address');
+  assert.deepEqual((await one('/long')).slice(0, 3), [['932160', '942190 ARGS:q'], [], ['10110 ARGS:q', '10130 ARGS:q', '10134 ARGS:q']], 'the engine cuts long names, so an exception for the field would do nothing');
+  assert.deepEqual((await one('/cookie'))[1], ['10113 REQUEST_COOKIES:f']);
+  const { exception, companions } = search[3]; assert.ok(companions.every((x) => x.rule_title));
+  const saved = await a.post('/api/sites/s1/exceptions', { ...exception, rules: exception.rules.concat(companions) }); assert.deepEqual([saved.status, saved.body.added], [200, 8], saved.text);
+  assert.deepEqual(c.read('sites.json')[0].rule_exceptions.filter((x) => !x.param).map((x) => [x.rule_id, x.path, x.path_match, x.scoped]), [[942133, '/search', 'exact', true]], 'the whole rule, but only on this page');
+  await c.stop();
+});
+
+test('the rules that stop a request next exist and look at the place they are listed for', () => {
+  const { COMPANIONS } = require('../lib/events/rule-texts'); const waf = (f) => fs.readFileSync(require('node:path').join(__dirname, '../../waf', f), 'utf8');
+  const rules = new Map([...(waf('aerish-semantic-include.conf') + waf('aerish-managed-rules.conf')).matchAll(/^SecRule (\S+) "@(\w+)[^\n]*\\\n\s*"id:(\d+)/gm)].map((m) => [Number(m[3]), { targets: m[1].split('|'), operator: m[2] }]));
+  const target = { field: 'ARGS', name: 'ARGS_NAMES', header: 'REQUEST_COOKIES', address: 'REQUEST_URI', xml: 'XML:/*' }; const operator = { sql: 'detectSQLi', script: 'detectXSS', file: 'rx' }; const listed = new Set();
+  for (const [kind, , own] of COMPANIONS) for (const [place, ids] of Object.entries(own)) for (const id of ids) { listed.add(id); assert.ok(rules.has(id), 'rule ' + id); assert.ok(rules.get(id).targets.includes(target[place]), id + ' ' + place); assert.equal(rules.get(id).operator, operator[kind], String(id)); }
+  assert.deepEqual([...rules].filter(([id, r]) => /^detect/.test(r.operator) && !listed.has(id)).map(([id]) => id), [], 'a new rule of this kind belongs in COMPANIONS');
+});
+
+// The server of a site is down: every ordinary visit ends in an error page, which the engine writes down.
+test('an error page of the application is no attack of the visitor', async () => {
+  const visitor = { timestamp: at(HOUR), action: 'detected', threat: 'disclosure', rule_id: '950100', matched_vars: '950100 RESPONSE_STATUS', status_code: 502, client_ip: '198.51.100.7', path: '/cart' };
+  const leak = { ...visitor, rule_id: '951230', matched_vars: '951230 RESPONSE_BODY', client_ip: '203.0.113.9', path: '/leak' };
+  const c = await startConsole({ files: { ...logs([visitor, visitor, visitor, leak, { timestamp: at(HOUR), path: '/attack' }]), 'sites.json': [site()] } }); const a = await c.login();
+  const list = await whole(a, '/api/events'); const errors = list.events.filter((e) => e.path === '/cart');
+  assert.deepEqual([errors.length, errors[0].threat, errors[0].rule_title], [3, 'app_error', 'Error page of your application'], 'they stay in the list, under a name of their own');
+  assert.deepEqual(Object.fromEntries(list.facets.threats.map((t) => [t.key, t.count])), { app_error: 3, disclosure: 1, sql_injection: 1 });
+  assert.deepEqual((await whole(a, '/api/events?threat=app_error')).facets.total, 3); assert.deepEqual((await whole(a, '/api/events?threat=disclosure')).events.map((e) => e.path), ['/leak']);
+  const one = await whole(a, '/api/events/' + encodeURIComponent(errors[0].id));
+  assert.equal(one.explain.title, 'Error page of your application'); assert.equal(one.explain.warning, null); assert.equal(one.can_except, false);
+  const o = await whole(a, '/api/overview'); assert.deepEqual([o.traffic.blocked, o.traffic.detected, o.traffic.source_ips], [1, 1, 1]); assert.deepEqual(o.top_threats.map((t) => t.threat).sort(), ['disclosure', 'sql_injection']); assert.ok(o.recent.every((e) => e.path !== '/cart'));
+  assert.equal(o.series.reduce((n, x) => n + x.detected, 0), 1);
+  const r = await whole(a, '/api/reports/summary'); assert.deepEqual([r.traffic.detected, r.traffic.source_ips, r.top_ips.map((x) => x.ip)], [1, 1, ['203.0.113.9']]); assert.ok(r.top_rules.every((x) => x.rule_id !== '950100'));
+  await c.stop();
+});
+
+test('an error page is not the place where a rate rule or an API contract found something', () => {
+  const place = (threat, rule_id, vars) => { const { where } = explain({ threat, rule_id, detail: '', matched: matchedList(vars) }); return where && where.key; };
+  assert.equal(place('disclosure', '950100', '950100 RESPONSE_STATUS'), 'Found in the answer of your application.');
+  assert.equal(place('rate_limit', 'rate:r1', '950100 RESPONSE_STATUS'), null); assert.equal(place('api_security', 'api:query', '950100 RESPONSE_STATUS'), null);
+  assert.equal(place('sql_injection', '942100', '950100 RESPONSE_STATUS; 942100 ARGS:q'), 'Found in the field {name}.');
+});
+
 test('export: CSV for Excel, no cell runs as a formula', async () => {
   const c = await startConsole({ files: { ...logs([{ timestamp: at(60000), path: '=HYPERLINK("http://x","y")', request_id: '@SUM' }]), 'sites.json': [site()] } });
   const r = await (await c.login()).get('/api/events/export?range=24h');
@@ -140,7 +203,7 @@ test('overview, status and system: real state of engine, sites and setup', async
 test('rules of the engine itself have their own titles, not those of an old rule with a similar number', () => {
   assert.equal(ruleTitle('10000010'), 'System command in the input'); assert.equal(ruleTitle('10000012'), ruleTitle('932235'));
   assert.equal(ruleTitle('10010'), 'Search for administration pages'); assert.equal(ruleTitle('10000001'), '');
-  for (const id of ['10000030', '10000034', '10000035', '10000037', '10000040', '10000041', '10000042']) assert.ok(ruleTitle(id), id);
+  for (const id of ['10000030', '10000034', '10000035', '10000037', '10000039', '10000040', '10000041', '10000042']) assert.ok(ruleTitle(id), id);
 });
 
 test('report: figures, coverage and controls that promise nothing', async () => {
@@ -153,6 +216,8 @@ test('report: figures, coverage and controls that promise nothing', async () => 
   assert.equal(state.protection, 'partial'); assert.equal(state.encryption, 'todo'); assert.equal(state.logging, 'partial'); assert.equal(state.approval, 'todo'); assert.equal(state.changes, 'met');
   // A password alone is no second step, wherever the account lives.
   assert.equal(state.sign_in, 'todo'); assert.equal(r.controls.find((x) => x.id === 'sign_in').params.done, 0);
+  const { secret } = (await a.post('/api/mfa/setup')).body; assert.equal((await a.post('/api/mfa/enable', { code: codeAt(secret, Math.floor(Date.now() / 1000 / STEP_SECONDS)) })).status, 200);
+  assert.equal((await a.get('/api/reports/summary')).body.controls.find((x) => x.id === 'sign_in').state, 'met', 'with a second step it is in place');
   // The dates of the page are whole days here, the last one included.
   const here = localDate(Date.now()); const own = await whole(a, '/api/reports/summary?from=' + localDate(Date.now() - 6 * 24 * HOUR) + '&to=' + here);
   assert.equal(own.traffic.blocked, 2); assert.equal(own.by_day.length, 7); assert.equal(own.by_day[6].date, here);
@@ -161,29 +226,51 @@ test('report: figures, coverage and controls that promise nothing', async () => 
   await c.stop();
 });
 
-test('self-test: one-time key, attacks blocked, ordinary requests pass, result kept', async () => {
+test('deep security test: one-time key, attacks caught, ordinary requests pass, report kept and downloadable', async (t) => {
+  const { ATTACKS, NORMAL } = require('../lib/selftest');
   const seen = []; let c;
+  // A small stand-in for the WAF: it blocks a request whose text (headers, body and any
+  // base64 inside it) carries a known attack marker, and lets everything else through.
+  const decodeB64 = (hay) => (hay.match(/[A-Za-z0-9+/]{16,}={0,2}/g) || []).map((t) => { try { const d = Buffer.from(t, 'base64').toString('utf8'); return /^[\x09\x0a\x0d\x20-\x7e]*$/.test(d) ? d : ''; } catch (_) { return ''; } }).join(' ');
+  const ATTACK = /union[\s/*]+select|'\s*or\s*'|'\s*or\s+\d|'\s*and\s+|;\s*drop\s+table|sleep\(|extractvalue|0x7e|information_schema|%27|waitfor\s+delay|xp_cmdshell|<script|on(error|load|toggle|focus|mouseover)\s*=|javascript:|<svg|<img\s|\.\.\/|%2e%2e|%c0%ae|\/etc\/passwd|etc%2fpasswd|%00|169\.254\.169\.254|metadata\.google|file:\/\/|127\.0\.0\.1:\d|gopher:\/\/|<!entity|<!doctype|system\s+"file|\$\{|#\{|\{\{|ndi:(ldap|dns)|\$ne|\$gt|\$where|\[\$ne\]|%0d%0a|rO0AB|O:\d+:"|;\s*cat\s|\|\s*id|\$\(cat|`uname|curl\s+http|<\?php/i;
   const data = await listen((req, res) => {
     let key = ''; try { key = (c.read('engine-settings.json').selftest || {}).key; } catch (_) { /* not yet */ }
     if (!key || req.headers['x-aerish-selftest'] !== key) { res.writeHead(403); return res.end('no'); }
     seen.push({ url: req.url, host: req.headers.host });
-    const attack = /OR|UNION|script|onerror|passwd|env|jndi|169\.254|Runtime/.test(decodeURIComponent(req.url)) || /sqlmap/.test(req.headers['user-agent']);
     let body = ''; req.on('data', (d) => { body += d; }); req.on('end', () => {
-      const hit = attack || /'1'%3D'1|onerror|php/.test(body);
-      res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(hit ? { action: 'blocked', status: 403, rule_id: '942100', threat: 'x', matched: '' } : { action: 'allowed', status: 200 }));
+      const ua = String(req.headers['user-agent'] || '');
+      const hay = req.method + ' ' + req.url + '\n' + Object.entries(req.headers).map(([k, v]) => k + ': ' + v).join('\n') + '\n' + body;
+      const hit = /TRACK|DEBUG/.test(req.method) || /sqlmap|nikto|nuclei|nmap|masscan|wpscan|fuzz faster/i.test(ua) || ATTACK.test(hay) || ATTACK.test(decodeB64(hay));
+      res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(hit ? { action: 'blocked', status: 403, rule_id: '942100', threat: 'sql_injection', matched: '942100 ARGS:id' } : { action: 'allowed', status: 200 }));
     });
     return undefined;
   });
+  t.after(() => { try { data.server.closeAllConnections(); } catch (_) { /* older node */ } data.server.close(); });
   c = await startConsole({ env: { WAF_DATA_URL: 'http://127.0.0.1:' + data.port }, files: { 'sites.json': [site()] } });
   const a = await c.login();
-  assert.deepEqual((await a.get('/api/sites/s1/selftest')).body, { ok: true, results: [] });
+  assert.deepEqual((await a.get('/api/sites/s1/selftest')).body, { ok: true, results: [], history: [] });
+  assert.equal((await a.get('/api/sites/s1/selftest/report?format=json')).status, 404, 'no report before a run');
   const r = await a.post('/api/sites/s1/selftest');
-  assert.equal(r.status, 200, r.text); assert.equal(r.body.total, 18);
-  assert.deepEqual(r.body.results.filter((x) => !x.passed), []);
+  assert.equal(r.status, 200, r.text);
+  assert.equal(r.body.total, ATTACKS.length + NORMAL.length);
+  assert.equal(r.body.summary.attacks, ATTACKS.length);
+  assert.equal(r.body.summary.benign, NORMAL.length);
+  assert.equal(r.body.summary.false_positives, 0, 'no ordinary request is blocked by the stand-in WAF');
+  // The stand-in is a plain regex, not the real engine, so it catches far fewer than a real
+  // WAF would (the live lab run is where accuracy is measured); here we only prove the verdict
+  // pipeline carries a real block/allow through for the obvious families.
+  assert.ok(r.body.summary.caught > 20, 'the pipeline carries block verdicts through: ' + r.body.summary.caught + '/' + r.body.summary.attacks);
+  for (const cat of ['sqli', 'xss', 'traversal']) assert.ok(r.body.summary.by_category.find((x) => x.category === cat).caught > 0, cat + ' caught');
   assert.ok(seen.every((x) => x.url.startsWith('/__aerish-selftest/') && x.host === 'toko.test'));
   assert.equal(c.read('engine-settings.json').selftest, undefined, 'the key is gone afterwards');
-  assert.equal((await a.get('/api/sites/s1/selftest')).body.passed, 18);
+  const kept = await a.get('/api/sites/s1/selftest');
+  assert.equal(kept.body.total, ATTACKS.length + NORMAL.length); assert.equal(kept.body.history.length, 1);
   assert.equal((await a.get('/api/overview')).body.setup.steps.find((s) => s.id === 'selftest').done, true);
+  // Both report downloads come back as attachments with the right body.
+  const dj = await a.get('/api/sites/s1/selftest/report?format=json');
+  assert.equal(dj.status, 200); assert.match(dj.headers['content-disposition'], /attachment; filename=.*\.json/); assert.ok(Array.isArray(dj.body.results) && dj.body.results.length);
+  const dh = await a.get('/api/sites/s1/selftest/report?format=html');
+  assert.equal(dh.status, 200); assert.match(dh.headers['content-type'], /text\/html/); assert.match(dh.text, /<!doctype html/i);
   assert.equal((await a.post('/api/sites/nope/selftest')).status, 404);
   data.server.close();
   const down = await a.post('/api/sites/s1/selftest');
@@ -237,10 +324,65 @@ test('ClickHouse as source: values travel as parameters', async () => {
   assert.ok(asked.every((x) => !x.sql.includes('1=1')) && asked.some((x) => x.url.includes('param_q=x'))); assert.match(asked[0].auth, /^Basic /);
   const one = (await a.get('/api/events/' + list.events[0].id)).body;
   assert.equal(one.event.path, '/x'); assert.equal(one.related.same_path_24h, 3); assert.equal(one.can_except, true);
+  // Error pages of the application are stored under the rule 950100: no attack in any figure, but to be found under their own kind.
+  asked.length = 0; await a.get('/api/events?threat=app_error'); assert.ok(asked.some((x) => /threat IN \{threats:Array\(String\)\} AND rule_id != '950100' OR rule_id = '950100'\)/.test(x.sql)), asked.map((x) => x.sql).join('\n'));
+  asked.length = 0; await a.get('/api/events?threat=disclosure'); assert.ok(asked.some((x) => /threat IN \{threats:Array\(String\)\} AND rule_id != '950100'\)/.test(x.sql)));
+  asked.length = 0;
   assert.equal((await a.get('/api/overview')).body.traffic.requests, 90);
+  const figures = asked.filter((x) => /GROUP BY hour, action/.test(x.sql)); assert.ok(figures.length && figures.every((x) => x.sql.includes("rule_id != '950100'")));
   ch.server.closeAllConnections(); ch.server.close();
   assert.ok(await until(async () => (await a.get('/api/events')).body.reason === 'database_unreachable'));
   await c.stop();
+});
+
+test('deep security test: an attack that was only recorded got through, unless the site only watches', async (t) => {
+  const { ATTACKS } = require('../lib/selftest');
+  const recorded = ATTACKS[0]; const passed = ATTACKS[1]; let c;
+  const data = await listen((req, res) => {
+    let key = ''; try { key = (c.read('engine-settings.json').selftest || {}).key; } catch (_) { /* not yet */ }
+    if (!key || req.headers['x-aerish-selftest'] !== key) { res.writeHead(403); return res.end('no'); }
+    let body = ''; req.on('data', (d) => { body += d; }); req.on('end', () => {
+      const is = (p) => req.method === (p.send.method || 'GET') && req.url === '/__aerish-selftest' + (p.send.path || '/') && body === String(p.send.body || '');
+      const isAttack = ATTACKS.some(is);
+      const action = is(passed) || !isAttack ? 'allowed' : is(recorded) || req.headers.host === 'pantau.test' ? 'detected' : 'blocked';
+      res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ action, status: action === 'blocked' ? 403 : 200, rule_id: action === 'allowed' ? '' : '942100' }));
+    });
+    return undefined;
+  });
+  t.after(() => { try { data.server.closeAllConnections(); } catch (_) { /* older node */ } data.server.close(); });
+  c = await startConsole({ env: { WAF_DATA_URL: 'http://127.0.0.1:' + data.port }, files: { 'sites.json': [site({ mode: 'block' }), site({ id: 's2', domain: 'pantau.test', mode: 'monitor' })] } });
+  const a = await c.login();
+  const count = (r, id) => r.body.results.find((x) => x.id === id);
+
+  const block = await a.post('/api/sites/s1/selftest'); const s = block.body.summary;
+  assert.equal(block.status, 200, block.text);
+  assert.equal(count(block, recorded.id).actual, 'detected'); assert.equal(count(block, recorded.id).leaked, true, 'recorded only is not stopped');
+  assert.match(count(block, recorded.id).fix, /stricter level/); assert.ok(require('../lib/i18n').DICT.id[count(block, recorded.id).fix]);
+  assert.doesNotMatch(count(block, passed.id).fix, /stricter level stops more/);
+  assert.equal(count(block, passed.id).leaked, true);
+  const attacks = (r, ...actual) => r.body.results.filter((x) => x.kind === 'attack' && actual.includes(x.actual)).length;
+  assert.equal(s.leaked, attacks(block, 'allowed', 'detected')); assert.equal(s.no_answer, attacks(block, 'no_answer'));
+  assert.equal(s.leaked_recorded, attacks(block, 'detected'));
+  assert.ok(s.leaked_recorded >= 1); assert.equal(s.caught + s.leaked + s.no_answer, s.attacks); assert.ok(s.score < 100);
+  assert.equal(s.by_category.reduce((n, x) => n + x.leaked, 0), s.leaked); assert.equal(s.by_category.reduce((n, x) => n + x.caught, 0), s.caught);
+  const html = (await a.get('/api/sites/s1/selftest/report?format=html')).text;
+  assert.match(html, /Recorded only/); assert.doesNotMatch(html, /attacks were blocked/);
+
+  const watch = await a.post('/api/sites/s2/selftest');
+  assert.equal(count(watch, recorded.id).leaked, false, 'a site that only watches does what it should');
+  assert.equal(watch.body.summary.leaked_recorded, 0); assert.equal(watch.body.summary.leaked, attacks(watch, 'allowed'));
+  await c.stop();
+});
+
+test('deep security test: no answer is neither caught nor got through, and the headline fits the mode', () => {
+  const { summarize } = require('../lib/selftest'); const { reportHtml } = require('../lib/selftest-report');
+  const r = (actual, leaked) => ({ kind: 'attack', category: 'sqli', severity: 'critical', title: 'SQL injection', actual, leaked });
+  const results = [r('blocked', false), r('no_answer', false)]; const s = summarize(results);
+  assert.deepEqual([s.caught, s.leaked, s.no_answer, s.score], [1, 0, 1, 50]);
+  const page = (mode, list) => reportHtml('en', '', { domain: 'toko.test' }, { mode, policy: 'standard', ran_at: '', results: list, summary: summarize(list) });
+  assert.match(page('block', results), /1 attacks got no answer/);
+  assert.match(page('block', [r('blocked', false)]), /All 1 attacks were blocked/);
+  assert.match(page('monitor', [r('detected', false)]), /All 1 attacks were recorded/);
 });
 
 test('every rule, threat, probe and control text has an Indonesian translation', () => {

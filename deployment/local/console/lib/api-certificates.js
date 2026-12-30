@@ -7,10 +7,15 @@
 //                              or { domain?, pfx_base64, pfx_password }
 //   POST /api/certificates/acme { domain, directory? }
 //   DELETE /api/certificates/:name?force=1        name: a domain or *.domain
+//   GET|PUT|DELETE /api/certificates/dns          certificates over DNS, administrators only:
+//                                                 { provider, values: { NAME: value } }
 // ---------------------------------------------------------------------------
 const { URL } = require('url');
 const acme = require('./acme');
+const acmeDns = require('./acme-dns');
+const { auditLog } = require('./audit');
 const { accessProblems, CERT_GID } = require('./cert-files');
+const { siteState } = require('./cert-state');
 const { certPaths, folderOf, listCertificates, readPair, readPkcs12, selfSignedPair, servingPaths } = require('./certs');
 const { changeSites } = require('./change-sites');
 const { ACME_DIRECTORY, ACME_EMAIL, ACME_ENABLED } = require('./config');
@@ -62,12 +67,31 @@ async function remove(req, res, ctx, name) {
   return sendJson(res, 200, { ok: true, deleted: domain, replaced_with_self_signed: temporary.size > 0, engine: r.engine });
 }
 
+// Which requests did not go over DNS, or not at all, and why.
+function dnsProblems() {
+  return loadStore().filter((s) => s.tls === 'automatic').flatMap((s) => { const e = siteState(s.domain).dns_error; return e ? [{ domain: s.domain, error: e, hint: acmeDns.hintFor(e) }] : []; }).slice(0, 50);
+}
+const dnsAnswer = (res, warnings = []) => { const settings = acmeDns.publicSettings(); return sendJson(res, 200, { ok: true, settings, providers: acmeDns.PROVIDERS, problems: settings.provider ? dnsProblems() : [], warnings, problem: acme.toolProblem(), problem_text: acme.REASONS[acme.toolProblem()] || null }); };
+async function overDns(req, res, method, ctx) {
+
+  if (method === 'GET') return dnsAnswer(res);
+  if (method === 'PUT') {
+    const { settings, warnings } = await acmeDns.change(await readJson(req));
+    auditLog(req, 'cert.dns', { actor: ctx.user, target: settings.provider, detail: 'values: ' + (Object.keys(settings.values).join(' ') || 'none') });
+    await acme.tryAgain();
+    return dnsAnswer(res, warnings);
+  }
+  if (method === 'DELETE') { await acmeDns.forget(); auditLog(req, 'cert.dns', { actor: ctx.user, detail: 'removed' }); await acme.tryAgain(); return dnsAnswer(res); }
+  throw fail(405, 'This address does not support that method.', null, { code: 'method' });
+}
+
 async function handleCertificatesApi(req, res, pathname, method, ctx) {
+  if (pathname === '/api/certificates/dns') return overDns(req, res, method, ctx);
   if (method === 'GET' && pathname === '/api/certificates') {
     const problems = accessProblems();
     return sendJson(res, 200, {
       ok: true, certificates: listCertificates(),
-      acme: { enabled: ACME_ENABLED, lego: acme.legoAvailable(), email: ACME_EMAIL || null, staging: /staging/i.test(ACME_DIRECTORY), directory: ACME_DIRECTORY, problem: acme.toolProblem(), renew_days: acme.THRESHOLD_DAYS, only: [...acme.ONLY] },
+      acme: { enabled: ACME_ENABLED, lego: acme.legoAvailable(), email: ACME_EMAIL || null, staging: /staging/i.test(ACME_DIRECTORY), directory: ACME_DIRECTORY, problem: acme.toolProblem(), renew_days: acme.THRESHOLD_DAYS, only: [...acme.ONLY], dns: acmeDns.ready() ? acmeDns.ready().provider : null },
       // Not empty: every account on this server can read these private keys.
       key_access: { group: CERT_GID, readable_by_all: problems.map((p) => p.folder) },
     });

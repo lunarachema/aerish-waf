@@ -1,0 +1,27 @@
+# The bridge from CrowdSec to Aerish WAF, on the server where both run:
+#   cp crowdsec-bridge.env.example crowdsec-bridge.env && chmod 600 crowdsec-bridge.env   # then fill it in
+#   export AERISH_VERSION=$(sed -n 's/^AERISH_VERSION=//p' ../../server/.env | tr -d "'")
+#   docker compose run --rm bridge --once --dry-run
+#   docker compose up -d
+# It is a project of its own, so ./aerish neither starts nor stops it. After an upgrade of Aerish WAF run the
+# second and the last line again.
+name: aerish-crowdsec
+services:
+  bridge:
+    image: ${AERISH_REGISTRY:-aerish}/console:${AERISH_VERSION:-local}   # only for its Node.js
+    pull_policy: never
+    entrypoint: [node, /bridge/crowdsec-bridge.js]
+    command: []
+    # Both listen on 127.0.0.1 of this server. With CrowdSec in a container of its own use its network instead.
+    network_mode: host
+    env_file: [crowdsec-bridge.env]
+    volumes: ["./crowdsec-bridge.js:/bridge/crowdsec-bridge.js:ro"]
+    user: "65534:65534"
+    restart: unless-stopped
+    healthcheck: { disable: true }
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 64
+    mem_limit: 256m
+    logging: { driver: json-file, options: { max-size: 10m, max-file: "3" } }

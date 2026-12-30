@@ -12,6 +12,7 @@ const { countryOf, readLine, toEvent } = require('./event');
 const { matcher, needle, needsLines, sameIp } = require('./filter');
 const { groupName, siteIndex } = require('./sites');
 const { EVENT, HIST, PAGE, TRAFFIC, daySummary } = require('./summary');
+const { ERROR_PAGE } = require('./threats');
 const { DAY, HOUR, utcDay } = require('./time');
 const { fail } = require('../fail');
 
@@ -258,6 +259,7 @@ async function eachDay(from, to, fn, wait = 3000) {
 }
 
 // Totals of a filter: numbers, per hour, and per threat, site, rule, address and country.
+// f.attacks: without the error pages of the applications (ERROR_PAGE in threats.js), for everything that counts attacks.
 async function totals(f, { signal, wait } = {}) {
   if (needsLines(f)) return countLines(f, signal);
   const t = emptyTotals(); const ipFits = f.ip ? sameIp(f.ip) : null;
@@ -268,16 +270,18 @@ async function totals(f, { signal, wait } = {}) {
       hour: dict[EVENT.hour].map((h) => day + h * HOUR >= f.from && day + h * HOUR < f.to),
       action: dict[EVENT.action].map((v) => !f.action || v === f.action),
       host: names.map((v) => !f.site || v === f.site.name),
-      threat: dict[EVENT.threat].map((v) => !f.threat || f.threat.includes(v)),
-      rule: dict[EVENT.rule].map((v) => !f.rule || v === f.rule),
+      rule: dict[EVENT.rule].map((v) => (!f.rule || v === f.rule) && !(f.attacks && v === ERROR_PAGE)),
       ip: dict[EVENT.ip].map((v) => (!ipFits || ipFits(v)) && (!f.country || s.countries[v] === f.country)),
     };
     if ((f.ip || f.country) && dict[EVENT.ip].includes('')) t.partial = true; // small senders are counted together
     const [hour, action, host, threat, rule, ip] = cols;
     for (let r = 0; r < n.length; r += 1) {
-      if (!ok.hour[hour[r]] || !ok.action[action[r]] || !ok.host[host[r]] || !ok.threat[threat[r]] || !ok.rule[rule[r]] || !ok.ip[ip[r]]) continue;
+      if (!ok.hour[hour[r]] || !ok.action[action[r]] || !ok.host[host[r]] || !ok.rule[rule[r]] || !ok.ip[ip[r]]) continue;
+      // Summaries of an older Console know error pages by their rule only.
+      const kind = dict[EVENT.rule][rule[r]] === ERROR_PAGE ? 'app_error' : dict[EVENT.threat][threat[r]];
+      if (f.threat && !f.threat.includes(kind)) continue;
       const address = dict[EVENT.ip][ip[r]];
-      addTo(t, { hour: day + dict[EVENT.hour][hour[r]] * HOUR, action: dict[EVENT.action][action[r]], site: names[host[r]], threat: dict[EVENT.threat][threat[r]], rule: dict[EVENT.rule][rule[r]], ip: address, country: s.countries[address] }, n[r]);
+      addTo(t, { hour: day + dict[EVENT.hour][hour[r]] * HOUR, action: dict[EVENT.action][action[r]], site: names[host[r]], threat: kind, rule: dict[EVENT.rule][rule[r]], ip: address, country: s.countries[address] }, n[r]);
     }
   }, wait);
   if (!complete) t.partial = true;

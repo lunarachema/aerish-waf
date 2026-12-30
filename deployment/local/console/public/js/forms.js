@@ -3,7 +3,7 @@
 // A control that belongs to an API field carries data-field="origins[0].host"; when
 // the server refuses a value, showErrors() puts the message right under that control.
 // ---------------------------------------------------------------------------
-import { $, $$, ApiError, busy, fieldError, h, hint, icon, openDialog, t, titled, tServer, toastError } from './ui.js';
+import { $, $$, ApiError, busy, fieldError, h, hint, icon, openDialog, t, titled, toggle, tServer, toastError } from './ui.js';
 
 let seq = 0;
 const uid = (p) => p + '-' + (seq += 1);
@@ -19,6 +19,10 @@ export function select(options, attrs = {}) {
   if (value !== undefined) el.value = String(value);
   return el;
 }
+
+// "How long?" in days, '' for good, as the API wants it. null says "without an end": when nothing is
+// sent, the server takes its own default, or keeps the end that is there already.
+export const endIn = (days) => (Number(days) ? new Date(Date.now() + days * 864e5).toISOString() : null);
 
 // Button that opens the file chooser of the browser. onfile(file) gets the chosen file.
 export function filePick(label, accept, onfile, { disabled = false } = {}) {
@@ -154,12 +158,14 @@ export const ipProblem = (v) => (isIp(v) ? '' : t('{value} is not an IP address 
 // ---- Lists of rules -------------------------------------------------------------
 // listEditor({ items, title: (item) => text, sub: (item) => text, off: (item) => bool,
 //   form: (draft) => ({ body, read: () => item }), blank: () => ({}), add: 'Add rule',
-//   dialogTitle, emptyText, max, onchange })
+//   dialogTitle, emptyText, max, onchange, wide })
+// name: the field of the list, for errors about one entry. sortable: entries can be moved, for
+// lists that are read in order. onoff: (item, on) => item, for a switch in every row.
 // `form` builds the fields for one entry; read() returns the entry or throws
 // new FormProblem(control, message). Editing happens in a dialog; nothing changes
 // until "Done" is pressed there.
 export class FormProblem extends Error { constructor(control, message) { super(message); this.control = control; } }
-export function listEditor({ items, title, sub, off, form, blank, add, dialogTitle, emptyText, max = 200, onchange = () => {}, disabled = false }) {
+export function listEditor({ items, title, sub, off, form, blank, add, dialogTitle, emptyText, max = 200, onchange = () => {}, disabled = false, wide = false, name = '', sortable = false, onoff = null }) {
   const root = h('div.stack-s');
   const edit = (index) => {
     const isNew = index < 0;
@@ -171,14 +177,21 @@ export function listEditor({ items, title, sub, off, form, blank, add, dialogTit
         dlg.close(); draw(); onchange(items);
       } catch (e) { if (e instanceof FormProblem) { if (e.control) { fieldError(e.control, e.message); e.control.focus(); } else toastError(e); } else throw e; }
     } }, t('Done'));
-    const dlg = openDialog({ title: dialogTitle(isNew), body: h('form.form', { onsubmit: (e) => { e.preventDefault(); done.click(); } }, f.body, h('button', { type: 'submit', hidden: true })),
+    const dlg = openDialog({ title: dialogTitle(isNew), wide, body: h('form.form', { onsubmit: (e) => { e.preventDefault(); done.click(); } }, f.body, h('button', { type: 'submit', hidden: true })),
       actions: [h('button.btn', { type: 'button', onclick: () => dlg.close() }, t('Cancel')), done] });
     const first = $('.dialog-body input, .dialog-body select, .dialog-body textarea', dlg.el); if (first) first.focus();
   };
-  const row = (item, i) => h('div.rule', h('div.rule-head', { style: 'cursor:default' },
-    h('div.rule-title', h('b', title(item)), sub ? h('span', sub(item)) : null),
-    off && off(item) ? h('span.badge', t('Off')) : null,
-    disabled ? null : [h('button.icon-btn', { type: 'button', 'aria-label': t('Edit {name}', { name: title(item) }), title: t('Edit'), onclick: () => edit(i) }, icon('edit')),
+  const move = (i, by) => {
+    items.splice(i + by, 0, ...items.splice(i, 1)); draw(); onchange(items);
+    const [up, down] = $$('[data-move]', root.querySelectorAll('.rule')[i + by]); const same = by < 0 ? up : down;
+    (same.disabled ? (same === up ? down : up) : same).focus(); // the row went away from under the finger
+  };
+  const arrow = (item, i, by) => h('button.icon-btn', { type: 'button', 'data-move': by, disabled: !items[i + by], title: by < 0 ? t('Move up') : t('Move down'), 'aria-label': by < 0 ? t('Move {name} up', { name: title(item) }) : t('Move {name} down', { name: title(item) }), onclick: () => move(i, by) },
+    h('span', { style: 'display:inline-flex' + (by < 0 ? ';transform:rotate(180deg)' : '') }, icon('chevron-down')));
+  const row = (item, i) => h('div.rule', h('div.rule-head', { style: 'cursor:default' + (sortable || onoff ? ';flex-wrap:wrap' : '') },
+    h('div.rule-title', { style: sortable || onoff ? 'flex:1 1 220px' : null }, h('div', { 'data-field': name ? name + '[' + i + ']' : null, tabindex: name ? '-1' : null }, h('b', title(item)), sub ? h('span', sub(item)) : null)),
+    onoff ? toggle(!off(item), t('Use {name}', { name: title(item) }), (on) => { items[i] = onoff(items[i], on); onchange(items); }, disabled) : off && off(item) ? h('span.badge', t('Off')) : null,
+    disabled ? null : [sortable && items.length > 1 ? [arrow(item, i, -1), arrow(item, i, 1)] : null, h('button.icon-btn', { type: 'button', 'aria-label': t('Edit {name}', { name: title(item) }), title: t('Edit'), onclick: () => edit(i) }, icon('edit')),
       h('button.icon-btn', { type: 'button', 'aria-label': t('Remove {name}', { name: title(item) }), title: t('Remove'), onclick: () => { items.splice(i, 1); draw(); onchange(items); } }, icon('trash'))]));
   function draw() {
     root.replaceChildren(items.length ? h('div.rule-list', items.map(row)) : h('div.title-row', h('span.muted', t('None yet.')), hint(emptyText)),

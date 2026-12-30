@@ -17,6 +17,8 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const acmeDns = require('./acme-dns');
+const { refilledAddresses } = require('./address-keys');
 const { writeBanFile } = require('./bans');
 const approval = require('./approval');
 const auth = require('./auth');
@@ -24,21 +26,31 @@ const { auditLog } = require('./audit');
 const { folderOf } = require('./cert-files');
 const { chooseCertificates, stored, wildcardOf } = require('./backup-certs');
 const { DATA, STORES, store } = require('./backup-stores');
+const target = require('./backup-target');
 const { hasCert, replaceCert, selfSignedPair } = require('./certs');
 const { changeSites, regenerate } = require('./change-sites');
 const { WAF_ENGINE } = require('./config');
 const { clientIp } = require('./client-address');
 const { validateSites } = require('./engine-client');
+const { forEngine } = require('./engine-access');
 const { fail } = require('./fail');
 const forwarding = require('./forwarding');
 const { fill } = require('./i18n');
 const { StoreError, readJson, withLock, writeJson } = require('./json-store');
 const { ipAllowed, normalizeIpList } = require('./net');
+const { checkOriginAddress } = require('./origin-check');
+const { serversIn } = require('./policy');
 const { administrators, planAccounts } = require('./restore-accounts');
+const history = require('./revisions');
+const { refilled } = require('./routes');
 const sessions = require('./sessions');
+const sso = require('./sso-config');
+const { ssoChanged } = require('./sso-change');
 const { checkSettings, publishEngineSettings } = require('./settings');
-const { DOMAIN } = require('./site-fields');
+const { DOMAIN, HOST } = require('./site-fields');
 const { isFact, migrateSite, sameValue: same } = require('./store');
+const { restoredTokens } = require('./tokens');
+const { weakens } = require('./weaker');
 
 const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const copy = (v) => JSON.parse(JSON.stringify(v));
@@ -56,14 +68,40 @@ function deepMerge(base, over) {
 // What this server found out itself (DNS, certificate, state) is not configuration.
 const part = (site, facts) => Object.fromEntries(Object.entries(site).filter(([k]) => isFact(k) === facts));
 
+// The engine connects to `addr` and the page shows host and port, so one is made from the other.
+function sameAddress(o) {
+  const old = o.host ? null : /^([^:]+):(\d+)$/.exec(String(o.addr || '')); // of an early version
+  if (old) { o.host = old[1]; o.port = old[2]; }
+  const host = String(o.host || ''); const port = Number(o.port);
+  if (!HOST.test(host) || !Number.isInteger(port) || port < 1 || port > 65535) return false;
+  if (o.addr !== undefined) o.addr = host + ':' + port;
+  return true;
+}
 function checkSites(list) {
   const seen = new Set();
   for (const s of list) {
     const domain = isObject(s) ? String(s.domain || '').toLowerCase() : '';
     // The name becomes a folder and a file name, so it must be a plain host name.
     if (!DOMAIN.test(domain) || seen.has(domain) || !Array.isArray(s.origins) || !s.origins.every(isObject)) throw badBackup('This backup contains a site that cannot be used here.', 'sites', domain.slice(0, 100) || 'without a name');
+    const servers = s.origins.concat((Array.isArray(s.routes) ? s.routes : []).flatMap((r) => (r && Array.isArray(r.origins) ? r.origins : [])));
+    if (!servers.every((o) => isObject(o) && sameAddress(o))) throw badBackup('This backup contains a site that cannot be used here.', 'sites', domain + ': the address of a server');
     seen.add(domain);
   }
+}
+// A file can name any server. What nobody could enter here does not come in this way either: the
+// services of the WAF, this machine itself, a cloud. Servers that are in use here stay.
+async function checkServers({ mine, sites }) {
+  const key = (o) => o.host + ':' + o.port; const known = new Set(mine.flatMap(serversIn).map(key)); const asked = new Map(); const errors = [];
+  const changed = new Set(sites.report.added.concat(sites.report.changed.map((c) => c.domain)));
+  await Promise.all(sites.next.filter((s) => changed.has(s.domain)).flatMap((s) => serversIn(s).map(async ({ field, ...o }) => {
+    if (known.has(key(o))) return;
+    if (!asked.has(key(o))) asked.set(key(o), checkOriginAddress(o));
+    const r = await asked.get(key(o));
+    if (!r.ok && r.code !== 'unresolved') errors.push({ domain: s.domain, server: key(o), field, error: fill(r.sentence, r.params) });
+  })));
+  if (!errors.length) return;
+  const [e] = errors.sort((a, b) => (a.domain + a.field < b.domain + b.field ? -1 : 1));
+  throw fail(400, 'This backup sends visitors of {domain} to {server}, and the WAF must not do that: it is the WAF itself, this machine or its cloud provider. Nothing was changed. If this is really your application, add it to ALLOWED_PRIVATE_ORIGINS.', { domain: e.domain, server: e.server }, { field: 'bundle', code: 'bad_backup', errors });
 }
 
 // ids remembers the id given to each new site, so that repeating the plan gives the same result.
@@ -93,18 +131,10 @@ function planSites(current, incoming, { mode, ids }) {
 }
 
 // History belongs to a site id. Entries of both sides are kept: nobody's trail disappears.
-function planHistory(current, incoming, sites, incomingSites) {
+// Returns [[id of the site here, entries of the backup]] for the sites that get new entries.
+function planHistory(incoming, sites, incomingSites) {
   const oldId = new Map(incomingSites.map((s) => [s.domain.toLowerCase(), s.id]));
-  const next = { ...current };
-  for (const s of sites) {
-    const seen = new Set();
-    const list = [...(current[s.id] || []), ...(incoming[oldId.get(s.domain)] || [])]
-      .filter((r) => { const key = r.rev + ' ' + r.ts; if (seen.has(key)) return false; seen.add(key); return true; })
-      .sort((a, b) => String(a.ts).localeCompare(String(b.ts)));
-    let rev = 0;
-    if (list.length) next[s.id] = list.map((r) => { rev = Math.max(rev + 1, r.rev || 0); return r.rev === rev ? r : { ...r, rev }; });
-  }
-  return next;
+  return sites.map((s) => [s.id, incoming[oldId.get(s.domain)] || []]).filter(([id, list]) => list.length && history.add(id, list, { dryRun: true }));
 }
 
 // Every HTTPS site needs a certificate, or its visitors only see an error.
@@ -144,11 +174,19 @@ function switchOff(value, removed) {
 
 const activeBans = (v) => ({ ...v, bans: Object.fromEntries(Object.entries(v.bans || {}).filter(([, b]) => b && (b.expires == null || b.expires > Date.now()))) });
 
+function usable(theirs, check, id, sentence) {
+  try { check(theirs); } catch (e) { throw badBackup(sentence, id + '.' + ((e.extra || {}).field || ''), e.message); }
+  return theirs;
+}
 // Per store: how the two sides become one. (mine may be null)
 const COMBINE = {
   blocklist: (mine, theirs, merge) => normalizeIpList(merge ? (mine || []).concat(theirs) : theirs, 'blocklist'),
   bans: (mine, theirs, merge) => activeBans(merge ? deepMerge(mine || {}, theirs) : theirs),
   license: (mine, theirs, merge) => (merge && mine ? mine : theirs),
+  // One account at one service: a mixture of two would work with neither. The values of the DNS
+  // provider become the environment of a program, so nothing gets in that could not be typed here.
+  backup_target: (_mine, theirs) => usable(theirs, target.checkStored, 'backup_target', 'This backup contains settings of the storage for backups that cannot be used here.'),
+  acme_dns: (_mine, theirs) => usable(theirs, acmeDns.checkStored, 'acme_dns', 'This backup contains settings of the DNS provider that cannot be used here.'),
   settings: (mine, theirs, merge) => {
     let checked;
     try { checked = checkSettings(theirs); } catch (e) { throw badBackup('This backup contains general settings that cannot be used here.', 'settings.' + e.extra.field, e.message); }
@@ -174,6 +212,7 @@ function planStore(s, mine, content, env, attention) {
     if (mine !== null) return { action: 'kept' };
     const off = switchOff(theirs, content.sections[s.id].removed || []);
     theirs = off.value;
+    if (s.id === 'acme_dns' && theirs.provider) attention.push(todo('dns_keys_missing', 'The backup has no keys for the DNS provider. Enter them again on the page Certificates.', {}, { section: s.id }));
     if (off.names.length) attention.push(todo('secrets_missing', 'The backup has no passwords. Enter them again and switch on: {names}.', { names: off.names.map((n) => n || s.title).join(', ') }, { section: s.id }));
   }
   if (['tokens', 'tv_links'].includes(s.id)) {
@@ -181,6 +220,7 @@ function planStore(s, mine, content, env, attention) {
     if (names.length) attention.push(todo('keys_work_again', 'These access keys work again. Delete the ones nobody needs: {names}.', { names: names.join(', ') }, { section: s.id }));
   }
   const combine = COMBINE[s.id] || ((a, b, merge) => (merge && a ? deepMerge(a, b) : b));
+  if (s.id === 'tokens') theirs = restoredTokens(mine, theirs, env.by);
   const next = combine(mine, theirs, env.mode === 'merge');
   const ignoreTime = (v) => (isObject(v) ? { ...v, updated_at: null } : v);
   return mine !== null && same(ignoreTime(mine), ignoreTime(next)) ? { action: 'unchanged' } : { action: 'restored', next };
@@ -200,24 +240,42 @@ function makePlan(content, env) {
   const incoming = (content.data.sites === undefined ? [] : content.data.sites).map((s) => migrateSite(copy(s)));
   checkSites(incoming);
   const mine = present(store('sites'), [], damaged);
+  // A readable backup has no passwords for paths. This server may still have them.
+  const redacted = (content.sections.sites || {}).state === 'redacted';
+  for (const s of incoming) {
+    const here = mine.find((x) => x.domain === s.domain.toLowerCase()) || {};
+    if (redacted) {
+      const { value, without } = refilledAddresses(s, here); Object.assign(s, value);
+      for (const address of new Set(without)) attention.push(todo('address_key_missing', '{domain}: the backup does not have the key in the address {address}. Enter the whole address again. Until then the service behind it may refuse.', { domain: s.domain, address }, { domain: s.domain }));
+    }
+    if (!Array.isArray(s.routes)) continue;
+    const { routes, without } = refilled(s.routes, here.routes);
+    s.routes = routes;
+    if (without.length) attention.push(todo('path_passwords_missing', '{domain}: the backup has no passwords for the sign-in of a path. Enter them again for: {names}. Until then these people cannot sign in there.', { domain: s.domain, names: [...new Set(without)].join(', ').slice(0, 300) }, { domain: s.domain }));
+  }
   const hasSites = content.data.sites !== undefined || (env.mode === 'replace' && (content.sections.sites || {}).state === 'empty');
   const sites = hasSites ? planSites(mine, incoming, env) : { next: mine, report: { added: [], changed: [], unchanged: mine.length, removed: [] } };
-  if (approval.required() && approval.weakens(mine, sites.next).length) {
-    throw fail(409, 'This restore lowers the protection of some sites, and here that needs a second administrator. Switch off the approval under Settings first.', null, { code: 'approval_on', errors: approval.weakens(mine, sites.next) });
+  const weaker = approval.required() ? weakens(mine, sites.next) : [];
+  if (weaker.length) {
+    throw fail(409, 'This restore lowers the protection of some sites, and here that needs a second administrator. Switch off the approval under Settings first.', null, { code: 'approval_on', errors: weaker });
   }
   const report = { sites: sites.report, certificates: {}, accounts: null, sections: [], attention };
   const mentioned = new Set(incoming.map((s) => s.domain.toLowerCase()));
   const certificates = planCertificates(content.data.certificates, sites.next.filter((s) => mentioned.has(s.domain)), report.certificates, attention);
-  const files = [];
+  const files = []; let given = []; let office = [];
   for (const s of STORES) {
     if (s.id === 'sites') continue;
+    if (s.id === 'revisions') {
+      const next = planHistory(content.data.revisions || {}, sites.next, incoming);
+      files.push({ store: s, ...(next.length ? { action: 'restored', next } : { action: 'unchanged' }) }); continue;
+    }
     const now = present(s, null, damaged);
     let r;
-    if (s.id === 'revisions') r = { action: 'restored', next: planHistory(now || {}, content.data.revisions || {}, sites.next, incoming) };
-    else if (s.id === 'accounts') {
+    if (s.id === 'accounts') {
       if (!content.data.accounts) r = { action: 'kept' };
-      else { const a = planAccounts({ version: 2, ...(now || {}), users: (now || {}).users || {} }, content.data.accounts, env); report.accounts = a.report; r = { action: 'restored', next: a.next }; }
+      else { const a = planAccounts({ version: 2, ...(now || {}), users: (now || {}).users || {} }, content.data.accounts, env); report.accounts = a.report; given = a.given; r = { action: 'restored', next: a.next }; }
     } else r = planStore(s, now, content, env, attention);
+    if (s.id === 'sso' && r.next !== undefined) { const noted = sso.noteRestored(now, r.next || {}, env.approval ? env.behind : null); office = noted.changes; if (r.next) r.next = noted.next; }
     if (r.next !== undefined && r.next !== null && now !== null && same(now, r.next)) r = { action: 'unchanged' };
     files.push({ store: s, ...r });
   }
@@ -235,7 +293,7 @@ function makePlan(content, env) {
     attention.push(todo('approval_off', 'Approval by a second person stays off, because there is only one administrator here.'));
   }
   for (const id of damaged) attention.push(todo('damaged_file', 'A damaged file will be set aside and replaced: {name}.', { name: path.basename(store(id).file) }, { section: id }));
-  return { incoming, sites, certificates, files, report, damaged };
+  return { incoming, mine, sites, certificates, files, report, damaged, given, office };
 }
 
 // { checked, errors, warnings }: would the engine accept these sites?
@@ -248,31 +306,34 @@ async function askEngine(plan) {
 }
 
 // --- Writing --------------------------------------------------------------------
-function putBack(file, bytes, mode) {
+function putBack(file, bytes, { secret, engine }) {
   if (bytes === null) { fs.rmSync(file, { force: true }); return; }
-  fs.writeFileSync(file + '.undo', bytes, { mode }); fs.renameSync(file + '.undo', file);
+  fs.writeFileSync(file + '.undo', bytes, { mode: secret || engine ? 0o600 : 0o644 });
+  if (engine) forEngine(file + '.undo');
+  fs.renameSync(file + '.undo', file);
 }
 function rawBytes(file) { try { return fs.readFileSync(file); } catch (_) { return null; } }
 
 function setAside(plan, undo) {
   for (const id of plan.damaged) {
-    const { file, secret } = store(id);
+    const { file } = store(id);
     for (const f of [file, file + '.bak']) {
       const bytes = rawBytes(f);
       if (bytes === null) continue;
       const aside = path.join(DATA, 'backups', 'damaged-' + new Date().toISOString().replace(/[:.]/g, '-') + '-' + path.basename(f));
       fs.mkdirSync(path.dirname(aside), { recursive: true, mode: 0o700 });
       fs.writeFileSync(aside, bytes, { mode: 0o600 }); fs.rmSync(f);
-      undo.push(() => putBack(f, bytes, secret ? 0o600 : 0o644));
+      undo.push(() => putBack(f, bytes, store(id)));
     }
   }
 }
 function writeFiles(plan, undo) {
   return plan.files.filter((f) => f.next !== undefined).reduce((before, f) => before.then(() => withLock(f.store.file, () => {
-    const { file, secret } = f.store; const bytes = rawBytes(file);
-    undo.push(() => putBack(file, bytes, secret ? 0o600 : 0o644));
+    if (f.store.id === 'revisions') { for (const [id, list] of f.next) { const back = history.add(id, list); if (back) undo.push(back); } return; }
+    const { file, secret, engine } = f.store; const bytes = rawBytes(file);
+    undo.push(() => putBack(file, bytes, f.store));
     // Without the .bak an emptied store would come back at the next read.
-    if (f.next === null) { fs.rmSync(file, { force: true }); fs.rmSync(file + '.bak', { force: true }); } else writeJson(file, f.next, { secret });
+    if (f.next === null) { fs.rmSync(file, { force: true }); fs.rmSync(file + '.bak', { force: true }); } else writeJson(file, f.next, { secret, engine });
   })), Promise.resolve());
 }
 
@@ -303,6 +364,9 @@ async function activate(plan, env, beginForwarding) {
   for (const part of [
     () => { if (written.has('console_access')) auth.saveAllowlist(written.get('console_access').ip_allowlist || []); },
     () => { if (a) for (const name of [...a.changed, ...a.removed]) if (name !== env.actor) sessions.endAll(name); },
+    () => { if (env.approval && !approval.required()) approval.switchedOff(env.ctx.user); },
+    () => { for (const name of plan.given) approval.administratorGiven(name, env.ctx.user); },
+    () => { if (plan.office.length) ssoChanged(plan.office, sso.getSso(), { req: env.req, ctx: env.ctx, noted: env.approval }); },
     () => publishEngineSettings(), () => writeBanFile(), () => regenerate(), beginForwarding,
   ]) { try { await part(); } catch (e) { console.error('[aerish-console] after the restore: ' + e.message); } }
 }
@@ -314,8 +378,9 @@ const summary = (r) => 'sites +' + r.sites.added.length + ' ~' + r.sites.changed
 // content: from openFile(). copyFirst(): makes the copy of the present state and returns it.
 async function restore(content, { mode, dryRun, req, ctx, copyFirst }) {
   return withLock('restore', async () => {
-    const env = { mode, req, ctx, ids: new Map(), ip: clientIp(req), actor: ctx.token ? null : ctx.user };
+    const env = { mode, req, ctx, ids: new Map(), ip: clientIp(req), actor: ctx.token ? null : ctx.user, by: approval.personOf(ctx), behind: approval.behind(ctx), approval: approval.required() };
     let plan = makePlan(content, env);
+    await checkServers(plan);
     const engine = await askEngine(plan);
     const answer = {
       ok: true, dry_run: !!dryRun, mode,

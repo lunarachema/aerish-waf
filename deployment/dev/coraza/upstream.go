@@ -29,7 +29,12 @@ const (
 	originIdleTime    = 4 * time.Second
 	originIdlePerHost = 128
 	// Over HTTP/2 a server announces that it will close, so nothing is lost.
-	originIdleHTTP2    = 60 * time.Second
+	originIdleHTTP2 = 60 * time.Second
+	// A new TLS connection costs two round trips. A plain question without a body can be
+	// asked again when its connection closes under it, so for those a few connections stay
+	// open longer. Only a few: a PHP or Apache server has a process waiting on each.
+	originPatientIdle  = 60 * time.Second
+	originPatientConns = 16
 	statusClientClosed = 499 // the visitor left before the answer (nginx convention)
 )
 
@@ -77,14 +82,35 @@ func newSiteProxy(s site) (*siteProxy, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &siteProxy{pool: pool, Handler: &httputil.ReverseProxy{
-		Rewrite: pool.rewrite, Transport: pool, ErrorHandler: originFailed, ModifyResponse: originAnswered,
-	}}, nil
+	return pool.proxy(), nil
 }
+
+// proxy returns a new proxy to these origins. Several can share them.
+func (p *originPool) proxy() *siteProxy {
+	return &siteProxy{pool: p, Handler: &httputil.ReverseProxy{
+		BufferPool: copyBuffers, Rewrite: p.rewrite, Transport: p, ErrorHandler: originFailed, ModifyResponse: originAnswered,
+	}}
+}
+
+// copyBuffers lends the 32 KB through which an answer is copied. It is safe because nothing
+// that writes an answer keeps the bytes after Write has returned.
+var copyBuffers = &bufferPool{sync.Pool{New: func() any { b := make([]byte, copyBuffer); return &b }}}
+
+const copyBuffer = 32 << 10
+
+type bufferPool struct{ sync.Pool }
+
+func (p *bufferPool) Get() []byte  { return *p.Pool.Get().(*[]byte) }
+func (p *bufferPool) Put(b []byte) { p.Pool.Put(&b) }
 
 func originAnswered(res *http.Response) error {
 	if q := reqFrom(res.Request.Context()); q != nil {
+		if res.StatusCode == http.StatusSwitchingProtocols && !q.conns.admits(q.holder) {
+			return errNoSocket
+		}
 		q.fromOrigin = true
+		setStickyCookie(res, q)
+		return q.socket.opened(res)
 	}
 	return nil
 }
@@ -96,7 +122,7 @@ func originTransport(domain string, o originOptions) (*http.Transport, error) {
 	}
 	return &http.Transport{
 		// Proxy stays unset: HTTP_PROXY in the container is meant for updates, not for origins.
-		DialContext:           (&net.Dialer{Timeout: o.connectTimeout(), KeepAlive: 30 * time.Second}).DialContext,
+		DialContext:           originDial(o.connectTimeout()),
 		TLSClientConfig:       tlsCfg,
 		TLSHandshakeTimeout:   o.connectTimeout(),
 		ForceAttemptHTTP2:     true,
@@ -105,6 +131,23 @@ func originTransport(domain string, o originOptions) (*http.Transport, error) {
 		ExpectContinueTimeout: time.Second,
 		DisableCompression:    true, // pass on what the visitor asked for and the origin sent
 	}, nil
+}
+
+// patientOnly returns the transport that keeps its connections open for originPatientIdle.
+func patientOnly(t *http.Transport) *http.Transport {
+	t = t.Clone()
+	t.IdleConnTimeout, t.MaxIdleConnsPerHost = originPatientIdle, originPatientConns
+	return t
+}
+
+// patientTransport returns the patient transport while few questions are open, else the
+// ordinary one, which has room for many connections. Call done when the answer has started.
+func (p *originPool) patientTransport() (t *http.Transport, done func()) {
+	if p.patientUsed.Add(1) > originPatientConns {
+		p.patientUsed.Add(-1)
+		return p.transport, func() {}
+	}
+	return p.patient, func() { p.patientUsed.Add(-1) }
 }
 
 // http2Only returns the transport for origins that must speak HTTP/2 from the first byte
@@ -128,7 +171,8 @@ func http2Only(t *http.Transport) *http.Transport {
 // originTLSConfig verifies https origins against the site's name, because origins are
 // usually reached by address or by an internal name.
 func originTLSConfig(domain string, o originOptions) (*tls.Config, error) {
-	cfg := &tls.Config{MinVersion: tls.VersionTLS12, ServerName: strings.TrimSpace(o.ServerName)}
+	// The cache belongs to one site, so a session never carries over to another one.
+	cfg := &tls.Config{MinVersion: tls.VersionTLS12, ServerName: strings.TrimSpace(o.ServerName), ClientSessionCache: tls.NewLRUClientSessionCache(32)}
 	if cfg.ServerName == "" {
 		cfg.ServerName = domain
 	}
@@ -165,8 +209,12 @@ type clientFault struct {
 func (c *clientFault) Error() string { return c.err.Error() }
 func (c *clientFault) Unwrap() error { return c.err }
 
+// errOriginsAway: the others who wait for an answer to their attempt to connect are enough.
+var errOriginsAway = errors.New("no origin can be connected to")
+
 // RoundTrip sends a request to an origin and, when that fails in a way that is safe to
-// repeat, to the next one.
+// repeat, to the next one. At most two origins get to see it: an address that makes the
+// application crash must not take down all of them.
 func (p *originPool) RoundTrip(req *http.Request) (*http.Response, error) {
 	p.start()
 	var body *clientBody
@@ -174,21 +222,40 @@ func (p *originPool) RoundTrip(req *http.Request) (*http.Response, error) {
 		q := reqFrom(req.Context())
 		body = &clientBody{rc: req.Body, breakable: q != nil && q.http2}
 	}
-	var tried []*originServer
+	v := &visit{}
+	q := reqFrom(req.Context())
+	if q != nil {
+		v.visitor = q.ip
+		if p.sticky {
+			v.marks, v.secret = q.sticky.now, q.markSecret()
+		}
+	}
+	err := errOriginsAway
 	for {
-		o := p.pick(tried)
+		o := p.pick(v)
+		if o == nil {
+			return nil, err
+		}
 		a := &originAttempt{pool: p, origin: o, body: body}
-		res, err := a.send(req)
-		if err == nil {
-			p.answered(o)
+		start := time.Now()
+		var res *http.Response
+		if res, err = a.send(req); err == nil {
+			p.answered(o, v, res.StatusCode)
+			if p.sticky && q != nil {
+				p.bind(q, o)
+			}
 			return res, nil
 		}
 		if fault := a.clientFault(req, err); fault != nil {
+			p.abandoned(o, v)
 			return nil, fault
 		}
-		p.failed(o, !a.connected.Load(), err)
-		tried = append(tried, o)
-		if len(tried) == len(p.origins) || !a.mayRepeat(req, err) {
+		p.failed(o, v, !a.connected.Load(), time.Since(start), err)
+		v.tried = append(v.tried, o)
+		if a.connected.Load() {
+			v.received++
+		}
+		if v.received == 2 || !a.mayRepeat(req, err) {
 			return nil, err
 		}
 	}
@@ -200,6 +267,7 @@ type originAttempt struct {
 	origin *originServer
 	body   *clientBody // nil = no body
 
+	conn      net.Conn    // the one it was sent on; nil = HTTP/2
 	asked     atomic.Bool // the transport accepted the request and looked for a connection
 	connected atomic.Bool // it got one, so the origin may have received something
 }
@@ -209,7 +277,7 @@ func (a *originAttempt) send(req *http.Request) (*http.Response, error) {
 	wait := &answerTimer{limit: a.pool.responseTimeout, expire: func() { cancel(errOriginTimeout) }}
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
 		GetConn: func(string) { a.asked.Store(true); a.connected.Store(false); wait.pause() },
-		GotConn: func(httptrace.GotConnInfo) { a.connected.Store(true); wait.run() },
+		GotConn: func(got httptrace.GotConnInfo) { a.conn = got.Conn; a.connected.Store(true); wait.run() },
 	})
 	out := req.WithContext(ctx)
 	u := *req.URL
@@ -224,7 +292,12 @@ func (a *originAttempt) send(req *http.Request) (*http.Response, error) {
 	if a.body != nil {
 		out.Body = &attemptBody{clientBody: a.body, wait: wait}
 	}
-	res, err := a.pool.transportFor(a.origin).RoundTrip(out)
+	transport, done := a.pool.transportFor(a.origin), func() {}
+	if a.body == nil && a.origin.scheme == "https" && (req.Method == http.MethodGet || req.Method == http.MethodHead) {
+		transport, done = a.pool.patientTransport()
+	}
+	res, err := transport.RoundTrip(out)
+	done()
 	if wait.finish() {
 		if res != nil {
 			_ = res.Body.Close()
@@ -234,6 +307,9 @@ func (a *originAttempt) send(req *http.Request) (*http.Response, error) {
 	if err != nil {
 		cancel(err)
 		return nil, err
+	}
+	if socket, ok := res.Body.(io.ReadWriteCloser); ok && res.StatusCode == http.StatusSwitchingProtocols && a.conn != nil {
+		res.Body = &originSocket{ReadWriteCloser: socket, conn: a.conn, buffers: reqFrom(req.Context()).relays()}
 	}
 	// ctx ends with the visitor's request: cancelling it here would cut the answer off.
 	return res, nil
@@ -404,13 +480,21 @@ func originFailed(w http.ResponseWriter, r *http.Request, err error) {
 	var fault *clientFault
 	var netErr net.Error
 	var attack attackInBody
+	var busy *busyError
 	switch {
+	case errors.As(err, &busy):
+		if busy == errNoSocket {
+			w.Header().Set("Connection", "close") // his connection is what there are too many of
+		}
+		writeBusy(w, r, busy)
 	case errors.As(err, &attack):
 		writeBlock(w, r, attack.status)
 	case errors.As(err, &fault) && fault.status == statusClientClosed:
 		w.WriteHeader(statusClientClosed) // nobody reads this; it is for the log
 	case errors.As(err, &fault):
 		writeGatewayError(w, r, fault.status)
+	case errors.Is(err, errOriginsAway):
+		writeGatewayError(w, r, http.StatusServiceUnavailable)
 	case errors.Is(err, errOriginTimeout), errors.As(err, &netErr) && netErr.Timeout():
 		writeGatewayError(w, r, http.StatusGatewayTimeout)
 	default:

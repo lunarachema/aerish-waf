@@ -15,6 +15,7 @@ const path = require('path');
 const tls = require('tls');
 const { isDeepStrictEqual } = require('util');
 const { eachEntry, onAudit } = require('./audit');
+const { lookup, refusal } = require('./cloud-addresses');
 const { STORE } = require('./config');
 const { KINDS, checkConfig, getConfig, saveConfig } = require('./forwarding-config');
 const { format } = require('./forwarding-format');
@@ -41,14 +42,19 @@ function tlsOptions(c) {
 }
 // A connection has send(messages) and close(); send resolves when the network took them.
 function openUdp(c) {
-  const socket = dgram.createSocket(net.isIPv6(c.host) ? 'udp6' : 'udp4');
+  if (refusal(c.host)) throw refusal(c.host);
+  // The socket also asks for its own address, which is "all of this machine".
+  const find = (host, options, done) => (host === '0.0.0.0' || host === '::' ? done(null, host, options) : lookup(host, options, done));
+  const socket = dgram.createSocket({ type: net.isIPv6(c.host) ? 'udp6' : 'udp4', lookup: find });
   socket.on('error', () => { /* reported by send */ }); socket.unref();
   const one = (m) => new Promise((ok, no) => { socket.send(Buffer.from(m).subarray(0, UDP_MAX), c.port, c.host, (e) => (e ? no(e) : ok())); });
   return { key: identity(c), send: async (list) => { for (const m of list) await one(m); }, close: () => { try { socket.close(); } catch (_) { /* closed */ } }, alive: () => true };
 }
 function openStream(c) {
   return new Promise((resolve, reject) => {
-    const socket = c.protocol === 'tls' ? tls.connect({ host: c.host, port: c.port, ...tlsOptions(c) }) : net.connect({ host: c.host, port: c.port });
+    if (refusal(c.host)) { reject(refusal(c.host)); return; }
+    const place = { host: c.host, port: c.port, lookup };
+    const socket = c.protocol === 'tls' ? tls.connect({ ...place, ...tlsOptions(c) }) : net.connect(place);
     let problem = null; const waiting = new Set();
     const stop = (e) => { problem = problem || e; for (const no of waiting) no(problem); waiting.clear(); reject(problem); socket.destroy(); };
     const timer = setTimeout(() => stop(new Error('no answer within ' + TIMEOUT_MS / 1000 + ' seconds')), TIMEOUT_MS);

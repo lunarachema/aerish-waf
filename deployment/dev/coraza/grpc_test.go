@@ -37,7 +37,11 @@ func grpcReadFrame(r io.Reader) ([]byte, error) {
 	if _, err := io.ReadFull(r, head[:]); err != nil {
 		return nil, err
 	}
-	b := make([]byte, binary.BigEndian.Uint32(head[1:]))
+	size := binary.BigEndian.Uint32(head[1:])
+	if size > 64<<20 { // no message of a test: the four letters of an answer in HTML would ask for a gigabyte
+		return nil, fmt.Errorf("a message of %d bytes", size)
+	}
+	b := make([]byte, size)
 	_, err := io.ReadFull(r, b)
 	return b, err
 }

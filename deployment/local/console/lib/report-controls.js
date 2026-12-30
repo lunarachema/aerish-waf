@@ -11,7 +11,6 @@ const { channelsOn } = require('./alerts/config');
 const backups = require('./backups');
 const { getConfig: getForwarding } = require('./forwarding-config');
 const { fill } = require('./i18n');
-const { isOn } = require('./mfa');
 const { getSettings } = require('./settings');
 const { THREAT_INTEL_ENFORCE } = require('./config');
 
@@ -38,7 +37,7 @@ function controls({ coverage, audit, logs }) {
   const all = coverage.length; const count = (f) => coverage.filter(f).length;
   const blocking = count((c) => c.mode === 'block'); const secure = count((c) => c.tls && c.cert_trusted && c.cert_days_left >= 0 && c.tls_min !== '1.1');
   const leaks = count((c) => c.data_protection);
-  const admins = listUsers().filter((u) => u.role === 'admin' && !u.disabled); const second = admins.filter((u) => isOn(u) || u.source !== 'local').length;
+  const admins = listUsers().filter((u) => u.role === 'admin' && !u.disabled); const second = admins.filter((u) => u.mfa_enabled || u.source !== 'local').length;
   const settings = getSettings(); const forwarded = getForwarding().enabled; const channels = channelsOn();
   const feeds = settings.threat.enforce_feeds === null || settings.threat.enforce_feeds === undefined ? THREAT_INTEL_ENFORCE : settings.threat.enforce_feeds;
   const copies = backups.list().length;

@@ -11,7 +11,7 @@ const https = require('https');
 const net = require('net');
 const { auditLog } = require('./audit');
 const { WAF_PUBLIC_HOSTNAME } = require('./config');
-const { configured, expected, verifyDns } = require('./dns-check');
+const { NO_ADDRESS, configured, expected, verifyDns } = require('./dns-check');
 const { siteIndex } = require('./events/sites');
 const { fail } = require('./fail');
 const { readJson, sendJson } = require('./http');
@@ -105,7 +105,7 @@ async function checkDomain(req, res, ctx) {
   const { cname, detected: a, detected6: aaaa } = found; const points = found.ok; const site = siteIndex().siteOf(domain);
   let hint = null;
   if (site) hint = 'This name is already in use by another site here.';
-  else if (!configured) hint = 'This WAF does not know its own public address, so it cannot compare. Set WAF_PUBLIC_IP or WAF_PUBLIC_HOSTNAME.';
+  else if (!configured) hint = NO_ADDRESS;
   else if (!a.length && !aaaa.length && !cname) hint = 'This name does not lead anywhere yet. Create the DNS record after adding the site.';
   else if (!points) hint = 'This name still leads to another server. Add and test the site first, then change the DNS record.';
   return sendJson(res, 200, { ok: true, records: { a, aaaa, cname }, points_here: configured ? points : null, expected: WAF_PUBLIC_HOSTNAME || expected[0] || null, existing_site: site ? { id: site.id, domain: site.domain } : null, hint });

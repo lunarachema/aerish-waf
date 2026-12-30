@@ -139,7 +139,7 @@ func TestFormIsReadLikeCorazaReadsIt(t *testing.T) {
 			tx.AddRequestHeader(name, values[0])
 		}
 		tx.ProcessRequestHeaders()
-		checkFields(tx, &fieldBatch{form: []byte(text), known: newFieldBatch().known})
+		in.checkFields(tx, &fieldBatch{form: []byte(text), known: newFieldBatch().known})
 		vars := tx.(plugintypes.TransactionState).Variables()
 		names := []string{"nama", "kota", "na ma", "na_ma", "a", "b", "%"}
 		if query, form := list(vars.ArgsGet(), names...), list(vars.ArgsPost(), names...); query != form {

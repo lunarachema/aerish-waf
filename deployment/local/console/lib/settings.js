@@ -22,7 +22,7 @@ const { normalizeIpOrCidr } = require('./net');
 const DIR = path.dirname(STORE);
 const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 const settingsStore = jsonStore(path.join(DIR, 'settings.json'), {}, { check: isObject });
-const engineStore = jsonStore(path.join(DIR, 'engine-settings.json'), {}, { check: isObject });
+const engineStore = jsonStore(path.join(DIR, 'engine-settings.json'), {}, { engine: true, check: isObject });
 
 const DEFAULTS = {
   org_name: '', contact: '', support_url: '',

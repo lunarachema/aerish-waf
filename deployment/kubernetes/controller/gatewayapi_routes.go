@@ -70,7 +70,7 @@ func ruleName(i int, name *gwapi.SectionName) string {
 }
 
 func (t *translator) baseRoute(rt *apiRoute) engineRoute {
-	r := engineRoute{AllowIPs: rt.opt.allowIPs, BlockIPs: rt.opt.blockIPs, from: rt.object}
+	r := engineRoute{AllowIPs: rt.opt.allowIPs, BlockIPs: rt.opt.blockIPs, Sticky: rt.opt.sticky, from: rt.object}
 	r.OriginOptions = engineOriginOptions{HostHeader: "site"}
 	return r
 }
@@ -114,6 +114,32 @@ func (t *translator) finish(rt *apiRoute, rule *apiRule, matches []ruleRoute) {
 	}
 }
 
+// readPersistence keeps a visitor with one pod. Only a cookie can do that here, and it is
+// always the same one.
+func (t *translator) readPersistence(rt *apiRoute, rule *apiRule, want *gwapi.SessionPersistence) {
+	if want == nil {
+		return
+	}
+	if want.Type != nil && *want.Type != gwapi.CookieBasedSessionPersistence {
+		t.note(rt.object, "UnsupportedField", "Rule %s: sessionPersistence of the type %s has no effect, visitors are spread over all pods. The type Cookie works.", rule.name, *want.Type)
+		return
+	}
+	rule.base.Sticky = &engineSticky{Mode: "cookie"}
+	var without []string
+	if want.SessionName != nil {
+		without = append(without, "sessionName")
+	}
+	if want.AbsoluteTimeout != nil {
+		without = append(without, "absoluteTimeout")
+	}
+	if c := want.CookieConfig; c != nil && c.LifetimeType != nil && *c.LifetimeType != gwapi.SessionCookieLifetimeType {
+		without = append(without, "cookieConfig.lifetimeType")
+	}
+	if len(without) > 0 {
+		t.note(rt.object, "UnsupportedField", "Rule %s: a visitor stays with one pod, but %s of sessionPersistence has no effect. The cookie is always __aerish_srv and lasts until the browser is closed.", rule.name, strings.Join(without, ", "))
+	}
+}
+
 // ---- HTTPRoute ----------------------------------------------------------------------------
 
 func (t *translator) readHTTPRules(rt *apiRoute, route *gwapi.HTTPRoute) {
@@ -125,9 +151,7 @@ func (t *translator) readHTTPRules(rt *apiRoute, route *gwapi.HTTPRoute) {
 		if spec.Retry != nil {
 			t.note(rt.object, "UnsupportedField", "Rule %s: retry has no effect. The gateway tries another pod by itself when a request can be repeated safely.", rule.name)
 		}
-		if spec.SessionPersistence != nil {
-			t.note(rt.object, "UnsupportedField", "Rule %s: sessionPersistence has no effect, visitors are spread over all pods.", rule.name)
-		}
+		t.readPersistence(rt, rule, spec.SessionPersistence)
 		filters := make([]ruleFilter, 0, len(spec.Filters))
 		for _, f := range spec.Filters {
 			filters = append(filters, httpFilter(f))
@@ -621,9 +645,7 @@ func (t *translator) readGRPCRules(rt *apiRoute, route *gwapi.GRPCRoute) {
 		rule := &apiRule{name: ruleName(i, spec.Name), base: t.baseRoute(rt)}
 		rule.base.GRPC = true
 		rule.base.OriginOptions.ConnectTimeout, rule.base.OriginOptions.ResponseTimeout = rt.opt.connectTimeout, rt.opt.timeout
-		if spec.SessionPersistence != nil {
-			t.note(rt.object, "UnsupportedField", "Rule %s: sessionPersistence has no effect, calls are spread over all pods.", rule.name)
-		}
+		t.readPersistence(rt, rule, spec.SessionPersistence)
 		var filters []ruleFilter
 		for _, f := range spec.Filters {
 			filters = append(filters, grpcFilter(f))

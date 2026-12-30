@@ -18,7 +18,7 @@ function unavailable() {
   if (!trafficSource()) Object.assign(out, { attack_spike: NO_EVENTS, block_threshold: NO_EVENTS });
   if (WAF_ENGINE !== 'coraza') Object.assign(out, { engine_outdated: NEEDS_CORAZA, engine_rejected: NEEDS_CORAZA, origin_down: NEEDS_CORAZA });
   if (!licenseStatus().enabled) out.license_expiring = 'This installation does not use a licence key.';
-  if (!getSettings().approval.required) out.change_pending = 'Changes do not need a second person here. You can switch that on in the settings.';
+  if (!getSettings().approval.required) out.change_pending = out.approval_off = out.admin_given = 'Changes do not need a second person here. You can switch that on in the settings.';
   return out;
 }
 module.exports = { trafficSource, unavailable };

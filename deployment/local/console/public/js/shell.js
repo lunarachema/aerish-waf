@@ -1,5 +1,5 @@
 // Behaviour of the frame around every page: menus, theme, language, engine status.
-import { $, api, icon, lang, poll, t } from './ui.js';
+import { $, api, fill, h, icon, lang, notice, poll, t, tServer } from './ui.js';
 
 // ---- Theme: follow the device, light, dark ---------------------------------
 const root = document.documentElement;
@@ -84,7 +84,15 @@ if (nudge) {
 const dot = $('#engine-dot'); const text = $('#engine-text');
 if (dot && text) {
   const show = (tone, label) => { dot.className = 'dot ' + tone; text.textContent = label; $('#engine').title = label; };
-  poll(async () => {
+  // An emergency setting of the engine counts more than what every page says about the sites.
+  const bar = h('div', { id: 'engine-override', style: 'margin-bottom:20px', hidden: true }); $('#main').prepend(bar);
+  let told = '';
+  const forced = (o) => {
+    if (JSON.stringify(o || null) === told) return;
+    told = JSON.stringify(o || null); bar.hidden = !o;
+    fill(bar, o ? notice([h('b', tServer(o.title)), h('div', tServer(o.text))], ['off', 'monitor'].includes(o.mode) ? 'danger' : 'warn') : null);
+  };
+  const check = async () => {
     try {
       const s = await api('/api/status');
       const e = s.engine || {};
@@ -92,11 +100,17 @@ if (dot && text) {
       else if (e.state === 'degraded') show('warn', t('WAF needs attention'));
       else if (e.state === 'down') show('danger', t('WAF not responding'));
       else show('', t('WAF status unknown'));
+      forced(s.override);
       const count = $('[data-nav="overview"] .count');
       if (count) count.remove();
       if (s.attention > 0) { const c = document.createElement('span'); c.className = 'count'; c.textContent = s.attention; $('[data-nav="overview"]').append(c); }
-    } catch (_) { show('danger', t('Console not responding')); }
-  }, 20000);
+    } catch (e) {
+      // 403: this person has to choose a password or a second step first, and nothing is wrong.
+      if (e.status === 401 || e.status === 403) show('', t('WAF status unknown')); else show('danger', t('Console not responding'));
+    }
+  };
+  poll(check, 20000);
+  addEventListener('aerish-may-ask', check); // page-security.js: that is done now
 }
 
 // ---- Sign-in form: no double submit --------------------------------------------

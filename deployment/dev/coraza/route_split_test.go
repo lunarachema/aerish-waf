@@ -55,6 +55,7 @@ func TestSplitEdges(t *testing.T) {
 	two := splitOf(t, routeBackend{Weight: 1}, routeBackend{Weight: 1})
 	for range 50 {
 		again := r.WithContext(contextWithReq(r.Context(), &reqInfo{}))
+		//lint:ignore SA4000 the second question has to get the answer of the first
 		if two.pick(again) != two.pick(again) {
 			t.Fatal("one request, two applications")
 		}

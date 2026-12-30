@@ -8,6 +8,7 @@
 //   const r = await admin.post('/api/sites', { domain: 'a.test', ... });
 //   r.status, r.body (parsed JSON or text), r.headers
 //   c.engine.validate = (sites) => ({ ok: false, errors: [{ domain, error }] });   // or a promise of it
+//   c.engine.purge = (domain) => [200, { purged: 3 }];   // without it the engine has no cache
 //   c.read('sites.json'); await c.stop();
 // ---------------------------------------------------------------------------
 const { spawn } = require('node:child_process');
@@ -78,6 +79,7 @@ async function startEngine(opts = {}) {
         return there ? send(200, { ok: true }) : send(404, { ok: false, error: 'not banned' });
       }
       if (req.method === 'POST' && req.url === '/reload') return send(200, { ok: true });
+      if (req.method === 'POST' && req.url === '/cache/purge' && e.purge) return send(...e.purge(JSON.parse(body).site));
       if (req.method === 'POST' && req.url === '/validate' && !e.old) {
         let sites; try { sites = JSON.parse(body); } catch (_) { return send(200, { ok: false, errors: [{ domain: '', error: 'not JSON' }], warnings: [] }); }
         return send(200, { sites: sites.length, warnings: [], errors: [], ...await e.validate(sites) });
@@ -139,8 +141,8 @@ async function startConsole({ env = {}, files = {}, engine: engineOpts } = {}) {
   fs.writeFileSync(path.join(dir, 'bin/docker'), '#!/bin/sh\necho "$*" >> "' + dir + '/docker-calls.log"\nexit 1\n', { mode: 0o755 });
   const engine = await startEngine(engineOpts);
   engine.sitesFile = path.join(dir, 'data/sites.json');
-  const port = await ownPort();
-  let output = ''; let child; let launched = 0;
+  let port = await ownPort();
+  let output = ''; let child; let launched = 0; let gone;
   const childEnv = {
     PATH: path.join(dir, 'bin') + ':' + process.env.PATH, HOME: dir, TZ: 'UTC',
       PORT: String(port), CONSOLE_BIND: '127.0.0.1', WAF_ENGINE: 'coraza', WAF_SERVICE: 'waf', WAF_REPLICAS: '1',
@@ -155,6 +157,7 @@ async function startConsole({ env = {}, files = {}, engine: engineOpts } = {}) {
     launched = output.length;
     child = spawn(process.execPath, ['server.js'], { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'], env: childEnv });
     child.stdout.on('data', (d) => { output += d; }); child.stderr.on('data', (d) => { output += d; });
+    gone = new Promise((r) => { child.once('close', r); });
   };
   const halt = async () => {
     if (!c.alive) return;
@@ -162,7 +165,7 @@ async function startConsole({ env = {}, files = {}, engine: engineOpts } = {}) {
     if (c.alive) child.kill('SIGKILL');
   };
   const c = {
-    port, dir, engine, env: childEnv, client: () => new Client(port), password: PASSWORD,
+    get port() { return port; }, dir, engine, env: childEnv, client: () => new Client(port), password: PASSWORD,
     get output() { return output; }, get alive() { return child.exitCode === null && child.signalCode === null; },
     file: (name) => path.join(dir, name.includes('/') ? name : 'data/' + name),
     read: (name) => { const t = fs.readFileSync(c.file(name), 'utf8'); try { return JSON.parse(t); } catch (_) { return t; } },
@@ -183,15 +186,32 @@ async function startConsole({ env = {}, files = {}, engine: engineOpts } = {}) {
     for (const end = Date.now() + 120000; ;) {
       // Its own word that it listens, too: another process could answer on this port.
       try { if (output.includes('] version ', launched) && (await cl.get('/healthz')).status === 200) return; } catch (_) { /* not listening yet */ }
-      if (!c.alive || Date.now() > end) { const o = output; await c.stop(); throw new Error('the Console did not start:\n' + o); }
+      if (!c.alive) await gone; // then its last words are here
+      if (!c.alive || Date.now() > end) throw new Error('the Console did not start:\n' + output);
       await new Promise((r) => setTimeout(r, 50));
     }
   };
   // The same data folder and settings; fn runs while the Console is not running.
-  c.restart = async (fn) => { await halt(); if (fn) await fn(); launch(); await ready(); };
+  c.restart = async (fn) => { await halt(); if (fn) await fn(); launch(); try { await ready(); } catch (e) { await c.stop(); throw e; } };
   running.add(c);
-  launch(); await ready();
-  return c;
+  for (let i = 1; ; i += 1) {
+    launch();
+    try { await ready(); return c; } catch (e) {
+      // Somebody took the port between the look at it and the start: the next one.
+      if (i === 5 || !/cannot listen on .*EADDRINUSE/.test(output.slice(launched))) { await c.stop(); throw e; }
+      port = await ownPort(); childEnv.PORT = String(port);
+    }
+  }
 }
 
-module.exports = { startConsole, startEngine, listen, ownPort, Client };
+// The modules of the browser, with just enough of a page to load them.
+async function pageModule(file) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aerish-page-')); const nothing = { addEventListener() {} };
+  Object.assign(globalThis, { document: { ...nothing, body: { dataset: {} }, documentElement: { lang: 'en' } }, window: nothing });
+  try {
+    fs.cpSync(path.join(ROOT, 'public/js'), dir, { recursive: true }); fs.writeFileSync(path.join(dir, 'package.json'), '{"type":"module"}');
+    return await import(path.join(dir, file));
+  } finally { delete globalThis.document; delete globalThis.window; fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
+module.exports = { startConsole, startEngine, listen, ownPort, pageModule, Client };

@@ -1,0 +1,27 @@
+# To /etc/crowdsec/parsers/s01-parse/. Reads the security log of Aerish WAF, one JSON object per line.
+# Needs the parsers that every CrowdSec has: crowdsecurity/syslog-logs (s00) and crowdsecurity/dateparse-enrich (s02).
+name: aerish/aerish-waf-logs
+description: "Requests that Aerish WAF refused"
+filter: "evt.Parsed.program == 'aerish-waf' && UnmarshalJSON(evt.Parsed.message, evt.Unmarshaled, 'aerish') in ['', nil] && evt.Unmarshaled.aerish.client_ip != ''"
+onsuccess: next_stage
+statics:
+  - target: evt.StrTime
+    expression: evt.Unmarshaled.aerish.timestamp
+  - meta: log_type
+    value: aerish_waf
+  - meta: service
+    value: http
+  - meta: source_ip
+    expression: evt.Unmarshaled.aerish.client_ip
+  - meta: target_fqdn
+    expression: evt.Unmarshaled.aerish.host
+  - meta: http_verb
+    expression: evt.Unmarshaled.aerish.method
+  - meta: http_path
+    expression: evt.Unmarshaled.aerish.path
+  - meta: waf_action
+    expression: evt.Unmarshaled.aerish.action
+  - meta: waf_threat
+    expression: evt.Unmarshaled.aerish.threat
+  - meta: waf_rule
+    expression: evt.Unmarshaled.aerish.rule_id

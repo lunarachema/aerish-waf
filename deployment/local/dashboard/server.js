@@ -4,14 +4,14 @@
 // and no sign-in of its own: only the Console may reach it.
 //
 //   GET /api/stats?range=15m|1h|24h|7d|30d&host=...&host=...
-//   GET /api/events?range=&host=&action=blocked|detected|allowed|challenged|attacks&q=&limit=
+//   GET /api/events?range=&host=&action=blocked|detected|allowed|challenged|maintenance|attacks&q=&limit=
 //   GET /healthz   this process is up        GET /readyz   ... and ClickHouse answers
 const http = require('http');
 const { createClient } = require('./clickhouse');
 const { createStats, pickRange } = require('./stats');
 
 const HOST_RE = /^(?=.{1,253}$)[a-z0-9_*]([a-z0-9_.-]*[a-z0-9_])?$/i;
-const ACTIONS = ['blocked', 'detected', 'allowed', 'challenged', 'attacks'];
+const ACTIONS = ['blocked', 'detected', 'allowed', 'challenged', 'maintenance', 'attacks'];
 
 function createServer({ client, db, log = console.error }) {
   const data = createStats({ query: client.query, db, log });

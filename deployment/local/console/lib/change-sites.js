@@ -15,7 +15,8 @@
 // 3. Certificates are installed, then sites.json is replaced atomically.
 //    nginx mode: files are generated, tested and reloaded, and put back on failure.
 // 4. The engine loads it at once; r.engine.in_sync says whether every engine runs it.
-// 5. One history entry per site whose settings changed, one audit entry.
+// 5. One audit entry, written as soon as the change is on disk: whatever fails after that,
+//    nobody can change a site without a trace. Then one history entry per changed site.
 //
 // Result: { value, sites, changed: [site id], changes: [{ site_id, domain, diff }], engine }.
 //
@@ -37,12 +38,14 @@ const { afterSitesChanged, hasCert, replaceCert, selfSignedPair } = require('./c
 const { EXCLUSIONS_FILE, GEO_BLOCKLIST_FILE, STORE, VPN_BLOCKLIST_FILE, WAF_ENGINE } = require('./config');
 const { reloadEngines, validateSites, waitInSync } = require('./engine-client');
 const { writeGeoBlocklist, writeVpnBlocklist } = require('./feeds');
+const { forEngine } = require('./engine-access');
 const { fail } = require('./fail');
 const { withLock } = require('./json-store');
 const { buildConf, confPath, writeExclusions } = require('./nginx-conf');
 const { retire } = require('./removed-certs');
+const { recordRevisions } = require('./revisions');
 const { run } = require('./run');
-const { diffPolicy, loadStore, recordRevision, saveStore, snapshotPolicy } = require('./store');
+const { diffPolicy, loadStore, saveStore, snapshotPolicy } = require('./store');
 const waf = require('./waf');
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -55,8 +58,9 @@ async function validateWithDocker(json) {
   const [id] = waf.wafReplicasSync();
   if (!id) return null;
   const candidate = path.join(path.dirname(STORE), 'sites.candidate.json');
-  fs.writeFileSync(candidate, json, { mode: 0o644 });
+  fs.writeFileSync(candidate, json, { mode: 0o600 });
   try {
+    forEngine(candidate);
     const r = await run('docker', ['exec', '-e', 'SITES_JSON=' + candidate, id, '/coraza-waf', '--validate']);
     const text = (r.stderr || r.stdout || '').trim();
     return { supported: true, ok: r.code === 0, warnings: [], errors: r.code === 0 ? [] : [{ domain: '', error: text.slice(0, 500) || 'validation failed' }] };
@@ -164,7 +168,8 @@ async function changeSites(fn, opts = {}) {
     const by = opts.approved_by ? 'requested_by=' + user : '';
     auditLog(opts.req, opts.action, { actor: opts.approved_by || user, target, result, detail: [detail, by].filter(Boolean).join(' ') || null });
   };
-  let before = [];
+  let before = []; let audited = false;
+  const done = (out) => { const text = (v) => (typeof v === 'function' ? v(out) : v); audited = true; audit(text(opts.target), 'ok', text(opts.detail)); };
   const locked = async () => {
     before = loadStore();
     const sites = JSON.parse(JSON.stringify(before));
@@ -188,25 +193,25 @@ async function changeSites(fn, opts = {}) {
     if (held) return { value, sites: before, changed: [], changes, engine, held };
 
     Object.assign(engine, await install(before, sites, certs));
+    const out = { value, sites, changed: edited.map((s) => s.id), changes, engine };
+    done(out);
     if (!opts.quiet) {
-      const entry = { actor: user, approved_by: opts.approved_by };
-      for (const s of edited) recordRevision(s.id, s, { ...entry, note: opts.note });
-      for (const s of removed) recordRevision(s.id, s, { ...entry, note: 'delete' });
+      const items = edited.map((s) => ({ id: s.id, site: s, note: opts.note })).concat(removed.map((s) => ({ id: s.id, site: s, note: 'delete' })));
+      await recordRevisions(items, { actor: user, approved_by: opts.approved_by });
     }
     if (WAF_ENGINE === 'coraza') {
       if (opts.quiet) reloadEngines().catch(() => {}); // the engine compares settings, so facts cost it nothing
       else { await reloadEngines(); Object.assign(engine, await waitInSync(crypto.createHash('sha256').update(json).digest('hex'))); }
     }
-    return { value, sites, changed: edited.map((s) => s.id), changes, engine };
+    return out;
   };
   let out;
   try { out = await withLock(STORE, locked); } catch (e) {
-    audit(typeof opts.target === 'function' ? null : opts.target, 'fail', String(e.message).slice(0, 200));
+    if (!audited) audit(typeof opts.target === 'function' ? null : opts.target, 'fail', String(e.message).slice(0, 200));
     throw e;
   }
   if (out.held) return out;
-  const text = (v) => (typeof v === 'function' ? v(out) : v);
-  audit(text(opts.target), 'ok', text(opts.detail));
+  if (!audited) done(out); // nothing had to be written
   try { afterSitesChanged(before, out.sites); } catch (e) { console.error('[aerish-console] ' + e.message); }
   return out;
 }

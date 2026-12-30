@@ -5,6 +5,7 @@
 //   POST /validate   compile a candidate sites.json without using it
 //   POST /reload     load the stored sites.json now
 //   GET /bans, DELETE /bans/<ip>   temporary bans the engine made itself
+//   POST /cache/purge              forget the answers kept for a site
 //
 // WAF_CONTROL_URL defaults to http://<WAF_SERVICE>:18081. The name may resolve to
 // several addresses (one per replica); each is asked. No Docker access is needed.
@@ -135,6 +136,19 @@ async function liftEngineBan(ip) {
   return done.filter(Boolean).length;
 }
 
+// Empties what the engines keep for a site: { purged: answers, engines: asked, failed }.
+async function purgeCache(site) {
+  const all = await Promise.all((await addresses()).map(async (address) => {
+    try {
+      const r = await request(address, 'POST', '/cache/purge', { body: JSON.stringify({ site }), timeout: 10000 });
+      if (r.status === 200) return Number(JSON.parse(r.text).purged) || 0;
+      // It does not serve this site yet, so it keeps nothing for it. An older engine has no such address at all.
+      return r.status === 404 && /no such site/.test(r.text) ? 0 : null;
+    } catch (_) { return null; }
+  }));
+  return { purged: all.reduce((sum, n) => sum + (n || 0), 0), engines: all.length, failed: all.filter((n) => n === null).length };
+}
+
 // Security logs of the engines, for the Console in Kubernetes (lib/jobs/gateway-logs.js):
 // [{ address, node, files: [{ name, size }] }]. Engines that do not answer are left out.
 async function engineLogs() {
@@ -166,4 +180,4 @@ async function controllerState() {
   return null;
 }
 
-module.exports = { addresses, controllerState, engineBans, engineLogPart, engineLogs, engineStatus, liftEngineBan, reloadEngines, syncState, validateSites, waitInSync };
+module.exports = { addresses, controllerState, engineBans, engineLogPart, engineLogs, engineStatus, liftEngineBan, purgeCache, reloadEngines, syncState, validateSites, waitInSync };

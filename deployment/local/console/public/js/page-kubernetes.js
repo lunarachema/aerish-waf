@@ -1,10 +1,17 @@
 // Kubernetes: the Ingresses, Gateways and routes this WAF serves, with their protection. The
 // cluster is the only store, so every change is a change of an Ingress or a WafPolicy.
-import { $, api, badge, busy, can, card, confirmDialog, copyable, empty, failed, fill, fmtNum, h, icon, menuButton, notice, openDialog, t, toast, toastError, toggle } from './ui.js';
-import { choices, chips, field, input, ipProblem, listEditor, number, select, setting, showErrors } from './forms.js';
+import { $, api, badge, busy, can, card, confirmDialog, copyable, empty, failed, fill, fmtNum, h, icon, menuButton, notice, openDialog, t, toast, toastError, toggle, tServer } from './ui.js';
+import { canon, choices, chips, field, input, ipProblem, listEditor, number, select, setting, showErrors } from './forms.js';
 import { MODE, MODE_TONE, POLICY } from './labels.js';
 import { exceptionForm } from './site/exceptions.js';
 import { exceptionText, groupExceptions, loadKinds } from './site/fields.js';
+import { apiPartRisks, graphqlCard, jwtCard } from './site/graphql-jwt.js';
+import { aiTrainingRisks, aiTrainingSetting } from './site/limits.js';
+import { isClosed, maintenanceCard, maintenanceRisks } from './site/maintenance.js';
+import { ORDER, ownRuleRisks, ownRules } from './site/own-rules.js';
+import { websocketCard, websocketRisks } from './site/protection.js';
+import { stickySetting } from './site/servers.js';
+import { cacheCard, compressionCard, speedRisks } from './site/speed.js';
 
 const root = $('#kubernetes'); const addButton = $('#add-ingress');
 let data = { ingresses: [], routes: [], gateways: [] }; let q = '';
@@ -172,6 +179,31 @@ async function ingressDialog(x) {
 }
 
 // ---- Protection ---------------------------------------------------------------------------
+// The settings that a site and a WafPolicy have in common use the same forms. A policy replaces a
+// whole group of the defaults, so a changed group is sent as a whole, with what was in use before.
+const EMPTY = { sticky: {}, maintenance: { enabled: false }, compression: { enabled: false }, cache: { enabled: false, paths: [] }, websocket: {}, bot_block: {}, api_security: {}, custom_rules: [] };
+const copy = (v) => JSON.parse(JSON.stringify(v)); const active = (x) => !!x && ['monitor', 'block'].includes(x.mode);
+function moreSettings(settings) {
+  const start = { ...copy(EMPTY), ...copy(settings) }; const draft = copy(start);
+  const part = (title, on, build) => {
+    const box = h('div.cards', { style: 'margin-top:14px' });
+    const draw = () => fill(box, build({ draft, changed: () => {}, redraw: draw, readonly: false }));
+    draw();
+    return h('details', h('summary', { style: 'cursor:pointer;font-weight:600' }, title, on ? [' ', badge(t('In use'), 'ok')] : null), box);
+  };
+  return {
+    draft,
+    el: h('div.stack', { style: 'padding-top:16px;border-top:1px solid var(--line)' },
+      part(t('Pods and maintenance'), start.sticky.mode === 'cookie' || isClosed(start), (ctx) => [card(t('Pods of the application'), null, null, h('div.card-body', { 'data-field': 'sticky' }, stickySetting(ctx))), maintenanceCard(ctx)]),
+      part(t('Speed'), start.compression.enabled || start.cache.enabled, (ctx) => [cacheCard(ctx), compressionCard(ctx)]),
+      part(t('WebSockets and AI crawlers'), active(start.websocket) || start.bot_block.ai_training, (ctx) => [websocketCard(ctx), card(t('Bots'), null, null, h('div.card-body', { 'data-field': 'bot_block.ai_training' }, aiTrainingSetting(ctx)))]),
+      part(t('API'), active(start.api_security.jwt) || active(start.api_security.graphql), (ctx) => [jwtCard(ctx), graphqlCard(ctx)]),
+      part(t('Your own rules'), start.custom_rules.length > 0, (ctx) => h('div.stack-s', { 'data-field': 'custom_rules' }, ownRules(ctx).el, h('p.help', t(ORDER))))),
+    changes: () => Object.fromEntries(Object.keys(EMPTY).filter((k) => JSON.stringify(canon(draft[k])) !== JSON.stringify(canon(start[k]))).map((k) => [k, draft[k]])),
+    risks: (now) => [maintenanceRisks, speedRisks, websocketRisks, aiTrainingRisks, apiPartRisks, ownRuleRisks].flatMap((f) => f(start, { ...draft, ...now })),
+  };
+}
+
 async function protectionDialog(x) {
   await loadKinds();
   const gateway = x.kind === 'Gateway'; const o = x.options || {};
@@ -193,6 +225,7 @@ async function protectionDialog(x) {
     onchange: (groups) => { exceptions = groups.flatMap(({ rule_ids: ids, ...rest }) => ids.map((id) => ({ ...rest, rule_id: id }))); },
     add: t('Add an exception'), emptyText: t('There are none. The quickest way to add one is from an event that was blocked by mistake.'), dialogTitle: (isNew) => (isNew ? t('Add an exception') : t('Change the exception')),
   });
+  const more = all ? moreSettings(s) : null;
   // Only what was changed goes into the WafPolicy: the rest keeps following the defaults of the cluster.
   const changes = () => {
     const now = {
@@ -203,14 +236,19 @@ async function protectionDialog(x) {
       mode: first.mode || null, policy: first.policy || null, redirect: !!s.redirect, rate_limit: rate.enabled ? { enabled: true, rate: rate.rate, burst: rate.burst } : { enabled: false },
       access_rules: { allow_ips: access.allow_ips || [], block_ips: access.block_ips || [] }, rule_exceptions: s.rule_exceptions || [],
     };
-    return Object.fromEntries(Object.entries(now).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(before[k])));
+    return { ...Object.fromEntries(Object.entries(now).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(before[k]))), ...more.changes() };
   };
   const go = h('button.btn.btn-primary', { type: 'button', onclick: () => busy(go, async () => {
     const change = all ? changes() : {}; const body = { ...(Object.keys(change).length ? { settings: change } : {}), ...who.changed() };
     if (!Object.keys(body).length) { dlg.close(); return; }
     if (who.opens() && !await askToOpen()) return;
     if (change.mode && change.mode !== 'block' && !await confirmDialog({ title: change.mode === 'off' ? t('Turn the protection off?') : t('Only watch from now on?'), text: change.mode === 'off' ? t('Attacks on these sites are no longer noticed or stopped.') : t('Attacks on these sites are only recorded from now on. They reach your servers.'), danger: change.mode === 'off', confirm: t('Change') })) return;
-    try { await api(url(x, '/protection'), { method: 'PUT', body }); dlg.close(); await saved(t('Saved.')); } catch (e) { showErrors(dlg.el, e, { reveal }); }
+    const risks = Object.keys(change).length ? more.risks({ mode: mode || 'monitor', access_rules: { ...access, allow_ips: only.values() } }) : [];
+    if (risks.length && !await confirmDialog({ title: t('Check before you save'), confirm: t('Save and apply'), detail: h('div.stack', risks.map((text) => notice(text, 'warn'))) })) return;
+    try {
+      const r = await api(url(x, '/protection'), { method: 'PUT', body }); dlg.close(); await saved(t('Saved.'));
+      if (r.warnings) openDialog({ title: t('Saved, with a remark'), body: h('div.stack-s', r.warnings.map((w) => notice(tServer(w), 'warn'))) });
+    } catch (e) { showErrors(dlg.el, e, { reveal }); }
   }) }, t('Save'));
   const inherit = { value: '', title: t('Not set here'), text: t('The defaults of the installation count.') };
   const dlg = openDialog({ title: t('Protection of {name}', { name: gateway ? x.name : x.hosts.map(hostName).join(', ') }), wide: true, body: h('div.form',
@@ -227,6 +265,7 @@ async function protectionDialog(x) {
     ['auth', 'cors'].some((k) => access2(k) === undefined) ? notice(x.kind === 'Ingress' ? t('The Ingress itself has annotations for the sign-in or CORS. Change those under "Domains and paths".') : t('The route itself has annotations for the sign-in or CORS. Change those with kubectl.')) : null,
     who.el,
     all ? h('div.stack-s', { 'data-field': 'rule_exceptions' }, h('b', t('Exceptions')), quiet.el) : null,
+    all ? more.el : null,
     h('p.help', t('Stored as a WafPolicy in the namespace {name}. It can hold more settings than this page shows; those stay as they are.', { name: x.namespace }))),
   actions: [h('button.btn', { type: 'button', onclick: () => dlg.close() }, t('Cancel')), go] });
 }
@@ -271,7 +310,8 @@ function state(x) {
 }
 function protection(x) {
   const auth = x.auth || (x.options && x.options.auth); const cors = x.cors || (x.options && x.options.cors);
-  const extra = auth || cors ? h('div.badges', auth ? badge(t('Sign-in needed'), 'accent', 'key') : null, cors ? badge('CORS', '', 'globe') : null) : null;
+  const closed = isClosed(x.settings);
+  const extra = auth || cors || closed ? h('div.badges', closed ? badge(t('Maintenance page is on'), 'warn', 'warn') : null, auth ? badge(t('Sign-in needed'), 'accent', 'key') : null, cors ? badge('CORS', '', 'globe') : null) : null;
   if (!x.settings) return [x.owner ? h('span.small.muted.break', t('Set by {name}', { name: x.owner })) : extra ? null : '-', extra];
   const m = x.settings.mode; const level = x.settings.policy;
   return [m ? badge(MODE[m] || m, MODE_TONE[m] || '', m === 'block' ? 'shield-check' : m === 'off' ? 'shield-off' : 'shield') : h('span.small.muted', t('Not set here')),

@@ -20,9 +20,8 @@ after checking the session.
 | `PORT` | default `3000` |
 
 At most four queries run at once and each is stopped after 10 seconds, so an open wall
-screen cannot slow the database down. Schema: `../clickhouse/init.sql`. It keeps 30 days and
-stores no query strings, bodies or cookies. A database from before that schema:
-run `../clickhouse/tidy-older-data.sql` once.
+screen cannot slow the database down. Schema: `deployment/single-vm-edge/clickhouse/init.sql`. It keeps 30 days and
+stores no query strings, bodies or cookies.
 
 ```bash
 node --test test/*.test.js

@@ -59,7 +59,7 @@ const EVENTS = {
     kind: 'problem', severity: (p) => (p.partly ? 'warning' : 'critical'), key: site, on: true, link: () => '/sites',
     title: (p) => (p.partly ? ['A server of {site} does not answer', { site: site(p) }] : ['The website {site} does not answer', { site: site(p) }]),
     text: (p) => (p.partly
-      ? ['The other servers of this website take over. Check the server listed here.']
+      ? ['The other servers of this website take over. Pages that only this server answers show an error. Check the server listed here.']
       : ['The WAF works, but the server behind it does not answer. Visitors see an error page.']),
     facts: (p) => lines(['Server', p.origins], ['Reason', p.reason], ['Since', p.since]),
     done: (p) => ['The website {site} answers again', { site: site(p) }],
@@ -113,11 +113,11 @@ const EVENTS = {
     done: () => ['The disk of the WAF has enough space again'],
   },
   backup_failed: {
-    kind: 'problem', severity: () => 'warning', key: () => 'backup', on: true, link: () => '/backup',
-    title: () => ['The automatic backup failed'],
-    text: () => ['Your older backups are still there. Open the Backup page and try again.'],
+    kind: 'problem', severity: () => 'warning', key: (p) => (p.away ? 'backup-target' : 'backup'), on: true, link: () => '/backup',
+    title: (p) => (p.away ? ['The backup could not be sent to the storage outside this server'] : ['The automatic backup failed']),
+    text: (p) => (p.away ? ['The copy on this server was made. The Console tries again every hour. Open the Backup page to see the reason.'] : ['Your older backups are still there. Open the Backup page and try again.']),
     facts: (p) => lines(['Reason', p.error]),
-    done: () => ['The automatic backup works again'],
+    done: (p) => (p.away ? ['The backup reaches the storage outside this server again'] : ['The automatic backup works again']),
   },
   license_expiring: {
     kind: 'problem', severity: () => 'info', key: () => 'license', on: true, link: () => '/system',
@@ -132,6 +132,19 @@ const EVENTS = {
     title: () => ['A change waits for your approval'],
     text: () => ['Nothing changes until a second administrator approves it.'],
     facts: (p) => lines(['What would change', p.change], ['Site', site(p)], ['Requested by', p.requested_by]),
+  },
+  // At any hour: whoever did this can weaken a site alone from this moment on.
+  approval_off: {
+    kind: 'notice', severity: () => 'critical', key: (p) => p.at || '', on: true, link: () => '/system',
+    title: () => ['Changes no longer need a second administrator'],
+    text: () => ['Somebody switched the approval off. From now on one person alone can lower the protection of a site. If this was not agreed, switch it on again and look at the audit log.'],
+    facts: (p) => lines(['Switched off by', p.by]),
+  },
+  admin_given: {
+    kind: 'notice', severity: () => 'critical', key: (p) => (p.user || p.source) + ' ' + p.at, on: true, link: () => '/users',
+    title: (p) => (p.source ? ['The office sign-in was changed'] : ['Somebody gave an administrator a new sign-in']),
+    text: (p) => (p.source ? ['It now decides differently who gets in, and as whom. Whoever did this could sign in as an administrator from there and approve their own changes. If this was not agreed, look at the audit log.'] : ['An administrator was added, or got a password from somebody else, or lost the second sign-in step. Whoever did this could sign in as that person and approve their own changes. If this was not agreed, look at the audit log.']),
+    facts: (p) => lines(['Account', p.user], ['Office sign-in', p.source && p.source.toUpperCase()], ['Address', p.address], ['Done by', p.by]),
   },
 };
 const TEST = {

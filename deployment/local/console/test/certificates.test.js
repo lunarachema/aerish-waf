@@ -11,9 +11,9 @@ const { fakeLego, makeCa, selfSigned, startDns, until } = require('./stubs');
 const HERE = '203.0.113.1';
 const LE = 'https://acme-v02.api.letsencrypt.org/directory';
 const site = (domain, extra) => ({ id: crypto.randomUUID(), domain, origins: [{ scheme: 'http', host: '10.0.0.1', port: '80', addr: '10.0.0.1:80' }], policy: 'standard', mode: 'monitor', tls: 'automatic', ...extra });
-let dns; let ca; let staging;
-before(async () => { dns = await startDns(); ca = makeCa(); staging = makeCa("(STAGING) Let's Encrypt"); });
-after(async () => { await dns.stop(); ca.stop(); staging.stop(); });
+let dns; let ca; let staging; let other;
+before(async () => { dns = await startDns(); ca = makeCa(); staging = makeCa("(STAGING) Let's Encrypt"); other = makeCa('Penerbit Lain'); });
+after(async () => { await dns.stop(); ca.stop(); staging.stop(); other.stop(); });
 const fp = (pem) => new crypto.X509Certificate(pem).fingerprint256;
 
 // A Console with sites, certificates already in the folder, and a fake lego.
@@ -143,6 +143,69 @@ test('failures are explained and never hammer the authority', async () => {
   } finally { await c.stop(); }
 });
 
+// An uploaded certificate on a site that is set to automatic was kept for ever, and expired there.
+const REAL = { ACME_ENABLED: 'true', ACME_DIRECTORY: LE };
+const store = (d, pair) => ({ ['certs/' + d + '/source.json']: { source: 'custom', fingerprint: fp(pair.cert) } });
+test('an uploaded certificate on automatic: kept while it is good, replaced before it ends, the files kept', async () => {
+  const [good, due, hand, wild] = [ca.issue(['baik.test'], 80), ca.issue(['tua.test'], 20), other.issue(['tangan.test'], 20), other.issue(['*.banyak.test'], 20)];
+  const c = await start({ sites: ['baik.test', 'tua.test', 'tangan.test', 'x.banyak.test'].map((d) => site(d)), certs: { 'baik.test': good, 'tua.test': due, 'tangan.test': hand, '_.banyak.test': wild }, dir: { ...store('baik.test', good), ...store('tua.test', due) }, env: REAL });
+  try {
+    const admin = await c.login(); const next = ca.issue(['tua.test'], 90); c.lego.next(next);
+    const seen = async () => Object.fromEntries((await admin.get('/api/sites')).body.sites.map((s) => [s.domain, s.cert]));
+    const before = await seen(); const from = (d) => Math.round((Date.parse(before[d].not_after) - Date.parse(before[d].renewal.next_attempt)) / 86400000);
+    assert.deepEqual([before['baik.test'].renewal.auto, before['baik.test'].renewal.reason_code, from('baik.test')], [true, 'until_end', 30]);
+    // What another program looks after, or serves other sites as well, has until its last week.
+    for (const d of ['tangan.test', 'x.banyak.test']) assert.deepEqual([before[d].source, before[d].renewal.reason_code, from(d)], ['custom', 'until_end', 7], d);
+    const r = await c.scan(); assert.equal(r.code, 0, r.out); assert.equal(c.lego.calls().length, 1); assert.match(c.lego.calls()[0], /--domains tua\.test$/);
+    assert.deepEqual([c.live('baik.test'), c.live('tua.test'), c.live('tangan.test')], [fp(good.cert), fp(next.cert), fp(hand.cert)]);
+    const after = await seen(); assert.deepEqual([after['tua.test'].source, after['tua.test'].renewal.auto], ['acme', true]);
+    const [kept] = fs.readdirSync(c.file('removed-certs')); assert.match(kept, /^tua\.test-/);
+    assert.equal(fs.readFileSync(path.join(c.file('removed-certs'), kept, 'privkey.pem'), 'utf8'), due.key); assert.equal(fs.statSync(path.join(c.file('removed-certs'), kept, 'privkey.pem')).mode & 0o777, 0o600);
+  } finally { await c.stop(); }
+});
+
+test('an uploaded certificate in its last week, for a whole domain or from another program: an automatic one for the site', async () => {
+  const [hand, wild] = [other.issue(['tangan.test'], 5), ca.issue(['*.banyak.test'], 5)]; const c = await start({ sites: [site('tangan.test')], certs: { 'tangan.test': hand }, env: REAL });
+  try { const next = ca.issue(['tangan.test'], 90); c.lego.next(next); assert.equal((await c.scan()).code, 0); assert.equal(c.live('tangan.test'), fp(next.cert)); } finally { await c.stop(); }
+  const d = await start({ sites: [site('x.banyak.test')], certs: { '_.banyak.test': wild }, env: REAL });
+  try {
+    const next = ca.issue(['x.banyak.test'], 90); d.lego.next(next); assert.equal((await d.scan()).code, 0);
+    assert.deepEqual([d.live('x.banyak.test'), d.live('_.banyak.test'), d.exists('removed-certs')], [fp(next.cert), fp(wild.cert), false], 'the one for the whole domain stays');
+  } finally { await d.stop(); }
+});
+
+test('an uploaded certificate that nobody will replace says so, and is not touched', async () => {
+  const due = ca.issue(['tua.test'], 5); const own = ca.issue(['sendiri.test'], 5); const sites = () => [site('tua.test'), site('sendiri.test', { tls: 'custom' })];
+  for (const [env, reason] of [[{}, 'acme_off'], [{ ACME_ENABLED: 'true' }, 'only_tests'], [{ ...REAL, CERT_RENEW_DOMAINS: 'lain.test' }, 'excluded'], [{ ...REAL, ACME_EMAIL: '' }, 'no_email']]) {
+    const c = await start({ sites: sites(), certs: { 'tua.test': due, 'sendiri.test': own }, dir: { ...store('tua.test', due), ...store('sendiri.test', own) }, env });
+    try {
+      const admin = await c.login(); c.lego.next(ca.issue(['tua.test'], 90)); assert.equal((await c.scan()).code, 0); assert.deepEqual(c.lego.calls(), [], reason); assert.equal(c.live('tua.test'), fp(due.cert));
+      const list = (await admin.get('/api/sites')).body.sites; const of = (d) => list.find((s) => s.domain === d).cert.renewal;
+      assert.deepEqual([of('tua.test').auto, of('tua.test').reason_code, of('tua.test').next_attempt], [false, reason, null]); assert.ok(of('tua.test').reason); assert.equal(of('sendiri.test').reason_code, 'uploaded');
+    } finally { await c.stop(); }
+  }
+});
+
+test('an automatic certificate in place of a good uploaded one: only when a person asks, and not over a later upload', async () => {
+  const good = ca.issue(['minta.test'], 300); const c = await start({ sites: [site('minta.test')], certs: { 'minta.test': good }, dir: store('minta.test', good), env: { ACME_DIRECTORY: LE } }); // ACME_ENABLED stays off
+  try {
+    const admin = await c.login(); const url = '/api/sites/' + c.read('sites.json')[0].id; const state = async () => (await admin.get(url)).body.site.cert;
+    assert.equal((await admin.post(url + '/issue-cert', { directory: 'staging' })).body.code, 'would_downgrade');
+    // While the authority works, somebody uploads another one: that one is wanted.
+    const later = ca.issue(['minta.test'], 200); c.lego.next(ca.issue(['minta.test'], 90)); c.lego.hold(); assert.equal((await admin.post(url + '/issue-cert')).status, 202);
+    assert.ok(await until(() => c.lego.calls().length)); assert.equal((await admin.post('/api/certificates/upload', { domain: 'minta.test', cert_pem: later.cert, key_pem: later.key })).status, 200); assert.equal((await admin.patch(url, { tls: 'automatic' })).status, 200);
+    c.lego.release(); assert.ok(await until(async () => (await state()).renewal.state !== 'requesting')); assert.equal(c.live('minta.test'), fp(later.cert));
+    assert.equal((await c.scan()).code, 0); assert.equal(c.lego.calls().length, 1, 'the wish was for the one before'); assert.equal((await state()).renewal.reason_code, 'acme_off');
+    // It ends earlier than the uploaded one, and that is what was asked for.
+    const next = ca.issue(['minta.test'], 90); c.lego.next(next); assert.equal((await admin.post(url + '/issue-cert')).status, 202); assert.ok(await until(() => c.live('minta.test') === fp(next.cert)));
+    assert.ok(await until(async () => (await state()).renewal.state === 'ok')); assert.deepEqual([(await state()).source, (await state()).renewal.auto], ['acme', true]);
+    assert.ok(fs.readdirSync(c.file('removed-certs')).some((d) => fs.readFileSync(path.join(c.file('removed-certs'), d, 'fullchain.pem'), 'utf8').includes(later.cert.trim().split('\n')[1])));
+    // One that browsers do not trust takes no place.
+    assert.equal((await admin.post('/api/certificates/upload', { domain: 'minta.test', cert_pem: good.cert, key_pem: good.key })).status, 200); await admin.patch(url, { tls: 'automatic' });
+    c.lego.next(staging.issue(['minta.test'], 90)); assert.equal((await admin.post(url + '/issue-cert')).status, 202); assert.ok(await until(async () => (await state()).renewal.state === 'failed')); assert.equal(c.live('minta.test'), fp(good.cert));
+  } finally { await c.stop(); }
+});
+
 // conssites21: ECDSA pairs were refused.
 test('uploads: every key type, order of the chain, wrong name, expired, wildcard', async () => {
   const c = await start({ sites: [site('shop.a.test'), site('api.a.test')] });
@@ -191,6 +254,25 @@ test('private keys are closed to other accounts, also those of earlier versions'
   try {
     if (process.getuid() !== 0) { assert.deepEqual((await (await d.login()).get('/api/certificates')).body.key_access.readable_by_all, ['b.test']); assert.match(d.output, /can read 1 private key/); }
   } finally { await d.stop(); }
+});
+
+// The site list has the password hashes of protected paths, the settings of the engine the key of its control port.
+test('the site list and the settings of the engine are closed to other accounts, also those of earlier versions', async () => {
+  const FILES = ['sites.json', 'sites.json.bak', 'engine-settings.json', 'engine-settings.json.bak']; const key = 'ab'.repeat(24);
+  const old = { sites: [site('b.test')], dir: { 'sites.json.bak': [site('b.test')], 'engine-settings.json': { version: 1, control_key: key }, 'engine-settings.json.bak': { version: 1, control_key: key } } };
+  const change = async (c) => {
+    const a = await c.login(); const s = (await a.get('/api/sites')).body.sites[0];
+    assert.equal((await a.patch('/api/sites/' + s.id, { mode: 'block' })).status, 200); assert.equal((await a.put('/api/settings', { org_name: 'Toko' })).status, 200);
+    assert.equal(c.read('engine-settings.json').block_page.org_name, 'Toko');
+  };
+  for (const [gid, want] of [[process.getgid(), 0o640], ...(process.getuid() === 0 ? [] : [[65532, 0o644]])]) {
+    const c = await start({ ...old, env: { CERT_GID: String(gid) } });
+    try {
+      const modes = () => FILES.map((f) => fs.statSync(c.file(f)).mode & 0o777); const all = FILES.map(() => want);
+      assert.deepEqual(modes(), all, 'from an earlier version'); await change(c); assert.deepEqual(modes(), all, 'after a change');
+      assert.equal(fs.statSync(c.file('settings.json')).mode & 0o777, 0o644, 'nothing secret in there');
+    } finally { await c.stop(); }
+  }
 });
 
 test('a damaged certificate is reported, not hidden, and no process is started to look', async () => {

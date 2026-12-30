@@ -33,7 +33,8 @@ func policyHandler(t testing.TB, mode, policy string) *siteHandler {
 	if err != nil {
 		t.Fatal(err)
 	}
-	testWAFs[key] = &siteHandler{waf: waf}
+	testWAFs[key] = &siteHandler{}
+	testWAFs[key].rules.Store(&liveRules{waf: waf})
 	return testWAFs[key]
 }
 
@@ -126,7 +127,8 @@ func TestAttacksHiddenByTheShapeOfTheBody(t *testing.T) {
 // An attack that is only watched often ends in an error page. CRS 950100 reports the page, but
 // the log must name what caused it.
 func TestErrorPageDoesNotHideItsCause(t *testing.T) {
-	sh := &siteHandler{waf: policyHandler(t, "monitor", "standard").waf, uploads: compileUploadCheck(uploadCheckCfg{Mode: "monitor"}, "On", func(string, string) {})}
+	sh := &siteHandler{uploads: compileUploadCheck(uploadCheckCfg{Mode: "monitor"}, "On", func(string, string) {})}
+	sh.rules.Store(&liveRules{waf: policyHandler(t, "monitor", "standard").waf()})
 	pad := "a=" + strings.Repeat("A+", 600<<10) // what follows is inspected on its way to the origin
 	file := string(uploadForm(upload{"foto.jpg", "image/jpeg", "", sampleFiles()["zip"]}))
 	const fileType = "multipart/form-data; boundary=batas"
@@ -261,6 +263,8 @@ func (b brokenBody) Read(p []byte) (int, error) {
 }
 func (brokenBody) Close() error { return nil }
 
+// What broke off before the origin heard of the request never gets there. Later on the
+// origin's side sees the error, so it cannot take the piece for a whole body.
 func TestBodyThatBreaksOffKeepsItsError(t *testing.T) {
 	for _, size := range []int{10, 2 << 20} {
 		req := httptest.NewRequest(http.MethodPost, "https://"+crsTestHost+"/", nil)
@@ -270,9 +274,14 @@ func TestBodyThatBreaksOffKeepsItsError(t *testing.T) {
 		req.Header.Set("Content-Length", "9999999")
 		req.Body = brokenBody{strings.NewReader(`{"a":"` + strings.Repeat("a ", size/2)), errBodyTooLarge}
 		var got error
-		origin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, got = io.ReadAll(r.Body) })
-		policyHandler(t, "block", "standard").inspect(origin, httptest.NewRecorder(), req, "broken")
-		if !errors.Is(got, errBodyTooLarge) {
+		asked := false
+		origin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { asked = true; _, got = io.ReadAll(r.Body) })
+		res := policyHandler(t, "block", "standard").inspect(origin, httptest.NewRecorder(), req, "broken")
+		if size < firstPart {
+			if asked || res.Status != http.StatusRequestEntityTooLarge {
+				t.Errorf("%d bytes: %+v, the origin was asked: %v", size, res, asked)
+			}
+		} else if !errors.Is(got, errBodyTooLarge) {
 			t.Errorf("%d bytes: the origin's side sees %v", size, got)
 		}
 	}

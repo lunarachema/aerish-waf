@@ -3,6 +3,7 @@
 const path = require('path');
 const { storedKey } = require('./signing-key');
 
+const switchedOn = (name) => /^\s*(1|true|yes|on)\s*$/i.test(process.env[name] || '');
 const PORT = parseInt(process.env.PORT || '4000', 10);
 const HOST = process.env.CONSOLE_BIND || '0.0.0.0';
 // WAF replicas are discovered dynamically by the compose service label (so the
@@ -22,14 +23,12 @@ const STORE = process.env.STORE || '/data/sites.json';
 // "reload" is the store write itself (picked up within RELOAD_SECONDS). Set
 // WAF_ENGINE=coraza in the data-plane deployment's env.
 const WAF_ENGINE = String(process.env.WAF_ENGINE || 'nginx').trim().toLowerCase();
-// Policy version history. A parallel JSON store keyed by site id -> [revisions].
-// Each successful apply snapshots the site's policy-relevant fields as a new
-// immutable revision (monotonic rev number, ISO timestamp, actor, snapshot).
-// Capped to the last REVISIONS_MAX per site to bound growth. Lives next to the
-// site store on the console data volume. Backward compatible: a missing file just
-// means no history yet (the first apply after upgrade starts it).
+// The history of the sites (lib/revisions.js). This is the one file of earlier versions; the
+// folder revisions/ next to it holds one file per site. REVISIONS_MAX: versions that stay
+// however old they are (at least 50); REVISIONS_SITE_MB: the most the versions of one site need.
 const REVISIONS_STORE = process.env.REVISIONS_STORE || path.join(path.dirname(STORE), 'site-revisions.json');
 const REVISIONS_MAX = Math.max(1, parseInt(process.env.REVISIONS_MAX || '20', 10) || 20);
+const REVISIONS_SITE_MB = Math.max(1, Number(process.env.REVISIONS_SITE_MB) || 20);
 // Global IP blocklist (applies to EVERY site). Persisted next to the site store
 // in the console data volume. Applied at config-gen time as `deny <ip>;` lines at
 // the TOP of each site's server block (before the proxy; ACME challenge exempt),
@@ -118,12 +117,12 @@ const WAF_PUBLIC_HOSTNAME = (process.env.WAF_PUBLIC_HOSTNAME || '').trim();
 // ---- ACME / Let's Encrypt (deploy-ready, gated OFF by default) ------------
 // Real issuance only runs when ACME_ENABLED=true AND the domain's DNS resolves
 // to this WAF (dns_status=ok). Locally this stays false → self-signed is used.
-const ACME_ENABLED = /^(1|true|yes|on)$/i.test(process.env.ACME_ENABLED || '');
+const ACME_ENABLED = switchedOn('ACME_ENABLED');
 // Threat-intel + auto-ban enforcement in generated site configs. Default OFF so a
 // deploy that hasn't mounted the aerish-threat/auto-ban includes (which define the
 // $aerish_threat / $aerish_auto_ban maps) never fails `nginx -t`. Turn ON only
 // where those includes are mounted (see docker-compose + docs).
-const THREAT_INTEL_ENFORCE = /^(1|true|yes|on)$/i.test(process.env.THREAT_INTEL_ENFORCE || '');
+const THREAT_INTEL_ENFORCE = switchedOn('THREAT_INTEL_ENFORCE');
 const ACME_EMAIL = (process.env.ACME_EMAIL || '').trim();
 // Default to the Let's Encrypt STAGING directory (safe: no rate-limit burn).
 const ACME_DIRECTORY = (process.env.ACME_DIRECTORY ||
@@ -158,7 +157,7 @@ const SESSION_TTL_MS = Math.round(SESSION_TTL_HOURS * 60 * 60 * 1000);
 // COOKIE_SECURE=true when behind an HTTPS reverse proxy; requests carrying
 // X-Forwarded-Proto: https are auto-detected as secure too. Left off locally
 // (console reached over http / SSH tunnel) so the cookie is not silently dropped.
-const COOKIE_SECURE = /^(1|true|yes|on)$/i.test(process.env.COOKIE_SECURE || '');
+const COOKIE_SECURE = switchedOn('COOKIE_SECURE');
 // Failed sign-ins allowed per address before a pause, and the length of the first
 // pause. See lib/login-limits.js.
 const LOGIN_MAX_FAILS = Math.max(1, parseInt(process.env.LOGIN_MAX_FAILS || '5', 10) || 5);
@@ -175,10 +174,10 @@ const AUDIT_RETENTION_DAYS = Number.isFinite(retention) && retention >= 0 ? rete
 // SIEM forwarding: mirror each audit event to a remote syslog collector (RFC 5424)
 // for a SOC. Off by default; enable by pointing SYSLOG_HOST at the collector.
 // Fire-and-forget (UDP default) so it never blocks or breaks a console request.
-const SYSLOG_ENABLED = /^(1|true|yes|on)$/i.test(process.env.SYSLOG_ENABLED || '') || !!process.env.SYSLOG_HOST;
+const SYSLOG_ENABLED = switchedOn('SYSLOG_ENABLED') || !!process.env.SYSLOG_HOST;
 const SYSLOG_HOST = (process.env.SYSLOG_HOST || '').trim();
 const SYSLOG_PORT = Math.max(1, parseInt(process.env.SYSLOG_PORT || '514', 10) || 514);
-const SYSLOG_PROTO = /^tcp$/i.test(process.env.SYSLOG_PROTO || 'udp') ? 'tcp' : 'udp';
+const SYSLOG_PROTO = /^\s*tcp\s*$/i.test(process.env.SYSLOG_PROTO || 'udp') ? 'tcp' : 'udp';
 const SYSLOG_FACILITY = Math.min(23, Math.max(0, parseInt(process.env.SYSLOG_FACILITY || '13', 10))); // 13 = log audit
 const SYSLOG_APP = (process.env.SYSLOG_APP || 'aerish-console').replace(/[^\x21-\x7e]/g, '').slice(0, 48) || 'aerish-console';
 
@@ -192,7 +191,7 @@ const CLIENT_MAX_BODY_SIZE = /^\d+[kKmMgG]?$/.test(CLIENT_MAX_BODY_SIZE_RAW) ? C
 // hosts/IPs. The local compose file allowlists Docker service names used by the
 // demo origin. Set ALLOW_PRIVATE_ORIGINS=true only for an intentional private
 // origin network with a separate trust boundary.
-const ALLOW_PRIVATE_ORIGINS = /^(1|true|yes|on)$/i.test(process.env.ALLOW_PRIVATE_ORIGINS || '');
+const ALLOW_PRIVATE_ORIGINS = switchedOn('ALLOW_PRIVATE_ORIGINS');
 const ORIGIN_DNS_TIMEOUT_MS = Math.max(500, parseInt(process.env.ORIGIN_DNS_TIMEOUT_MS || '2500', 10) || 2500);
 const ORIGIN_HOST_ALLOWLIST = String(process.env.ORIGIN_HOST_ALLOWLIST || '')
   .split(/[\s,]+/)
@@ -252,7 +251,7 @@ module.exports = {
   DP_HP_PREFIXES, DP_HP_SUFFIXES, DP_TOKEN_TTL_MS, EXCLUSIONS_FILE, GEO_BLOCKLIST_FILE,
   GLOBAL_BLOCKLIST_FILE, HOST, LEGO_BIN, LEGO_DATA, LOGIN_FAIL_WINDOW_MS, LOGIN_LOCKOUT_MS,
   LOGIN_MAX_FAILS, MODES, MODSEC_DIR, ORIGIN_DNS_TIMEOUT_MS, ORIGIN_HOST_ALLOWLIST,   POLICY_THRESHOLD, PORT, POW_DIFFICULTY, POW_TTL_MS, RATELIMIT_PAGE_FILE,
-  REVISIONS_MAX, REVISIONS_STORE, SESSION_COOKIE, SESSION_TTL_HOURS, SESSION_TTL_MS, SITES_DIR,
+  REVISIONS_MAX, REVISIONS_SITE_MB, REVISIONS_STORE, SESSION_COOKIE, SESSION_TTL_HOURS, SESSION_TTL_MS, SITES_DIR,
   STORE, SYSLOG_APP, SYSLOG_ENABLED, SYSLOG_FACILITY, SYSLOG_HOST, SYSLOG_PORT, SYSLOG_PROTO,
   THREAT_INTEL_ENFORCE, TOR_EXIT_LIST_URL, VPN_BLOCKLIST_FILE, VPN_DC_CACHE,
   VPN_DC_FEED_URLS, VPN_FEED_CACHE, VPN_SEED_CIDRS, WAF_CONTAINER, WAF_ENGINE, WAF_HTTPS_LISTEN,

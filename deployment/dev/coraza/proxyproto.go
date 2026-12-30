@@ -26,13 +26,15 @@ var v1Prefix = []byte("PROXY ")
 
 // proxyProtoListener must be the outermost layer: the header comes before the TLS
 // ClientHello.
-func proxyProtoListener(inner net.Listener, trusted []*net.IPNet) net.Listener {
-	return &proxyListener{Listener: inner, trusted: trusted}
+func proxyProtoListener(inner net.Listener, trusted []*net.IPNet, unfolds *unfolding) net.Listener {
+	return &proxyListener{Listener: inner, trusted: trusted, unfolds: unfolds}
 }
 
 type proxyListener struct {
 	net.Listener
 	trusted []*net.IPNet
+	unfolds *unfolding
+	heard   func(conn net.Conn, visitor net.IP) // gets every address that is announced; nil = nobody
 }
 
 // Accept never reads: one silent connection must not keep others waiting. The header is
@@ -42,17 +44,23 @@ func (l *proxyListener) Accept() (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &proxyConn{Conn: c, trusted: l.trusted}, nil
+	p := &proxyConn{Conn: c, trusted: l.trusted, heard: l.heard}
+	p.unfolds.of = l.unfolds
+	return p, nil
 }
 
 type proxyConn struct {
 	net.Conn
 	trusted []*net.IPNet
+	heard   func(conn net.Conn, visitor net.IP)
 
 	once   sync.Once
 	reader *bufio.Reader
 	client net.Addr // announced address; nil = none
 	err    error    // broken header: the connection is unusable
+
+	read    bool // something of the visitor was read
+	unfolds unfoldingConn
 }
 
 // readHeader runs before the first use of the connection. net/http asks for RemoteAddr
@@ -71,7 +79,9 @@ func (c *proxyConn) readHeader() {
 			c.err = err
 			return
 		}
-		c.client = client
+		if c.client = client; client != nil && c.heard != nil {
+			c.heard(c.Conn, addrIP(client.String()))
+		}
 	})
 }
 
@@ -80,7 +90,35 @@ func (c *proxyConn) Read(b []byte) (int, error) {
 	if c.err != nil {
 		return 0, c.err
 	}
-	return c.reader.Read(b)
+	c.unfolds.giveBack()
+	if c.reader == nil {
+		return c.Conn.Read(b)
+	}
+	n, err := c.reader.Read(b)
+	if n > 0 {
+		if !c.read {
+			c.read = true
+			if opensHTTP2(b[:n]) {
+				c.unfolds.http2.Store(true)
+			}
+		}
+		c.unfolds.slowDown(n)
+		c.unfolds.take()
+	}
+	return n, err
+}
+
+// forgetBuffer is for a connection that will wait for long, after an upgrade. Nobody may read
+// from it at the same time.
+func (c *proxyConn) forgetBuffer() {
+	if c.readHeader(); c.reader != nil && c.reader.Buffered() == 0 {
+		c.reader = nil
+	}
+}
+
+func (c *proxyConn) Close() error {
+	c.unfolds.close()
+	return c.Conn.Close()
 }
 
 // RemoteAddr is the announced client, or the peer when none was announced.

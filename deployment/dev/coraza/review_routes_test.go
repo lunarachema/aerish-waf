@@ -177,6 +177,28 @@ func TestReviewTrailersOfTheVisitor(t *testing.T) {
 	if h := <-seen; h.Get("X-Real-Ip") != "" {
 		t.Errorf("%v", h)
 	}
+	// The rules never see a trailer, so no other one may reach the application either.
+	const attack = "1' UNION SELECT username,password FROM users-- -"
+	lab.raw(2*time.Second, "POST / HTTP/1.1\r\nHost: a.test\r\nConnection: close\r\nTransfer-Encoding: chunked\r\nTrailer: X-Attack\r\n\r\n1\r\na\r\n0\r\nX-Attack: "+attack+"\r\n\r\n")
+	if h := <-seen; len(h) != 0 {
+		t.Errorf("the application got the trailer %v", h)
+	}
+	// The same over HTTP/2, where a trailer needs no announcement.
+	t.Setenv("HTTP2_CLEARTEXT", "on")
+	lab = startOriginLab(t, lab.e.current.Load().sites...)
+	client := &http.Client{Transport: &http.Transport{Protocols: new(http.Protocols)}, Timeout: patience}
+	client.Transport.(*http.Transport).Protocols.SetUnencryptedHTTP2(true)
+	req, _ := http.NewRequest("POST", "http://"+lab.http+"/", io.MultiReader(strings.NewReader("a")))
+	req.Host, req.Trailer = "a.test", http.Header{"X-Attack": {attack}}
+	res, err := client.Do(req)
+	if err != nil || res.ProtoMajor != 2 {
+		t.Fatalf("%v %v", res, err)
+	}
+	_ = res.Body.Close()
+	client.CloseIdleConnections()
+	if h := <-seen; len(h) != 0 {
+		t.Errorf("over HTTP/2 the application got the trailer %v", h)
+	}
 }
 
 // The Gateway API wants "*.a.test" for x.y.a.test too; everywhere else it is one label.

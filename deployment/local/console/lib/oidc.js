@@ -2,7 +2,8 @@
 // ---------------------------------------------------------------------------
 // OpenID Connect sign-in: authorization code flow with PKCE.
 //   begin()   -> { ok, url, state, nonce, verifier } or { ok: false, problem }
-//   finish()  -> { ok, id, name, role, mapped } or { ok: false, problem }
+//   finish()  -> { ok, id, name, role, mapped } or { ok: false, problem, outside? }
+//                outside: a real person, but not of the e-mail domains that may sign in
 // The caller keeps state, nonce and verifier in a signed cookie of that one browser.
 // `problem` is for the log and the audit trail, never for the page.
 //
@@ -14,6 +15,7 @@ const crypto = require('crypto');
 const http = require('http');
 const https = require('https');
 const { URL } = require('url');
+const { lookup, refusal } = require('./cloud-addresses');
 const { getSso, roleFrom } = require('./sso-config');
 
 const TIMEOUT = Math.max(1000, parseInt(process.env.SSO_OIDC_TIMEOUT_MS, 10) || 6000);
@@ -29,7 +31,8 @@ function call(address, { method = 'GET', headers = {}, body } = {}) {
   return new Promise((resolve, reject) => {
     const u = new URL(address);
     const host = u.host;
-    const req = (u.protocol === 'http:' ? http : https).request(u, { method, headers: { Accept: 'application/json', ...headers } }, (res) => {
+    if (refusal(u.hostname)) { reject(refusal(u.hostname)); return; }
+    const req = (u.protocol === 'http:' ? http : https).request(u, { method, lookup, headers: { Accept: 'application/json', ...headers } }, (res) => {
       const chunks = []; let size = 0;
       res.on('data', (c) => { size += c.length; if (size > MAX_ANSWER) req.destroy(new Error('answer too large')); else chunks.push(c); });
       res.on('end', () => {
@@ -117,6 +120,9 @@ async function finish({ code, error, nonce, verifier }) {
     if (c.client_secret) headers.Authorization = 'Basic ' + Buffer.from(encodeURIComponent(c.client_id) + ':' + encodeURIComponent(c.client_secret)).toString('base64');
     const answer = await call(d.token_endpoint, { method: 'POST', headers, body: form.toString() });
     const claims = await checkToken(answer.id_token, c, d.jwks_uri, nonce);
+    // An address that nobody verified can be any text the person typed.
+    const verified = claims.email_verified === true || claims.email_verified === 'true'; const domain = String(claims.email || '').toLowerCase().split('@').pop();
+    if (c.allowed_domains.length && !(verified && c.allowed_domains.includes(domain))) return { ...problem(verified ? 'the e-mail domain is not allowed' : 'the service did not confirm the e-mail address'), outside: true };
     return { ok: true, id: trim(claims.iss) + ' ' + claims.sub, name: claims.preferred_username || claims.email || claims.sub, ...roleFrom(c.role_claim ? claims[c.role_claim] : null, c) };
   } catch (e) { return problem(e.message); }
 }

@@ -34,13 +34,41 @@ services:
       TRUSTED_PROXIES: "${TRUSTED_PROXIES:-127.0.0.0/8}"
       # HTTP proxies in front of the sites; the word cloudflare stands for its addresses.
       HTTP_TRUSTED_PROXIES: "${HTTP_TRUSTED_PROXIES:-}"
+      ALLOWED_PRIVATE_ORIGINS: "${ALLOWED_PRIVATE_ORIGINS:-}"  # origins that are refused otherwise, as for the Console
       CLIENT_MAX_BODY_SIZE: "${CLIENT_MAX_BODY_SIZE:-50m}"
       THREAT_INTEL_ENFORCE: "${THREAT_INTEL_ENFORCE:-false}"
+      # A Redis of your own for limits and temporary bans that several servers share.
       RATE_LIMIT_REDIS_URL: "${RATE_LIMIT_REDIS_URL:-}"
+      RATE_LIMIT_REDIS_PREFIX: "${RATE_LIMIT_REDIS_PREFIX:-}"
+      RATE_LIMIT_REDIS_TIMEOUT_MS: "${RATE_LIMIT_REDIS_TIMEOUT_MS:-}"
       SECURITY_LOG_DIR: /var/log/aerish
       SECURITY_LOG_RETENTION_DAYS: "${SECURITY_LOG_RETENTION_DAYS:-90}"
       SECURITY_LOG_MAX_MB: "${SECURITY_LOG_MAX_MB:-100}"
       SECURITY_LOG_TOTAL_MB: "${SECURITY_LOG_TOTAL_MB:-2048}"
+      SECURITY_LOG_STDOUT: "${SECURITY_LOG_STDOUT:-}"
+      # The last settings of each site that worked, for a restart with settings that are refused. The log
+      # folder is the only one the engine may write to. Readers and clean-up of the log pass over this name.
+      LAST_GOOD_FILE: "${LAST_GOOD_FILE-/var/log/aerish/.last-good.json}"
+      # Nobody else serves the visitors while this one server restarts, so it does not wait for a load
+      # balancer, and open requests get a few seconds. Both together have to stay below stop_grace_period.
+      DRAIN_SECONDS: "${DRAIN_SECONDS:-0}"
+      SHUTDOWN_TIMEOUT_SECONDS: "${SHUTDOWN_TIMEOUT_SECONDS:-5}"
+      # Limits against overload. Empty = the engine chooses from its memory (mem_limit) and the processors.
+      GOMEMLIMIT: "${GOMEMLIMIT:-}"
+      BODY_MEMORY_MB: "${BODY_MEMORY_MB:-}"
+      LARGE_BODY_WAIT_SECONDS: "${LARGE_BODY_WAIT_SECONDS:-5}"
+      MAX_CONNECTIONS: "${MAX_CONNECTIONS:-}"
+      MAX_INSPECTIONS: "${MAX_INSPECTIONS:-}"
+      INSPECTION_WAIT_MS: "${INSPECTION_WAIT_MS:-1000}"
+      CLIENT_MAX_HEADER_SIZE: "${CLIENT_MAX_HEADER_SIZE:-64k}"
+      CLIENT_IDLE_SECONDS: "${CLIENT_IDLE_SECONDS:-}"
+      CLIENT_MIN_BODY_RATE: "${CLIENT_MIN_BODY_RATE:-}"
+      RESPONSE_CACHE_MB: "${RESPONSE_CACHE_MB:-}"
+      HTTP2_CLEARTEXT: "${HTTP2_CLEARTEXT:-}"
+      DEFAULT_POLICY: "${DEFAULT_POLICY:-}"
+      DEFAULT_LANG: "${DEFAULT_LANG:-${CONSOLE_LANG:-${AERISH_LANG:-id}}}"  # for visitors whose program names no language
+      ENGINE_OVERRIDE: "${ENGINE_OVERRIDE:-}"
+      CLICKHOUSE_BUFFER_MB: "${CLICKHOUSE_BUFFER_MB:-}"
       CLICKHOUSE_URL: "${WAF_CLICKHOUSE_URL:-}"
       CLICKHOUSE_DB: ingest
     volumes:
@@ -100,6 +128,41 @@ services:
       WA_BRIDGE_URL: "${WA_BRIDGE_URL:-}"
       WA_BRIDGE_TOKEN: "${WA_BRIDGE_TOKEN:-}"
       TZ: "${TZ:-Asia/Jakarta}"
+      CONSOLE_LANG: "${CONSOLE_LANG:-${AERISH_LANG:-id}}"  # until somebody chooses another one on the page
+      # Optional. Empty = the default of the Console, see .env.example.
+      REVISIONS_SITE_MB: "${REVISIONS_SITE_MB:-}"
+      REVISIONS_MAX: "${REVISIONS_MAX:-}"
+      BACKUP_MAX_MB: "${BACKUP_MAX_MB:-}"
+      LOGIN_MAX_FAILS: "${LOGIN_MAX_FAILS:-}"
+      LOGIN_LOCKOUT_MINUTES: "${LOGIN_LOCKOUT_MINUTES:-}"
+      LOGIN_FAIL_WINDOW_MINUTES: "${LOGIN_FAIL_WINDOW_MINUTES:-}"
+      API_TOKEN_TTL_DAYS: "${API_TOKEN_TTL_DAYS:-}"
+      API_TOKEN_MAX_TTL_DAYS: "${API_TOKEN_MAX_TTL_DAYS:-}"
+      CERT_RENEW_THRESHOLD_DAYS: "${CERT_RENEW_THRESHOLD_DAYS:-}"
+      DNS_CHECK_SERVERS: "${DNS_CHECK_SERVERS:-}"
+      THREAT_INTEL_FEEDS: "${THREAT_INTEL_FEEDS:-}"
+      THREAT_INTEL_REFRESH_HOURS: "${THREAT_INTEL_REFRESH_HOURS:-}"
+      ABUSEIPDB_KEY: "${ABUSEIPDB_KEY:-}"
+      ABUSEIPDB_CONFIDENCE: "${ABUSEIPDB_CONFIDENCE:-}"
+      TOR_EXIT_LIST_URL: "${TOR_EXIT_LIST_URL:-}"
+      VPN_DC_FEED_URLS: "${VPN_DC_FEED_URLS:-}"
+      OIDC_ENABLED: "${OIDC_ENABLED:-}"
+      OIDC_ISSUER: "${OIDC_ISSUER:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      OIDC_REDIRECT_URI: "${OIDC_REDIRECT_URI:-}"
+      OIDC_SCOPES: "${OIDC_SCOPES:-}"
+      OIDC_ROLE_CLAIM: "${OIDC_ROLE_CLAIM:-}"
+      OIDC_DEFAULT_ROLE: "${OIDC_DEFAULT_ROLE:-}"
+      OIDC_ALLOWED_DOMAINS: "${OIDC_ALLOWED_DOMAINS:-}"
+      LDAP_ENABLED: "${LDAP_ENABLED:-}"
+      LDAP_URL: "${LDAP_URL:-}"
+      LDAP_START_TLS: "${LDAP_START_TLS:-}"
+      LDAP_TLS_REJECT_UNAUTHORIZED: "${LDAP_TLS_REJECT_UNAUTHORIZED:-}"
+      LDAP_BIND_DN_TEMPLATE: "${LDAP_BIND_DN_TEMPLATE:-}"
+      LDAP_BASE_DN: "${LDAP_BASE_DN:-}"
+      LDAP_ROLE_ATTRIBUTE: "${LDAP_ROLE_ATTRIBUTE:-}"
+      LDAP_DEFAULT_ROLE: "${LDAP_DEFAULT_ROLE:-}"
     volumes:
       - ${DATA_DIR:-./data}/console:/data
       - ${DATA_DIR:-./data}/sites:/etc/aerish/sites
@@ -111,6 +174,12 @@ services:
       - "${CONSOLE_BIND:-127.0.0.1}:${CONSOLE_PORT:-4000}:4000"
     networks: [edge, control]
     extra_hosts: ["host.docker.internal:host-gateway"]
+    # Root writes the folders above and gives keys to the group of the engine, whoever owns them now.
+    # It can do nothing else: no other rights, and nothing outside these folders can be written.
+    read_only: true
+    tmpfs: ["/tmp:size=64m,mode=1777"]
+    cap_drop: ["ALL"]
+    cap_add: ["CHOWN", "DAC_OVERRIDE", "FOWNER"]
     pids_limit: 256
     mem_limit: ${CONSOLE_MEMORY:-512m}
 
@@ -124,6 +193,7 @@ services:
       CLICKHOUSE_DASHBOARD_PASSWORD: "${CLICKHOUSE_DASHBOARD_PASSWORD:-}"
       CLICKHOUSE_SKIP_USER_SETUP: "1"
       CLICKHOUSE_ALWAYS_RUN_INITDB_SCRIPTS: "1"
+      AERISH_CLICKHOUSE_HASH: "${AERISH_CLICKHOUSE_HASH:-}"  # set by ./aerish: new files, new container
     volumes:
       - ${AERISH_CLICKHOUSE_PATH:-../single-vm-edge/clickhouse}/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
       - ${AERISH_CLICKHOUSE_PATH:-../single-vm-edge/clickhouse}/config.d/single-vm.xml:/etc/clickhouse-server/config.d/single-vm.xml:ro
@@ -169,6 +239,10 @@ services:
     volumes:
       - ${DATA_DIR:-./data}/whatsapp:/data
     networks: [control, edge]
+    read_only: true
+    tmpfs: ["/tmp:size=16m,mode=1777"]
+    cap_drop: ["ALL"]
+    cap_add: ["DAC_OVERRIDE"]  # the folder may belong to another account of the server
     pids_limit: 64
     mem_limit: 256m
 

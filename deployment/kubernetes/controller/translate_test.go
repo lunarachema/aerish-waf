@@ -238,6 +238,30 @@ func TestAnnotations(t *testing.T) {
 	expect(t, "notes", reasons(tr), []string{"a/main InvalidAnnotation"}) // the wildcard alias
 }
 
+func TestAffinity(t *testing.T) {
+	for _, c := range []struct {
+		annotations map[string]string
+		mode        string
+		notes       []string
+	}{
+		{map[string]string{nginxPrefix + "affinity": "cookie", nginxPrefix + "affinity-mode": "persistent", nginxPrefix + "session-cookie-path": "/"}, "cookie", []string{}},
+		{map[string]string{nginxPrefix + "affinity": "cookie", nginxPrefix + "session-cookie-name": "route", nginxPrefix + "session-cookie-max-age": "3600"}, "cookie",
+			[]string{"a/main UnsupportedAnnotation", "a/main UnsupportedAnnotation"}},
+		{map[string]string{nginxPrefix + "affinity": "cookie", ownPrefix + "affinity": "off"}, "off", []string{}},
+		{map[string]string{nginxPrefix + "affinity": "ip"}, "", []string{"a/main InvalidAnnotation"}},
+		{nil, "", []string{}},
+	} {
+		l := newLab().service("a", "web", "10.0.0.1", "10.0.0.2")
+		l.ingress("a", "main", c.annotations, "a.test/=web")
+		tr := l.run()
+		mode := ""
+		if s := siteOf(t, tr, "a.test")["routes"].([]engineRoute)[0].Sticky; s != nil {
+			mode = s.Mode
+		}
+		expect(t, fmt.Sprint(c.annotations), []any{mode, reasons(tr)}, []any{c.mode, c.notes})
+	}
+}
+
 // A setting that protects an application must never disappear silently.
 func TestUnsupportedProtectionClosesTheIngress(t *testing.T) {
 	for _, name := range []string{"auth-type", "auth-url", "auth-tls-secret", "configuration-snippet", "server-snippet"} {
@@ -260,6 +284,40 @@ func TestUnsupportedProtectionClosesTheIngress(t *testing.T) {
 	expect(t, "canary", len(l.run().sites), 1)
 }
 
+// What the definition of WafPolicy offers has to arrive, and what does not is said.
+func TestHealthCheckOfAPolicy(t *testing.T) {
+	for _, c := range []struct {
+		settings string
+		want     any
+		told     string // the settings that have no effect
+	}{
+		{`{"health_check":{"eject_errors":false}}`, map[string]any{"eject_errors": false}, ""},
+		{`{"health_check":{"path":"/up","interval":5,"eject_errors":true},"tls":"off"}`, map[string]any{"eject_errors": true}, "tls, health_check.interval, health_check.path"},
+		{`{"health_check":{"path":"/up"}}`, nil, "health_check.path"},
+		{`{"health_check":"off"}`, nil, "health_check"},
+		{`{"mode":"block"}`, nil, ""},
+	} {
+		l := newLab().service("a", "web", "10.0.0.1", "10.0.0.2")
+		l.ingress("a", "main", nil, "a.test/=web")
+		l.policy("a", "one", c.settings, "main")
+		tr := l.run()
+		expect(t, c.settings, siteOf(t, tr, "a.test")["health_check"], c.want)
+		told := ""
+		for _, n := range tr.notes {
+			_, told, _ = strings.Cut(strings.TrimSuffix(n.message, "."), "decides them: ")
+		}
+		expect(t, "told about "+c.settings, told, c.told)
+	}
+	for name, value := range map[string]string{"POD_NAMESPACE": "a", "POD_NAME": "b", "SITE_DEFAULTS": `{"mode":"block","domain":"x.test","health_check":{"path":"/up","eject_errors":false}}`} {
+		t.Setenv(name, value)
+	}
+	cfg, err := readConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, "defaults", cfg.options.defaults, map[string]any{"mode": "block", "health_check": map[string]any{"eject_errors": false}})
+}
+
 func TestPolicies(t *testing.T) {
 	l := newLab().service("a", "web", "10.0.0.1")
 	l.defaults = map[string]any{"mode": "block", "conn_limit": 5}
@@ -278,6 +336,7 @@ func TestPolicies(t *testing.T) {
 			t.Errorf("%s: %q", name, problem)
 		}
 	}
+	expect(t, "notes", reasons(tr), []string{"a/one UnsupportedField", "a/two SettingTaken", "a/main SettingTaken"})
 	status := &engineStatus{}
 	status.Config.SiteErrors = []engineSiteError{{Domain: "a.test", Error: "bad rule", Serving: "none", Ingress: true}}
 	addEngineNotes(&tr, status)

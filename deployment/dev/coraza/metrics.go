@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
+	"time"
 )
 
 // metricWriter writes one metric after the other. The name of a metric and its label
@@ -71,8 +73,17 @@ func (e *engine) writeMetrics(w io.Writer) {
 	m := &metricWriter{w: bufio.NewWriter(w)}
 	defer m.w.Flush()
 	e.writeEngineMetrics(m)
+	writeCPUMetrics(m)
 	e.events.stats.writeMetrics(m)
+	e.capacity.writeMetrics(m)
+	e.conns.writeMetrics(m)
+	e.sockets.writeMetrics(m)
+	writeMemoryMetrics(m)
 	e.writeOriginMetrics(m)
+	packedBytes.writeMetrics(m)
+	e.builder.answers.writeMetrics(m)
+	e.writeJWTMetrics(m)
+	e.sharedLimits().writeMetrics(m)
 	e.writeSinkMetrics(m)
 }
 
@@ -87,8 +98,27 @@ func (e *engine) writeEngineMetrics(m *metricWriter) {
 	rt := e.current.Load()
 	m.metric("sites", "gauge", "Sites being served.")
 	m.add(float64(rt.count))
+	m.metric("waf_engines", "gauge", "Sets of compiled rules. Sites with the same policy and switches share one; each needs several megabytes.")
+	m.add(float64(rt.wafCount))
 	m.metric("site_errors", "gauge", "Sites or aliases that are not served as configured.")
 	m.add(float64(len(rt.problems)))
+	m.metric("sites_unserved", "gauge", "Configured sites that visitors cannot open, because their settings do not work.")
+	m.add(float64(rt.unserved))
+	m.metric("requests_running", "gauge", "Requests that are open at the moment, WebSockets included.")
+	running := int64(0)
+	for _, sh := range rt.handlers {
+		running += max(0, sh.refs.Load()-1) // one of them is the routing table itself
+	}
+	m.add(float64(running))
+	m.metric("engine_override", "gauge", "1 for the mode that ENGINE_OVERRIDE forces on every site. DetectionOnly and Off: no attack is blocked.")
+	for _, mode := range overrides {
+		m.add(boolMetric(e.engineOverride == mode), "mode", mode)
+	}
+	patches := virtualPatches.status()
+	m.metric("virtual_patches", "gauge", "Rules from aerish-vpatch.conf in use.")
+	m.add(float64(len(patches.Rules)))
+	m.metric("virtual_patches_ok", "gauge", "0 when aerish-vpatch.conf is missing or its last version does not work.")
+	m.add(boolMetric(patches.LastError == ""))
 	m.metric("config_ok", "gauge", "0 when the last sites.json could not be read.")
 	m.add(boolMetric(*e.loadError.Load() == ""))
 	if rt.loaded {
@@ -103,10 +133,45 @@ func (e *engine) writeEngineMetrics(m *metricWriter) {
 	}
 }
 
+// writeCPUMetrics says what the engine costs, also where nothing else measures its container.
+func writeCPUMetrics(m *metricWriter) {
+	var used syscall.Rusage
+	if syscall.Getrusage(syscall.RUSAGE_SELF, &used) != nil {
+		return
+	}
+	m.metric("cpu_seconds_total", "counter", "Time of processors that this engine has used.")
+	m.add(time.Duration(used.Utime.Nano() + used.Stime.Nano()).Seconds())
+}
+
 func (e *engine) writeOriginMetrics(m *metricWriter) {
 	m.metric("origin_up", "gauge", "1 when an origin server is used, 0 while it is considered down.")
+	type key struct{ site, origin string }
+	var order []key
+	up, outs := map[key]bool{}, map[key][downCauses]int64{}
 	for _, o := range e.originHealth() {
-		m.add(boolMetric(o.Healthy), "site", o.Domain, "origin", o.Origin)
+		// Several routes of a site may lead to the same server, and a series must be unique.
+		k := key{o.Domain, o.Origin}
+		healthy, known := up[k]
+		if !known {
+			order = append(order, k)
+		}
+		up[k] = o.Healthy && (healthy || !known)
+		sum := outs[k]
+		for i, n := range o.outs {
+			sum[i] += n
+		}
+		outs[k] = sum
+	}
+	for _, k := range order {
+		m.add(boolMetric(up[k]), "site", k.site, "origin", k.origin)
+	}
+	m.metric("origin_ejections_total", "counter", "How often an origin server was taken out: unreachable, silent, errors (mostly 5xx) or check (health check page).")
+	for _, k := range order {
+		for i, n := range outs[k] {
+			if n > 0 {
+				m.add(float64(n), "site", k.site, "origin", k.origin, "reason", causeNames[i])
+			}
+		}
 	}
 }
 
@@ -118,7 +183,6 @@ func (e *engine) writeSinkMetrics(m *metricWriter) {
 	}{
 		{"security_log", e.events.security.status(), e.events.security.writtenEvents()},
 		{"clickhouse_events", e.events.rows.status(), e.events.rows.writtenRows()},
-		{"clickhouse_latency", e.latency.rows.status(), e.latency.rows.writtenRows()},
 	}
 	m.metric("sink_enabled", "gauge", "1 when events are written to this place.")
 	for _, s := range sinks {
@@ -153,13 +217,13 @@ func (t *trafficStats) writeMetrics(m *metricWriter) {
 		for _, a := range []struct {
 			action string
 			n      int64
-		}{{"allowed", c.allowed}, {"blocked", c.blocked}, {"detected", c.detected}, {"challenged", c.challenged}, {"redirect", c.redirect}} {
+		}{{"allowed", c.allowed}, {"blocked", c.blocked}, {"detected", c.detected}, {"challenged", c.challenged}, {"redirect", c.redirect}, {"maintenance", c.maintenance}} {
 			if a.n > 0 {
 				m.add(float64(a.n), "site", site, "action", a.action)
 			}
 		}
 	}
-	m.metric("responses_total", "counter", "Finished requests by class of the status code.")
+	m.metric("responses_total", "counter", "Finished requests by class of the status code, without maintenance pages.")
 	for _, site := range sites {
 		for class, n := range totals[site].class {
 			if n > 0 {

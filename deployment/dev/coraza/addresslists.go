@@ -68,7 +68,7 @@ func (l *addressLists) check(s *siteHandler, ip net.IP, enforce threatSwitches, 
 			return refuse("tor", "a Tor exit node")
 		case vpnSeed.contains(ip), s.vpnExtra.contains(ip):
 			return refuse("vpn_block", "a VPN or proxy network")
-		case strings.EqualFold(s.vpn.Level, "strict") && l.datacenters.contains(ip):
+		case saysWord(s.vpn.Level, "strict") && l.datacenters.contains(ip):
 			return refuse("vpn_block", "a data centre network")
 		}
 	}

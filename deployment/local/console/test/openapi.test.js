@@ -93,9 +93,9 @@ test('Swagger 2 and documents without end only give their addresses', () => {
   const deep = '{"openapi":"3.1.0","paths":{"/a":{"post":{"requestBody":{"content":{"application/json":{"schema":' + '{"not":'.repeat(20000) + '{}' + '}'.repeat(20000) + '}}}}}}}';
   const wide = { openapi: '3.1.0', paths: { '/a': { post: { requestBody: { content: { 'application/json': { schema: { enum: ['x'.repeat(MAX_SIZE)] } } } } } } } };
   for (const [name, doc] of Object.entries({ bomb, deep, wide })) {
-    const began = Date.now(); const r = read(doc);
+    const began = process.cpuUsage(); const r = read(doc); const d = process.cpuUsage(began); const ms = (d.user + d.system) / 1000;
     assert.deepEqual([r.error, r.why, r.rules], [null, 'large', [{ method: 'POST', pathRegex: '^\\/a/?(\\?.*)?$' }]], name);
-    assert.ok(Date.now() - began < 5000, name + ' took ' + (Date.now() - began) + ' ms');
+    assert.ok(ms < 5000, name + ' took ' + ms + ' ms');
   }
 });
 
@@ -128,4 +128,57 @@ test('a description that cannot be compared is refused together with the check',
   ]) { const r = await save(openapi); assert.deepEqual([r.status, r.body.field], [400, 'api_security.openapi.' + field], r.text.slice(0, 300)); assert.match(r.body.error, text); }
   const r = await save({ spec: swagger, enabled: true }); assert.equal(r.status, 200, r.text);
   assert.match(r.body.engine.warnings[0].message, /Swagger 2 document/); assert.equal(stored().openapi.schemas, undefined);
+});
+
+// console-4: 649 bytes of YAML stood still for 17 seconds and took more than 1 GB.
+test('a small file that unfolds to gigabytes gives its addresses at once', () => {
+  const nested = (depth, where) => 'openapi: 3.1.0\nx-a0: &a0 [halo,halo,halo,halo,halo,halo,halo,halo,halo]\n' +
+    Array.from({ length: depth }, (_, i) => 'x-a' + (i + 1) + ': &a' + (i + 1) + ' [' + Array(9).fill('*a' + i).join(',') + ']\n').join('') + 'paths: {/a: {post: {requestBody: {content: {application/json: {schema: ' + where.replace('LAST', '*a' + depth) + '}}}}}}\n';
+  // Processor time and memory: only the addresses are used, because the rest is too long to store.
+  // At most 0.3 s on a laptop. Written out in full it takes 3 to 17 s or all memory, so a slow machine does not fail here.
+  const only = (doc, addresses, name) => {
+    const t = process.cpuUsage(); const heap = process.memoryUsage().heapUsed; const r = read(doc); const d = process.cpuUsage(t); const ms = (d.user + d.system) / 1000;
+    assert.deepEqual([r.error, r.why, r.rules && r.rules.length], [null, 'large', addresses], name);
+    assert.ok(ms < 1500, name + ' took ' + ms + ' ms'); assert.ok(process.memoryUsage().heapUsed - heap < 200e6, name + ' took much memory');
+  };
+  read(nested(1, '{enum: LAST}')); // the YAML reader is loaded now
+  for (const depth of [5, 8, 9, 60]) for (const where of ['{enum: LAST}', '{const: LAST}', '{enum: [1], const: LAST}', '{dependentRequired: {a: LAST}}']) only(nested(depth, where), 1, depth + ' ' + where);
+  for (const word of ['properties: {anak: *s}', 'enum: [1, *s]']) only('openapi: 3.1.0\npaths: {/a: {post: {requestBody: {content: {application/json: {schema: &s {' + word + '}}}}}}}\n', 1, word);
+
+  // The same without YAML: many addresses that refer to one long list.
+  const at = (n, item) => Object.fromEntries(Array.from({ length: n }, (_, i) => ['/a' + i, item]));
+  const kota = (schema) => ({ openapi: '3.1.0', paths: at(2500, { get: { parameters: [{ $ref: '#/components/parameters/Kota' }] } }), components: { parameters: { Kota: { name: 'kota', in: 'query', schema } } } });
+  for (const schema of [{ enum: Array(50000).fill('Yogyakarta') }, { required: Array(50000).fill('a') }, { type: Array(50000).fill('string') }]) only(kota(schema), 2500, Object.keys(schema)[0]);
+  only({ openapi: '3.1.0', paths: at(2500, { $ref: '#/x' }), x: { get: { parameters: Array(50000).fill({}) } } }, 2500, 'parameters');
+  only({ openapi: '3.1.0', paths: at(2500, { post: { requestBody: { $ref: '#/x' } } }), x: { content: Object.fromEntries(Array.from({ length: 50000 }, (_, i) => ['a/' + i, {}])) } }, 2500, 'content');
+  // Read for each address again, a long expression takes 2,500 times as long. Compared with a single address, in
+  // processor time: a limit in milliseconds failed while the runner was busy with other jobs.
+  const long = (n) => {
+    const doc = kota({ pattern: 'a'.repeat(200000) }); doc.paths = Object.fromEntries(Object.entries(doc.paths).slice(0, n));
+    const t = process.cpuUsage(); assert.deepEqual(read(doc).notes, { 'pattern (look-around)': n }); const d = process.cpuUsage(t); return (d.user + d.system) / 1000;
+  };
+  long(1); const [one, all] = [Math.max(long(1), 1), long(2500)]; assert.ok(all < 200 * one + 200, 'a long expression is read once: ' + one + ' ms for one address, ' + all + ' ms for 2500');
+  const t = process.cpuUsage(); const many = read({ openapi: '3.1.0', servers: Array.from({ length: 3000 }, (_, i) => ({ url: '/v' + i })), paths: at(3000, { get: {} }) });
+  assert.match(many.error, /This document lists \d+ operations\. At most 3000/); const d = process.cpuUsage(t); assert.ok((d.user + d.system) / 1000 < 2000, (d.user + d.system) / 1000 + ' ms');
+});
+
+// The same list where a word belongs: written into an address or a message it ended the process.
+test('a list of gigabytes in the place of a word is not written out', () => {
+  const nested = 'x-a0: &a0 [halo,halo,halo,halo,halo,halo,halo,halo,halo]\n' + Array.from({ length: 9 }, (_, i) => 'x-a' + (i + 1) + ': &a' + (i + 1) + ' [' + Array(9).fill('*a' + i).join(',') + ']\n').join('');
+  const doc = (operation, head = 'openapi: 3.1.0') => nested + head + '\npaths: {/a: {post: {' + operation + '}}}\n';
+  const schema = (words) => doc('requestBody: {content: {application/json: {schema: {' + words + '}}}}'); const parameter = (words) => doc('parameters: [{' + words + '}]');
+  for (const [name, text] of Object.entries({
+    type: schema('type: *a9'), format: schema('format: *a9'), name: parameter('in: query, name: *a9'), in: parameter('in: *a9, name: q'), style: parameter('in: query, name: q, style: *a9, schema: {type: string}'),
+    openapi: doc('', 'openapi: *a9'), swagger: doc('', 'swagger: *a9'), basePath: doc('', 'swagger: "2.0"\nbasePath: *a9'), url: doc('', 'openapi: 3.1.0\nservers: [{url: *a9}]'), variable: doc('', 'openapi: 3.1.0\nservers: [{url: "/{v}", variables: {v: {default: *a9}}}]'),
+  })) {
+    const t = process.cpuUsage(); const r = read(text); const d = process.cpuUsage(t);
+    assert.deepEqual([r.error, r.rules && r.rules.length], [null, 1], name); assert.ok((d.user + d.system) / 1000 < 400, name + ' took ' + (d.user + d.system) / 1000 + ' ms');
+  }
+});
+
+test('ordinary anchors are read like the same text without them', () => {
+  const doc = (id, galat, head) => 'openapi: 3.1.0\n' + head + 'paths:\n' + Array.from({ length: 300 }, (_, i) => '  /siswa' + i + '/{id}:\n    get:\n      parameters: [{name: id, in: path, required: true, schema: ' + id + '}]\n      responses: {"400": ' + galat + '}\n').join('');
+  const r = read(doc('*id', '*galat', 'x-galat: &galat {description: Gagal}\nx-id: &id {type: string, enum: [a, b], const: b}\n'));
+  assert.deepEqual([r.error, r.why, r.rules.length], [null, undefined, 300]); assert.deepEqual(r.rules[299].params, [{ in: 'path', name: 'id', group: 1, schema: { type: 'string', enum: ['b'] } }]);
+  assert.deepEqual(r, read(doc('{type: string, enum: [a, b], const: b}', '{description: Gagal}', '')));
 });

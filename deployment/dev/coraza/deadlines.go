@@ -16,10 +16,7 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"os"
 	"sort"
-	"strconv"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -39,20 +36,12 @@ type timeouts struct {
 func timeoutsFromEnv() timeouts {
 	return timeouts{
 		header:   10 * time.Second,
-		idle:     time.Duration(max(1, envNumber("CLIENT_IDLE_SECONDS", 60))) * time.Second,
-		minRate:  int64(envNumber("CLIENT_MIN_BODY_RATE", 500)),
+		idle:     time.Duration(envAtLeastOne("CLIENT_IDLE_SECONDS", 60)) * time.Second,
+		minRate:  int64(envLimit("CLIENT_MIN_BODY_RATE", 500)),
 		keep:     120 * time.Second,
-		drain:    time.Duration(envNumber("DRAIN_SECONDS", 5)) * time.Second,
-		shutdown: time.Duration(envNumber("SHUTDOWN_TIMEOUT_SECONDS", 20)) * time.Second,
+		drain:    time.Duration(envLimit("DRAIN_SECONDS", 5)) * time.Second,
+		shutdown: time.Duration(envLimit("SHUTDOWN_TIMEOUT_SECONDS", 20)) * time.Second,
 	}
-}
-
-// envNumber reads a whole number of zero or more; anything else is the default.
-func envNumber(key string, def int) int {
-	if n, err := strconv.Atoi(strings.TrimSpace(os.Getenv(key))); err == nil && n >= 0 {
-		return n
-	}
-	return def
 }
 
 // errClientStalled ends a request whose sender stopped or was far too slow. It is also
@@ -64,17 +53,25 @@ const writeChunk = 16 << 10
 
 func (e *engine) withDeadlines(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ProtoMajor >= 2 && r.ContentLength == 0 {
+			// Over HTTP/2 every request has a body for net/http, also a page that is only asked for.
+			// Its inspection then waited for two turns, and kept 80 KB until the second one came.
+			// Data without an announcement would be -1, and more than was announced is an error.
+			r.Body = http.NoBody
+		}
 		ctx, cancel := context.WithCancelCause(r.Context())
 		defer cancel(nil)
 		rc := http.NewResponseController(w)
-		_ = rc.SetWriteDeadline(time.Time{}) // the one left behind by the request before, see finish
+		if r.ProtoMajor == 1 {
+			_ = rc.SetWriteDeadline(time.Time{}) // the one left behind by the request before, see finish
+		}
 		dw := &deadlineWriter{ResponseWriter: w, rc: rc, idle: e.timeouts.idle, upgrades: e.upgrades, http1: r.ProtoMajor == 1}
 		// A deadline in the past makes the waiting write fail at once.
 		dw.watch.expire = func() { _ = rc.SetWriteDeadline(time.Unix(1, 0)) }
 
 		r = r.WithContext(ctx)
 		if r.Body != nil && r.Body != http.NoBody {
-			body := &deadlineBody{ReadCloser: r.Body, limits: e.timeouts, size: r.ContentLength, cancel: cancel}
+			body := &deadlineBody{ReadCloser: r.Body, limits: e.timeouts, size: r.ContentLength, cancel: cancel, answer: dw}
 			body.watch.expire = func() { _ = rc.SetReadDeadline(time.Unix(1, 0)) }
 			r.Body, dw.body = body, body
 			r = r.WithContext(context.WithValue(ctx, deadlineKey{}, body))
@@ -89,6 +86,7 @@ type deadlineWriter struct {
 	rc       *http.ResponseController
 	idle     time.Duration
 	watch    stallTimer
+	pace     pace          // how fast the visitor takes the answer
 	body     *deadlineBody // nil = the request has none
 	upgrades *upgradedConns
 	http1    bool
@@ -122,9 +120,11 @@ func (d *deadlineWriter) Write(p []byte) (int, error) {
 	written := 0
 	for {
 		chunk := p[written:min(len(p), written+writeChunk)]
+		d.pace.begin()
 		d.watch.begin(d.idle)
 		n, err := d.ResponseWriter.Write(chunk)
 		d.watch.end()
+		d.pace.end(n)
 		written += n
 		if err != nil || written == len(p) {
 			return written, err
@@ -136,6 +136,8 @@ func (d *deadlineWriter) Flush() { _ = d.FlushError() }
 
 func (d *deadlineWriter) FlushError() error {
 	d.begin()
+	d.pace.begin()
+	defer d.pace.end(0)
 	d.watch.begin(d.idle)
 	defer d.watch.end()
 	return d.rc.Flush()
@@ -147,7 +149,7 @@ func (d *deadlineWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 		return nil, nil, err
 	}
 	d.started, d.hijacked = true, true
-	return d.upgrades.add(conn), rw, nil
+	return d.upgrades.add(conn, rw), rw, nil
 }
 
 func (d *deadlineWriter) Unwrap() http.ResponseWriter { return d.ResponseWriter }
@@ -190,30 +192,31 @@ type deadlineBody struct {
 	limits timeouts
 	size   int64 // Content-Length; -1 = unknown
 	cancel context.CancelCauseFunc
+	answer *deadlineWriter // to the same visitor
 	watch  stallTimer
 	// mayWait reports that the visitor owes nothing at the moment; nil = never.
 	mayWait func() bool
 
-	ended  atomic.Bool // read to its end, or broken
-	total  int64
-	waited time.Duration // for the visitor, not for a slow origin
+	ended atomic.Bool // read to its end, or broken
+	pace  pace
 }
 
 func (b *deadlineBody) Read(p []byte) (int, error) {
-	start, free := time.Now(), b.mayWait != nil && b.mayWait()
-	if !free {
+	if b.mayWait == nil || !b.mayWait() {
+		b.pace.begin()
 		b.watch.begin(b.limits.idle)
 	}
 	n, err := b.ReadCloser.Read(p)
 	stalled := b.watch.end()
-	if !free {
-		b.waited += time.Since(start)
-	}
-	b.total += int64(n)
-	if err != nil || b.total == b.size {
+	total, waited, toldToGo := b.pace.end(n)
+	if err != nil || total == b.size {
 		b.ended.Store(true)
 	}
-	if err == nil && b.waited > b.limits.idle && float64(b.total) < float64(b.limits.minRate)*b.waited.Seconds() {
+	if toldToGo != nil {
+		b.ended.Store(true)
+		return n, toldToGo
+	}
+	if err == nil && waited > b.limits.idle && float64(total) < float64(b.limits.minRate)*waited.Seconds() {
 		stalled = true
 	}
 	if stalled {
@@ -222,6 +225,96 @@ func (b *deadlineBody) Read(p []byte) (int, error) {
 		return n, errClientStalled
 	}
 	return n, err
+}
+
+// speed returns how many bytes per second the visitor sends, or takes of the answer. known:
+// he is being waited for now, and was for at least 10 seconds.
+func (b *deadlineBody) speed(now time.Time) (perSecond float64, known bool) {
+	if b == nil {
+		return 0, false
+	}
+	if perSecond, known = b.pace.speed(now); known || b.answer == nil {
+		return perSecond, known
+	}
+	return b.answer.pace.speed(now)
+}
+
+// breakOff ends the upload, or the answer, if the visitor is being waited for. The caller has
+// to call cut, without a lock: the other side of the connection may have to do something.
+func (b *deadlineBody) breakOff(why error) (cut func()) {
+	switch {
+	case b.pace.tellToGo(why):
+		return b.watch.expireNow
+	case b.answer != nil && b.answer.pace.tellToGo(why):
+		return b.answer.watch.expireNow
+	}
+	return nil
+}
+
+// pace is how fast a visitor sends or takes, over the last 10 to 20 seconds in which he was
+// waited for: a slow origin is not his fault. The average since the start would allow somebody
+// who began fast to be silent for half an hour.
+type pace struct {
+	mu           sync.Mutex
+	since        time.Time // the wait that runs; zero = none
+	waited       time.Duration
+	total        int64
+	older, newer paceMark // at least a window apart
+	toldToGo     error
+}
+
+type paceMark struct {
+	waited time.Duration
+	total  int64
+}
+
+const paceWindow = 10 * time.Second
+
+func (p *pace) begin() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.since = time.Now()
+}
+
+func (p *pace) end(n int) (total int64, waited time.Duration, toldToGo error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.since.IsZero() {
+		p.waited += time.Since(p.since)
+		p.since = time.Time{}
+	}
+	p.total += int64(n)
+	if p.waited-p.newer.waited >= paceWindow {
+		p.older, p.newer = p.newer, paceMark{p.waited, p.total}
+	}
+	return p.total, p.waited, p.toldToGo
+}
+
+func (p *pace) speed(now time.Time) (perSecond float64, known bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.since.IsZero() {
+		return 0, false
+	}
+	if now.Sub(p.since) >= paceWindow {
+		return 0, true // silent all the time, however much came before
+	}
+	waited, from := p.waited+now.Sub(p.since), p.older
+	if waited-p.newer.waited >= paceWindow {
+		from = p.newer
+	}
+	window := waited - from.waited
+	return float64(p.total-from.total) / window.Seconds(), window >= paceWindow
+}
+
+func (p *pace) tellToGo(why error) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.since.IsZero() {
+		return false
+	}
+	p.toldToGo = why
+	return true
 }
 
 // stallTimer calls expire when a wait takes longer than allowed. After stop it never
@@ -274,6 +367,14 @@ func (t *stallTimer) fire() {
 	t.expire()
 }
 
+func (t *stallTimer) expireNow() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !t.done {
+		t.expire()
+	}
+}
+
 // end reports whether the wait was cut off.
 func (t *stallTimer) end() bool {
 	t.mu.Lock()
@@ -299,19 +400,23 @@ type upgradedConns struct {
 	mu    sync.Mutex
 	conns map[io.Closer]time.Time // since when
 	empty chan struct{}           // closed when the last one is gone; only while somebody waits
+	gone  func(net.Conn)          // hears of the end of an upgraded connection; nil = nobody
+	// buffers are for what goes over the connections.
+	buffers *relayBuffers
 }
 
 type upgradedConn struct {
 	net.Conn
-	owner *upgradedConns
+	owner  *upgradedConns
+	answer *bufio.ReadWriter // through which the answer 101 went; nil = its buffers are free
 }
 
 func newUpgradedConns() *upgradedConns {
 	return &upgradedConns{conns: map[io.Closer]time.Time{}}
 }
 
-func (u *upgradedConns) add(c net.Conn) net.Conn {
-	uc := &upgradedConn{Conn: c, owner: u}
+func (u *upgradedConns) add(c net.Conn, answer *bufio.ReadWriter) net.Conn {
+	uc := &upgradedConn{Conn: c, owner: u, answer: answer}
 	u.addCall(uc)
 	return uc
 }
@@ -334,6 +439,9 @@ func (u *upgradedConns) remove(c io.Closer) {
 
 func (c *upgradedConn) Close() error {
 	c.owner.remove(c)
+	if c.owner.gone != nil {
+		c.owner.gone(c.Conn)
+	}
 	return c.Conn.Close()
 }
 

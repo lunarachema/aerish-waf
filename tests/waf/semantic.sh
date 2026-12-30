@@ -88,6 +88,13 @@ bar() { printf '%s\n' "${BLD}${CYN}=============================================
 # ---------------------------------------------------------------------------
 COMMON_CURL=(-s -o /dev/null -w '%{http_code}' --max-time "$TIMEOUT")
 [ -n "$HOST_HEADER" ] && COMMON_CURL+=(-H "Host: ${HOST_HEADER}")
+# Over https the WAF needs the name in the handshake already, a header comes too late. -k: a test
+# site may have a certificate of its own.
+SENT_TO="$TARGET"
+case "$HOST_HEADER $TARGET" in " "*) ;; *" https://"*)
+  at="${TARGET#https://}"; at="${at%%/*}"; case "$at" in *"]") at="$at:443" ;; *:*) ;; *) at="$at:443" ;; esac
+  COMMON_CURL+=(-k --connect-to "::$at"); TARGET="https://$HOST_HEADER" ;;
+esac
 
 http_raw() { curl "${COMMON_CURL[@]}" "$@" 2>/dev/null; }
 
@@ -97,13 +104,13 @@ http_raw() { curl "${COMMON_CURL[@]}" "$@" 2>/dev/null; }
 bar
 printf '%s\n' "${BLD}${CYN}  Aerish WAF - semantic detection layer tests${RST}"
 bar
-printf '  %-14s %s\n' "Target:"   "$TARGET"
+printf '  %-14s %s\n' "Target:"   "$SENT_TO"
 printf '  %-14s %s\n' "Host hdr:" "${HOST_HEADER:-<none>}"
 echo ""
 
 preflight="$(http_raw "${TARGET}/")"
 if [ "$preflight" = "000" ]; then
-  echo "${RED}  x Cannot reach the WAF at ${TARGET}${RST}"
+  echo "${RED}  x Cannot reach the WAF at ${SENT_TO}${RST}"
   echo "    Is the stack up? (deployment/local: docker compose up -d; wait for healthy)"
   echo "    Override the target with:  TARGET=http://host:port tests/waf/semantic.sh"
   exit 3
@@ -222,7 +229,7 @@ legit "Benign: prose 'select'"     "${TARGET}/search?q=please%20select%20your%20
 # the semantic layer is designed to avoid). Asserting it would test CRS, not this
 # layer. To see the semantic layer's low-FP behavior in isolation, disable the
 # SQLi CRS category for the test host (Console → rule exceptions / category
-# toggle) and re-run. See docs/15-safeline-parity.md.
+# toggle) and re-run.
 # Normal JSON POST (no injectable structure)
 legit "Benign: JSON order body"    -X POST \
                                    -H "Content-Type: application/json" \

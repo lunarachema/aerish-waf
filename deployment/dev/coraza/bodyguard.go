@@ -15,10 +15,14 @@ package main
 //	valueWindow     64 KiB   longer values are checked in pieces that overlap by 1 KiB
 //	mostHeld         4 MiB   largest amount in memory for one request
 //	jsonDepth          100   deeper JSON is refused (rule 10000030)
+//	plainAlone           4   further values of JSON that no rule cares about are checked
+//	                         together, see quickrules.go
 //	fieldsAlone        300   further values are checked together, 16 KiB at a time, except
 //	                         those that look like SQL or HTML
 //	mostSuspicious    2000   of those are still checked alone
+//	mostForPatches    1000   and in each part those that a virtual patch asks for (vpatchfields.go)
 //	queryArguments    1000   more in one address are refused (rule 10000034)
+//	mostCookies        250   more in one request are refused (rule 10000038)
 //	mostHeld         4 MiB   also the largest gRPC message, see grpc_message.go, and the largest
 //	                         JSON that is compared with an API description, see apicontract.go
 //
@@ -27,14 +31,14 @@ package main
 //
 // Contents of uploaded files are not searched for SQL and the like, only for server
 // scripts in pictures. Bodies over 64 KiB are checked on at most half of the processors,
-// so that they cannot keep small requests waiting.
+// so that they cannot keep small requests waiting (overload.go). A body that breaks off is
+// not checked: the origin never has a complete request, whatever is in it.
 
 import (
 	"errors"
 	"io"
 	"log"
 	"net/http"
-	"runtime"
 	"runtime/debug"
 	"sync"
 )
@@ -50,6 +54,7 @@ const (
 	joinedSize     = 16 << 10
 	mostSuspicious = 2000
 	queryArguments = 1000
+	mostCookies    = 250
 )
 
 // bodyScanner takes a body apart. next reads on, puts what it found into the batch and
@@ -81,12 +86,15 @@ type bodyGuard struct {
 	ready   int                     // so many may go on once fields is checked
 	srcErr  error                   // how the visitor's body ended
 	err     error                   // what the origin's side gets at the end of held
+	room    *memoryCharge           // for what is kept here and in the rules (bodymemory.go)
+	first   int                     // of that, the fields of the first part, which the rules keep to the end
+	sent    bool                    // the origin has everything
 	mu      sync.Mutex              // the proxy may still read while the answer is sent
 }
 
 // newBodyGuard returns nil when the body is a plain file, which nobody inspects.
 func newBodyGuard(r *http.Request, uploads *uploadRules) *bodyGuard {
-	g := &bodyGuard{src: r.Body, uploads: uploads, fields: newFieldBatch()}
+	g := &bodyGuard{src: r.Body, uploads: uploads, fields: newFieldBatch(), room: chargeFor(r)}
 	if uploads != nil {
 		g.fields.notes = newFileNotes(uploads, rawNames(r), isLaterPiece(r))
 	}
@@ -111,8 +119,20 @@ func (v visitorSide) Read(p []byte) (int, error) {
 	}
 	n, err := g.src.Read(p)
 	g.held = append(g.held, p[:n]...)
+	if no := g.room.set(g.memory()); no != nil {
+		err = no
+	}
 	g.srcErr = err
 	return n, err
+}
+
+// memory is how much this body takes at the moment, as measured with bodies of every type.
+func (g *bodyGuard) memory() int {
+	n := cap(g.held) + g.first + g.fields.memory()
+	if !g.sent {
+		n += valueWindow // every scanner has a buffer of this size
+	}
+	return n
 }
 
 // readFirst collects the fields of the first part of the body.
@@ -123,12 +143,25 @@ func (g *bodyGuard) readFirst() *fieldBatch {
 	return g.fields
 }
 
+// brokenOff returns why the visitor's body did not arrive completely; nil = it may still.
+func (g *bodyGuard) brokenOff() error {
+	if g.srcErr == io.EOF {
+		return nil
+	}
+	return g.srcErr
+}
+
 // firstIsClean says that the fields of readFirst were checked.
-func (g *bodyGuard) firstIsClean() { g.release() }
+func (g *bodyGuard) firstIsClean() {
+	kept := g.fields.memory()
+	g.release()
+	g.first = kept - g.fields.memory()
+}
 
 func (g *bodyGuard) release() {
 	g.checked = g.ready
 	g.fields = g.fields.follow()
+	g.room.checked()
 }
 
 func (g *bodyGuard) advance() {
@@ -145,10 +178,12 @@ func (g *bodyGuard) advance() {
 		return
 	}
 	g.scan = nil
+	if errors.As(err, new(*unreadError)) {
+		g.srcErr = err
+	}
 	switch {
-	case g.srcErr != nil && g.srcErr != io.EOF:
-		g.err = g.srcErr // broken off: the bytes that nobody checked stay here
-		return
+	case g.brokenOff() != nil:
+		return // see Read
 	case errors.Is(err, errHeldTooMuch) && g.fields.notes.contradicts():
 		// Held back because of a file. Nobody reads the rest, so a name that comes later or
 		// stands in an open object can not excuse it any more.
@@ -181,6 +216,11 @@ func (g *bodyGuard) Read(p []byte) (n int, err error) {
 			return g.src.Read(p) // a body that nobody can read, on a site that only watches
 		}
 		g.advance()
+		if err := g.brokenOff(); err != nil {
+			// What nobody has checked stays here.
+			g.scan, g.held, g.ready, g.err = nil, nil, 0, err
+			return 0, err
+		}
 		if g.scan != nil && !g.fields.empty() && len(g.held) < laterPart {
 			continue
 		}
@@ -196,18 +236,17 @@ func (g *bodyGuard) Read(p []byte) (n int, err error) {
 	g.checked -= n
 	g.ready -= n
 	g.held = append(g.held[:0], g.held[n:]...)
+	switch {
+	case len(g.held) > 0:
+	case g.scan == nil:
+		// The origin has everything, but its answer may last for hours.
+		g.held, g.fields, g.sent = nil, &fieldBatch{}, true
+		_ = g.room.set(g.memory())
+	case cap(g.held) > laterPart:
+		g.held = nil // the first part was large; the origin may take long for the rest
+		_ = g.room.set(g.memory())
+	}
 	return n, nil
 }
 
 func (g *bodyGuard) Close() error { return g.src.Close() }
-
-// largeBodies lets only half of the processors work on large bodies.
-var largeBodies = make(chan struct{}, max(1, runtime.GOMAXPROCS(0)/2))
-
-func inTurn(size int, work func()) {
-	if size > valueWindow {
-		largeBodies <- struct{}{}
-		defer func() { <-largeBodies }()
-	}
-	work()
-}

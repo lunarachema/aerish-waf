@@ -12,7 +12,7 @@ package main
 //     max_kb passes unchecked.
 //
 // Only text is looked at. For block and redact the origin is asked for uncompressed
-// answers; they are compressed again for the visitor.
+// answers; they are compressed again for the visitor, by compress.go when the site has that.
 
 import (
 	"bufio"
@@ -133,15 +133,25 @@ func readableEncodings(r *http.Request) string {
 	return "identity"
 }
 
-func acceptsGzip(r *http.Request) bool {
-	for _, part := range strings.Split(strings.Join(r.Header.Values("Accept-Encoding"), ","), ",") {
-		name, params, _ := strings.Cut(strings.ToLower(part), ";")
-		if name = strings.TrimSpace(name); name == "gzip" || name == "*" {
-			q := strings.TrimSpace(params)
-			return q != "q=0" && q != "q=0.0" && q != "q=0.00" && q != "q=0.000"
+func acceptsGzip(r *http.Request) bool { return acceptsEncoding(r.Header, "gzip", true) }
+
+// acceptsEncoding looks for name, or for "*" when any is true. What is said about the name
+// itself counts more.
+func acceptsEncoding(h http.Header, name string, any bool) bool {
+	accepted := false
+	for _, part := range strings.Split(strings.Join(h["Accept-Encoding"], ","), ",") {
+		coding, params, _ := strings.Cut(strings.ToLower(part), ";")
+		if coding = strings.TrimSpace(coding); coding != name && (coding != "*" || !any) {
+			continue
 		}
+		q := strings.TrimSpace(params)
+		wanted := q != "q=0" && q != "q=0.0" && q != "q=0.00" && q != "q=0.000"
+		if coding == name {
+			return wanted
+		}
+		accepted = wanted
 	}
-	return false
+	return accepted
 }
 
 func resetHeader(h, to http.Header) {
@@ -276,11 +286,10 @@ func logUnreadable(q *reqInfo, encoding string) {
 
 // start sends the header. Answers were asked for unpacked, so they are packed here.
 func (a *answerInspector) start(pack bool) {
-	const worthPacking = 1400
 	a.started, a.holding, a.out = true, false, a.w
 	h := a.Header()
 	size, err := strconv.Atoi(h.Get("Content-Length"))
-	if pack && acceptsGzip(a.r) && (err != nil || size >= worthPacking) && !strings.Contains(strings.ToLower(h.Get("Cache-Control")), "no-transform") {
+	if pack && !a.rules.leavesPacking && acceptsGzip(a.r) && (err != nil || size >= worthPacking) && !strings.Contains(strings.ToLower(h.Get("Cache-Control")), "no-transform") {
 		h.Set("Content-Encoding", "gzip")
 		h.Add("Vary", "Accept-Encoding")
 		h.Del("Content-Length")

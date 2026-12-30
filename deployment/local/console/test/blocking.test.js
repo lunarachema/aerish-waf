@@ -50,6 +50,8 @@ test('a blocked address with an end is taken out by itself, globally and on a si
   await a.post('/api/blocklist', { ip: '203.0.113.4' });
   const all = (await a.get('/api/blocklist')).body; assert.equal(all.count, 3);
   assert.deepEqual(all.entries.map((e) => [e.ip, e.scope, e.expires_at]), [['203.0.113.2', 'global', later], ['203.0.113.4', 'global', null], ['203.0.113.3', 'b.test', later]]);
+  // null takes the end away ("For good" in the Console); a missing one leaves it as it is.
+  for (const [expires_at, now] of [[later, later], [undefined, later], [null, null]]) { await a.post('/api/blocklist', { ip: '203.0.113.4', note: 'x', expires_at }); assert.equal((await a.get('/api/blocklist')).body.entries.find((e) => e.ip === '203.0.113.4').expires_at, now); }
   // The end comes close only now: a busy machine may need longer for the lines above than a short end lasts.
   // An end that passed before the Console read it is refused, so then with a new one.
   for (const [ip, scope] of [['203.0.113.2', 'global'], ['203.0.113.3', 'b.test']]) assert.ok(await until(async () => (await a.post('/api/blocklist', { ip, scope, expires_at: end(1500) })).status === 200), 'the end can be moved');
@@ -129,6 +131,7 @@ test('who may do what: a viewer reads, an operator blocks and bans, only an admi
   const [v, o] = [await c.login('uviewer', 'Zeer-lang-woord-77'), await c.login('uoperator', 'Zeer-lang-woord-77')];
   assert.equal((await v.get('/api/blocklist')).status, 200); assert.equal((await v.post('/api/blocklist', { ip: '203.0.113.7' })).status, 403); assert.equal((await v.post('/api/threat/bans', { ip: '203.0.113.7' })).status, 403);
   assert.equal((await o.post('/api/blocklist', { ip: '203.0.113.7' })).status, 200); assert.equal((await o.post('/api/threat/bans', { ip: '203.0.113.7' })).status, 200);
+  assert.equal((await v.del('/api/threat/bans/203.0.113.7')).status, 403); assert.equal((await o.del('/api/threat/bans/203.0.113.7')).status, 200, 'who may ban may let in again');
   assert.equal((await o.put('/api/threat/settings', { enforce_feeds: true })).status, 403); assert.equal((await o.post('/api/threat/refresh')).status, 403);
   await c.stop();
 });

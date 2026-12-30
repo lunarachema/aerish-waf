@@ -1,0 +1,16 @@
+# More pods when more visitors come. Needs metrics-server ("kubectl top pods" has to answer).
+# A pod reserves half a processor, and the next one is started when the engines use 70% of that on
+# average. Without cpu: 500m that would already happen at 0.14 processors per pod.
+# A large load balancer or a slow start of new nodes: raise minReplicas, so that there is room meanwhile.
+gateway:
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 10         # the nodes must have this many times 500m and 384Mi left
+    targetCPUUtilizationPercentage: 70
+  resources:
+    requests: { cpu: 500m, memory: 384Mi }
+    limits: { memory: 1Gi }
+  # All pods count the requests of a visitor together, or a limit grows with the number of pods. The Secret
+  # needs the entry redis-url.
+  # sharedLimits: { existingSecret: aerish-redis }

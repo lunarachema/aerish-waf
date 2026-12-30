@@ -1,0 +1,19 @@
+# To /etc/crowdsec/scenarios/. Somebody looks for weak places: more than ten different addresses of pages that
+# the WAF refused, faster than one per 20 seconds drains them.
+type: leaky
+name: aerish/waf-probing
+description: "One address tries many forbidden pages, refused by Aerish WAF"
+filter: "evt.Meta.log_type == 'aerish_waf' && evt.Meta.waf_action == 'blocked' && evt.Meta.waf_threat in ['scanner', 'lfi', 'rfi', 'path_rule', 'bot', 'protocol']"
+groupby: evt.Meta.source_ip
+distinct: evt.Meta.http_path
+capacity: 10
+leakspeed: 20s
+blackhole: 5m
+labels:
+  service: http
+  confidence: 2
+  spoofable: 0
+  classification: [attack.T1595]
+  behavior: "http:scan"
+  label: "Search for weak places"
+  remediation: true

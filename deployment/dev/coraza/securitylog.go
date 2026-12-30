@@ -93,13 +93,6 @@ type securityAudit struct {
 // requests never reach the security log.
 func isAttackAction(action string) bool { return action == "blocked" || action == "detected" }
 
-func envAtLeastOne(name string, fallback int) int {
-	if n, err := strconv.Atoi(strings.TrimSpace(os.Getenv(name))); err == nil && n >= 1 {
-		return n
-	}
-	return fallback
-}
-
 // newSecurityAudit reads SECURITY_LOG_DIR, SECURITY_LOG_RETENTION_DAYS (30),
 // SECURITY_LOG_MAX_MB (50, size of one file) and SECURITY_LOG_TOTAL_MB (all files
 // together). The default total is what the folder could reach before files were
@@ -203,7 +196,7 @@ func (a *securityAudit) tick() {
 	defer a.mu.Unlock()
 	now := a.now().UTC()
 	a.closeMinute(now)
-	if a.files.cleanedDay != now.Format(logDayLayout) {
+	if a.files.cleanupDue(now) {
 		a.files.cleanup()
 	}
 	a.stateMu.Lock()

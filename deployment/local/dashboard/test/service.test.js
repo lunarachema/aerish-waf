@@ -43,12 +43,41 @@ test('a failing panel leaves the others, a dead database says so without details
   });
 });
 
+test('response times: from the events, and from waf_latency where the events have none', async () => {
+  const row = (rows, measured, avg, prevMeasured, prevAvg) => ({ rows, measured, avg, p95: avg * 2, waf: 3, prev_measured: prevMeasured, prev_avg: prevAvg });
+  const times = async (events, latency) => {
+    const asked = [];
+    const query = async (sql) => { if (!/quantile/.test(sql)) return []; const second = /waf_latency/.test(sql); asked.push(second ? 'latency' : 'events'); const r = second ? latency : events; if (r instanceof Error) throw r; return [r]; };
+    const r = await createStats({ query, now: () => NOW, log() {} }).stats('7d', []);
+    return { ...r.latency, failed: r.failed, asked: asked.join() };
+  };
+  // The engine writes them into every event: one question is enough.
+  assert.deepStrictEqual(await times(row(100, 60, 20, 40, 30), new Error('not needed')), { measured: 60, avg_ms: 20, previous_avg_ms: 30, p95_ms: 40, waf_ms: 3, failed: [], asked: 'events' });
+  // The nginx data plane never does.
+  assert.deepStrictEqual(await times(row(100, 0, null, 0, null), row(100, 60, 50, 40, 70)), { measured: 60, avg_ms: 50, previous_avg_ms: 70, p95_ms: 100, waf_ms: 3, failed: [], asked: 'events,latency' });
+  // It was replaced by the engine: the days before that are only in the old table.
+  const mixed = await times(row(100, 45, 20, 0, null), row(55, 15, 50, 40, 70));
+  assert.deepStrictEqual([mixed.measured, mixed.avg_ms, mixed.previous_avg_ms], [45, 20, 70]);
+  // A database without the old table shows what the events say.
+  assert.deepStrictEqual((await times(row(100, 45, 20, 0, null), new Error('UNKNOWN_TABLE'))).avg_ms, 20);
+  assert.deepStrictEqual((await times(row(100, 0, null, 0, null), new Error('UNKNOWN_TABLE'))).failed, ['latency']);
+});
+
 test('the window starts at a full bucket and covers now', () => {
   for (const r of Object.keys(RANGES)) {
     const w = windowOf(r, NOW); const step = w.bucket * 1000;
     assert.strictEqual(w.from % step, 0); assert.strictEqual(w.to - w.from, w.from - w.before);
     assert.ok(w.to - w.from <= RANGES[r].minutes * 60000 && w.to - w.from > RANGES[r].minutes * 60000 - step);
   }
+});
+
+// CRS 950100, written down for every visit while the application of a site is down.
+test('an error page of the application is no attack', async () => {
+  const asked = []; const query = async (sql) => { asked.push(sql); return /SELECT request_id/.test(sql) || /request_id,/.test(sql) ? [{ request_id: 'a', ts: String(NOW), host: 'h', client_ip: '192.0.2.1', action: 'detected', threat: 'disclosure', rule_id: '950100', status_code: 502, path: '/', user_agent: '' }] : []; };
+  const s = createStats({ query, now: () => NOW, log() {} }); await s.stats('1h', []);
+  const counted = asked.filter((sql) => /AS detected/.test(sql)); assert.ok(counted.length >= 4);
+  for (const sql of counted) assert.match(sql, /\(action = 'detected' AND NOT rule_id = '950100'\)\) AS detected/);
+  asked.length = 0; const [e] = await s.events({ range: '1h', hosts: [], action: 'attacks', q: '', limit: 5 }); assert.match(asked[0], /action = 'blocked' OR \(action = 'detected' AND NOT rule_id = '950100'\)/); assert.strictEqual(e.threat, 'app_error');
 });
 
 test('many viewers share one answer, and at most four questions run at once', async () => {

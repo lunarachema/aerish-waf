@@ -2,9 +2,10 @@
 import { fmtNum, h, notice, sides, t, toast, toggle, tx, titled } from '../ui.js';
 import { choices, field, filePick, input, setting } from '../forms.js';
 import { METHODS, methodBoxes, readMethods } from './access.js';
+import { apiPartRisks, graphqlCard, jwtCard } from './graphql-jwt.js';
 
 // Methods beyond the ordinary ones, used by file shares and calendars (WebDAV).
-const EXTRA = ['PROPFIND', 'PROPPATCH', 'REPORT', 'SEARCH', 'MKCOL', 'COPY', 'MOVE', 'LOCK', 'UNLOCK'];
+const EXTRA = ['PROPFIND', 'PROPPATCH', 'REPORT', 'SEARCH', 'MKCOL', 'MKCALENDAR', 'COPY', 'MOVE', 'LOCK', 'UNLOCK'];
 const card = (title, text, ...body) => h('section.card', h('div.card-head', titled('h2', title, text)), h('div.card-body', body));
 
 export default {
@@ -19,17 +20,18 @@ export default {
     if (x.require_auth && x.require_auth.enabled && !(y.require_auth && y.require_auth.enabled)) out.push(t('Requests without the header {name} are refused from now on, also ordinary pages and the sign-in page itself.', { name: x.require_auth.header || 'Authorization' }));
     if (x.json_only && !y.json_only) out.push(t('Ordinary forms and file uploads are refused from now on.'));
     if (x.allowed_methods && x.allowed_methods.length && !x.allowed_methods.includes('GET')) out.push(t('Pages can no longer be opened, because GET is not in the list.'));
-    return out;
+    return out.concat(apiPartRisks(a, b));
   },
-  render({ draft: d, changed, redraw, readonly }) {
+  render(ctx) {
+    const { draft: d, changed, redraw, readonly } = ctx;
     const x = d.api_security; const auth = x.require_auth = x.require_auth || { enabled: false, header: 'Authorization' };
     const oa = x.openapi = x.openapi || { enabled: false, rules: [], spec_name: '', check: 'off', only_listed: false };
     const known = !!oa.spec || (oa.rules || []).length > 0; // there is a description
     x.allowed_methods = x.allowed_methods || [];
     const methods = methodBoxes(x.allowed_methods, readonly); methods.addEventListener('change', () => { x.allowed_methods = readMethods(methods); changed(); });
-    const crs = methodBoxes(d.crs_allowed_methods, readonly, EXTRA);
+    const crs = methodBoxes(d.crs_allowed_methods.filter((m) => !METHODS.includes(m)), readonly, EXTRA);
     crs.addEventListener('change', () => {
-      const own = d.crs_allowed_methods.filter((m) => !EXTRA.includes(m)); const extra = readMethods(crs);
+      const own = d.crs_allowed_methods.filter((m) => METHODS.includes(m)); const extra = readMethods(crs);
       d.crs_allowed_methods = own.length && own.length < METHODS.length ? own.concat(extra) : extra.length ? METHODS.concat(extra) : []; changed();
     });
     const header = input({ value: auth.header || 'Authorization', class: 'mono', disabled: readonly, oninput: () => { auth.header = header.value.trim(); changed(); } });
@@ -54,7 +56,9 @@ export default {
       card(t('More API rules'), null,
         setting({ title: t('Only JSON'), help: t('Requests that send data must send JSON.'), control: toggle(x.json_only, t('Only JSON'), (v) => { x.json_only = v; changed(); }, readonly) }),
         setting({ title: t('Sign-in header required'), help: t('Refuses requests without this header before they reach your server. Your server still has to check whether it is valid.'), control: toggle(auth.enabled, t('Sign-in header required'), (v) => { auth.enabled = v; changed(); redraw(); }, readonly), body: auth.enabled ? field({ label: t('Name of the header'), name: 'api_security.require_auth.header', control: header }) : null }),
-        h('div.stack-s', { style: 'padding-top:16px;border-top:1px solid var(--line)', 'data-field': 'api_security.allowed_methods', role: 'group', 'aria-label': t('Allowed request methods') }, titled('b', t('Allowed request methods'), t('Tick none to allow all of them.')), methods))], [
+        h('div.stack-s', { style: 'padding-top:16px;border-top:1px solid var(--line)', 'data-field': 'api_security.allowed_methods', role: 'group', 'aria-label': t('Allowed request methods') }, titled('b', t('Allowed request methods'), t('Tick none to allow all of them.')), methods)),
+      graphqlCard(ctx)], [
+      jwtCard(ctx),
       card(t('Unusual request methods'), t('The attack rules refuse these. Tick the ones your application really uses, for example for shared folders or calendars.'), h('div', { 'data-field': 'crs_allowed_methods' }, crs))]));
   },
 };

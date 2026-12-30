@@ -9,6 +9,7 @@ package main
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -26,13 +27,15 @@ import (
 // ---- One site ----------------------------------------------------------------
 
 type siteHandler struct {
-	cfg        site // the settings this handler was built from; compared on reload
-	domain     string
-	waf        coraza.WAF       // per-site Coraza engine; nil in mode "off"
-	exceptions scopedExceptions // rules that are off for some requests (exceptions.go)
-	proxy      http.Handler     // health-checked balanced reverse proxy (upstream)
-	policy     *compiledPolicy  // pre-WAF layers (access/bot/rate/custom)
-	origin     string           // first upstream addr, for event logging
+	cfg         site            // the settings this handler was built from; compared on reload
+	raw         json.RawMessage // the same as they were written (lastgood.go)
+	domain      string
+	rules       atomic.Pointer[liveRules] // the attack inspection, see waf() in vpatch.go; nil in mode "off"
+	exceptions  compiledExceptions        // rules that are off (exceptions.go)
+	proxy       http.Handler              // health-checked balanced reverse proxy (upstream)
+	maintenance *maintenance              // nil = the site is open (maintenance.go)
+	policy      *compiledPolicy           // pre-WAF layers (access/bot/rate/custom)
+	origin      string                    // first upstream addr, for event logging
 
 	geo      geoBlockCfg // countries (geoip.go)
 	vpn      vpnBlockCfg // VPN, proxy and Tor (addresslists.go)
@@ -42,7 +45,10 @@ type siteHandler struct {
 	rateRules *compiledRateRules // for single pages (raterules.go); nil when off
 
 	uploads    *uploadRules       // content of uploaded files (uploadcheck.go); nil when off
+	sockets    *socketRules       // messages in WebSockets (websocket.go); nil when off
 	dlp        *dlpRules          // personal data in answers (dlp.go); nil when off
+	compress   *compression       // gzip for answers (compress.go); nil when off
+	cache      *siteCache         // answers for everybody (cache.go); nil when off
 	secHeaders securityHeadersCfg // baseline + per-site response headers (secheaders.go)
 
 	pathRules         *compiledPathRules // per-path block / allow_only_ips (pathrules.go)
@@ -56,9 +62,7 @@ type siteHandler struct {
 	challenge         bool               // browser check enabled
 	dynamicProtection bool               // inject /__aerish/cdp.js into HTML responses
 
-	wafKey    [sha256.Size]byte // hash of the directives waf was compiled from
-	rebuildAt time.Time         // when a rule exception expires; zero = never
-	refs      atomic.Int64      // 1 for the routing table plus 1 per open request
+	refs atomic.Int64 // 1 for the routing table plus 1 per open request
 }
 
 // acquire registers a request. False means the handler was replaced and already closed:
@@ -88,6 +92,8 @@ type router struct {
 	byHost     map[string]*siteHandler // exact names: domains and aliases
 	byWildcard map[string]*siteHandler // "a.test" -> the site with the alias "*.a.test"
 	catchAll   *siteHandler            // for every other name; only from the ingress controller
+	missing    map[string]missingSite  // configured names, also "*.a.test" and "*", that no site can answer for
+	owned      map[string]bool         // every configured domain, and whether it is from the ingress controller
 	handlers   []*siteHandler          // every served site once, in file order
 	sites      []site                  // their settings, as really in use
 
@@ -97,28 +103,54 @@ type router struct {
 	configured int // sites in the file, served or not
 	problems   []siteError
 
+	// warnings are worked out when somebody asks; nil before the first load (validate.go).
+	warnings func() ([]verdictWarning, int)
+
 	count    int // served sites
+	unserved int // configured sites that visitors cannot open
 	wafCount int // different compiled WAFs
 	offCount int // sites without attack inspection
 }
 
+// missingSite is a site whose settings do not work, for one of its names.
+type missingSite struct {
+	domain string
+	deep   bool // wildcard_deep
+}
+
 // siteFor returns the site that answers for host (as hostOnly returns it), or nil.
 func (rt *router) siteFor(host string) *siteHandler {
+	sh, _ := rt.lookup(host)
+	return sh
+}
+
+// lookup returns the site for host. Without one it returns the domain of the site that
+// should answer and cannot; empty = nobody configured this name. Such a name never falls to
+// a wider site: that is another application.
+func (rt *router) lookup(host string) (sh *siteHandler, missing string) {
 	if rt == nil {
-		return nil
+		return nil, ""
 	}
 	if sh := rt.byHost[host]; sh != nil {
-		return sh
+		return sh, ""
+	}
+	if m, ok := rt.missing[host]; ok {
+		return nil, m.domain
 	}
 	// The closest wildcard counts. One label below it is always covered, more only when the
 	// site says so.
 	for depth, rest := 1, host; ; depth++ {
 		_, parent, ok := strings.Cut(rest, ".")
 		if !ok {
-			return rt.catchAll
+			return rt.catchAll, rt.missing[anyHost].domain
 		}
 		if sh := rt.byWildcard[parent]; sh != nil && (depth == 1 || sh.cfg.WildcardDeep) {
-			return sh
+			return sh, ""
+		}
+		if len(rt.missing) > 0 {
+			if m, ok := rt.missing["*."+parent]; ok && (depth == 1 || m.deep) {
+				return nil, m.domain
+			}
 		}
 		rest = parent
 	}
@@ -156,20 +188,6 @@ func (rt *router) releaseUnless(keep *router) {
 	}
 }
 
-// rebuildDue reports whether time alone changed what a site should do.
-func (rt *router) rebuildDue(now time.Time) bool {
-	for _, sh := range rt.handlers {
-		if sh.expired(now) {
-			return true
-		}
-	}
-	return false
-}
-
-func (sh *siteHandler) expired(now time.Time) bool {
-	return !sh.rebuildAt.IsZero() && !now.Before(sh.rebuildAt)
-}
-
 // ---- Building -----------------------------------------------------------------
 
 type routerBuilder struct {
@@ -178,12 +196,15 @@ type routerBuilder struct {
 	rates          sharedRateStore // nil = counters per process
 	globalBody     int64
 	wafs           *wafCache
+	lastGood       *lastGood // nil = nothing is kept
+	answers        *answerCache
 }
 
 func newRouterBuilder(defaultPolicy, engineOverride string, rates sharedRateStore) *routerBuilder {
 	return &routerBuilder{
 		defaultPolicy: defaultPolicy, engineOverride: engineOverride, rates: rates,
 		globalBody: globalBodyLimit(), wafs: &wafCache{builds: map[[sha256.Size]byte]*wafBuild{}},
+		answers: newAnswerCache(responseCacheBytes()),
 	}
 }
 
@@ -236,13 +257,12 @@ func (b *routerBuilder) build(prev *router, entries []siteEntry) *router {
 	})
 
 	rt := &router{
-		byHost: map[string]*siteHandler{}, byWildcard: map[string]*siteHandler{},
+		byHost: map[string]*siteHandler{}, byWildcard: map[string]*siteHandler{}, missing: map[string]missingSite{}, owned: make(map[string]bool, len(entries)),
 		configured: len(entries), problems: []siteError{},
 	}
-	owned := make(map[string]bool, len(entries))
 	for i, entry := range entries {
-		if !entry.taken {
-			owned[entry.domain()] = true
+		if _, before := rt.owned[entry.domain()]; !entry.taken && !before {
+			rt.owned[entry.domain()] = entry.ingress
 		}
 		err, serving := errs[i], "none"
 		if nameErrs[i] != nil {
@@ -250,36 +270,63 @@ func (b *routerBuilder) build(prev *router, entries []siteEntry) *router {
 		} else if handlers[i] != nil {
 			serving = "last_good"
 			rt.add(handlers[i])
+		} else {
+			rt.unserved++
+			rt.missing[entry.domain()] = missingSite{entry.domain(), entry.site.WildcardDeep}
 		}
 		if err != nil {
 			rt.problems = append(rt.problems, siteError{Domain: entry.domain(), Error: err.Error(), Serving: serving, Ingress: entry.ingress})
 		}
 	}
 	for _, sh := range rt.handlers {
-		rt.addAliases(sh, owned)
+		rt.addAliases(sh)
+	}
+	for i, entry := range entries {
+		if nameErrs[i] == nil && handlers[i] == nil {
+			rt.missAliases(entry.site)
+		}
 	}
 	return rt
+}
+
+// missAliases notes the further names of a site that cannot be served, as far as no other
+// site has them.
+func (rt *router) missAliases(s site) {
+	for _, raw := range s.Aliases {
+		name := hostOnly(raw)
+		parent, wildcard := strings.CutPrefix(name, "*.")
+		if aliasError(raw) != nil || rt.byHost[name] != nil || wildcard && rt.byWildcard[parent] != nil {
+			continue
+		}
+		if _, known := rt.missing[name]; !known {
+			rt.missing[name] = missingSite{hostOnly(s.Domain), s.WildcardDeep}
+		}
+	}
 }
 
 // next returns the handler to use for entry from now on. old is the current one, or nil.
 // An error with a handler means: the new settings do not work, the old ones stay.
 func (b *routerBuilder) next(old *siteHandler, entry siteEntry) (*siteHandler, error) {
-	now := time.Now()
 	err := entry.err
 	if err == nil {
-		if old != nil && !old.expired(now) && reflect.DeepEqual(old.cfg, entry.site) {
+		if old != nil && reflect.DeepEqual(old.cfg, entry.site) {
 			return old, nil
 		}
 		var sh *siteHandler
 		if sh, err = b.compile(entry.site); err == nil {
+			sh.raw = entry.raw
 			sh.keepCounters(old)
+			sh.keepAnswers(old)
 			return sh, nil
 		}
 	}
-	// An expired exception must not live on just because the new settings are broken.
-	if old != nil && old.expired(now) {
-		if sh, oldErr := b.compile(old.cfg); oldErr == nil {
-			return sh, err
+	if old == nil {
+		// This process never served the site, but an earlier one may have.
+		if s, raw, ok := b.lastGood.site(entry); ok {
+			if sh, oldErr := b.compile(s); oldErr == nil {
+				sh.raw = raw
+				return sh, err
+			}
 		}
 	}
 	return old, err
@@ -297,33 +344,31 @@ func (b *routerBuilder) compile(s site) (sh *siteHandler, err error) {
 	if err != nil {
 		return nil, err
 	}
-	rebuildAt := nextExceptionExpiry(s) // first: an exception may end while the rules are compiled
-	var waf coraza.WAF                  // nil = no attack inspection; every other layer still applies
-	var wafKey [sha256.Size]byte
+	var rules *liveRules // nil = no attack inspection; every other layer still applies
 	if !strings.EqualFold(resolvedSiteEngine(s, b.engineOverride), "Off") {
 		directives := siteWAFDirectives(s, b.defaultPolicy, b.engineOverride)
-		wafKey = sha256.Sum256([]byte(directives))
-		if waf, err = b.wafs.get(wafKey, directives); err != nil {
+		rules = &liveRules{key: sha256.Sum256([]byte(directives))}
+		if rules.waf, err = b.wafs.get(rules.key, directives); err != nil {
 			return nil, fmt.Errorf("WAF compile failed: %w", err)
 		}
 	}
 	sh = &siteHandler{
-		cfg:        s,
-		domain:     hostOnly(s.Domain),
-		waf:        waf,
-		wafKey:     wafKey,
-		exceptions: compileExceptions(s, ignoreReport),
-		proxy:      proxy,
-		policy:     compilePolicy(s),
-		origin:     firstOrigin(s),
-		geo:        s.GeoBlock,
-		vpn:        s.VpnBlock,
-		vpnExtra:   buildCIDRSet(s.VpnBlock.ExtraCIDRs),
-		rateLimit:  newLimiter(s, b.rates, ignoreReport),
-		rateRules:  compileRateRules(s, b.rates, ignoreReport),
-		dlp:        compileDLP(s.Dlp, resolvedSiteEngine(s, b.engineOverride), ignoreReport),
-		uploads:    compileUploadCheck(s.UploadCheck, resolvedSiteEngine(s, b.engineOverride), ignoreReport),
-		secHeaders: s.SecurityHeaders,
+		cfg:         s,
+		domain:      hostOnly(s.Domain),
+		exceptions:  compileExceptions(s, ignoreReport),
+		proxy:       proxy,
+		policy:      compilePolicy(s),
+		maintenance: compileMaintenance(s.Maintenance, ignoreReport),
+		origin:      firstOrigin(s),
+		geo:         s.GeoBlock,
+		vpn:         s.VpnBlock,
+		vpnExtra:    buildCIDRSet(s.VpnBlock.ExtraCIDRs),
+		rateLimit:   newLimiter(s, b.rates, ignoreReport),
+		rateRules:   compileRateRules(s, b.rates, ignoreReport),
+		dlp:         compileDLP(s.Dlp, resolvedSiteEngine(s, b.engineOverride), ignoreReport),
+		uploads:     compileUploadCheck(s.UploadCheck, resolvedSiteEngine(s, b.engineOverride), ignoreReport),
+		sockets:     compileWebSocket(s.WebSocket, resolvedSiteEngine(s, b.engineOverride), ignoreReport),
+		secHeaders:  s.SecurityHeaders,
 
 		pathRules:         compilePathRules(s.PathRules),
 		bypass:            compileBypass(s.BypassRules),
@@ -335,9 +380,13 @@ func (b *routerBuilder) compile(s site) (sh *siteHandler, err error) {
 		redirect:          s.Redirect,
 		challenge:         s.Challenge.Enabled,
 		dynamicProtection: s.Dynamic.Enabled,
-
-		rebuildAt: rebuildAt,
 	}
+	if sh.compress = compileCompression(s.Compression); sh.compress != nil && sh.dlp != nil {
+		sh.dlp.leavesPacking = true
+	}
+	sh.cache = compileCache(s, b.answers, ignoreReport)
+	sh.cache.attach(proxy)
+	sh.rules.Store(rules)
 	sh.refs.Store(1)
 	return sh, nil
 }
@@ -353,28 +402,29 @@ func (rt *router) add(sh *siteHandler) {
 	rt.handlers = append(rt.handlers, sh)
 	rt.sites = append(rt.sites, sh.cfg)
 	rt.count++
-	if sh.waf == nil {
+	if sh.waf() == nil {
 		rt.offCount++
 		return
 	}
 	for _, other := range rt.handlers[:len(rt.handlers)-1] {
-		if other.waf == sh.waf {
+		if other.waf() == sh.waf() {
 			return
 		}
 	}
 	rt.wafCount++
 }
 
-// addAliases adds the further names of a site. owned holds every configured domain:
-// those beat aliases even while their own site cannot be served.
-func (rt *router) addAliases(sh *siteHandler, owned map[string]bool) {
+// addAliases adds the further names of a site. Configured domains beat aliases even while
+// their own site cannot be served.
+func (rt *router) addAliases(sh *siteHandler) {
 	for _, raw := range sh.cfg.Aliases {
 		names, name := rt.byHost, hostOnly(raw)
 		if parent, ok := strings.CutPrefix(name, "*."); ok {
 			names, name = rt.byWildcard, parent
 		}
 		err := aliasError(raw)
-		if err == nil && (names[name] != nil && names[name] != sh || owned[hostOnly(raw)] && hostOnly(raw) != sh.domain) {
+		_, owned := rt.owned[hostOnly(raw)]
+		if err == nil && (names[name] != nil && names[name] != sh || owned && hostOnly(raw) != sh.domain) {
 			err = fmt.Errorf("the alias %q already belongs to another site", raw)
 		}
 		if err != nil {
@@ -465,10 +515,10 @@ func (c *wafCache) adopt(handlers []*siteHandler) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, sh := range handlers {
-		if sh.waf != nil && c.builds[sh.wafKey] == nil {
-			done := &wafBuild{waf: sh.waf, used: c.build}
+		if rules := sh.rules.Load(); rules != nil && c.builds[rules.key] == nil {
+			done := &wafBuild{waf: rules.waf, used: c.build}
 			done.once.Do(func() {})
-			c.builds[sh.wafKey] = done
+			c.builds[rules.key] = done
 		}
 	}
 }

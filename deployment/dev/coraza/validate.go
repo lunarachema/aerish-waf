@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 )
 
@@ -52,7 +53,7 @@ func validateSites(content []byte, builder *routerBuilder, prev *router, wc warn
 	}
 	for _, entry := range entries {
 		if entry.err == nil {
-			for _, w := range siteWarnings(entry.site, wc) {
+			for _, w := range append(entryWarnings(entry), contextWarnings(entry.site, wc)...) {
 				v.Warnings = append(v.Warnings, verdictWarning{entry.domain(), w.Field, w.Message})
 			}
 		}
@@ -68,12 +69,48 @@ type warningContext struct {
 	ingress   *ingressSites
 }
 
-// siteWarnings lists settings that are accepted but would silently not do what they say.
-func siteWarnings(s site, wc warningContext) []gateWarning {
-	out := gateWarnings(s)
+// entryWarnings lists settings that are accepted but silently do not do what they say, as far
+// as the file alone tells.
+func entryWarnings(entry siteEntry) []gateWarning {
+	var out []gateWarning
+	known := gateWarnings(entry.site)
+	unknownKeys(entry.raw, func(field, message string) {
+		// The parts of a condition are reported with what follows from them (customrules.go).
+		if !slices.ContainsFunc(known, func(w gateWarning) bool { return w.Field == field }) {
+			out = append(out, gateWarning{field, message})
+		}
+	})
+	return append(out, known...)
+}
+
+// mostStatusWarnings is how many /status lists; the Console asks for it every few seconds.
+const mostStatusWarnings = 200
+
+// warningsOf returns the warnings about a loaded configuration and how many there are.
+func warningsOf(entries []siteEntry) (list []verdictWarning, total int) {
+	list = []verdictWarning{}
+	for _, entry := range entries {
+		if entry.err != nil || entry.taken {
+			continue
+		}
+		for _, w := range entryWarnings(entry) {
+			if total++; len(list) < mostStatusWarnings {
+				list = append(list, verdictWarning{entry.domain(), w.Field, w.Message})
+			}
+		}
+	}
+	return list, total
+}
+
+// contextWarnings are those that depend on the engine besides the site.
+func contextWarnings(s site, wc warningContext) []gateWarning {
+	var out []gateWarning
 	add := func(field, message string) { out = append(out, gateWarning{field, message}) }
 	if s.GeoBlock.active() && !wc.geoLoaded {
 		add("geo_block", "The country rule does nothing: the engine has no country data.")
+	}
+	if rule := slices.IndexFunc(s.CustomRules, customRule.usesCountry); rule >= 0 && !wc.geoLoaded {
+		add(fmt.Sprintf("custom_rules[%d]", rule), "Rules about the country do nothing: the engine has no country data.")
 	}
 	if wc.ingress.owns(hostOnly(s.Domain)) {
 		add("domain", "A Kubernetes Ingress has the same name. This site is used and the Ingress is not.")

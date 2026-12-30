@@ -9,6 +9,8 @@ package main
 //   - openapi: only the pages and methods of the owner's OpenAPI file exist. The Console
 //     turns the file into expressions for the path. "check" also compares parameters and
 //     JSON bodies with the file, and can watch before it refuses (apicontract.go).
+//   - graphql: how much one GraphQL request may ask for (graphql.go).
+//   - jwt: only with a valid token (jwt.go).
 //
 // A browser asks before a request to another site ("preflight", OPTIONS without login
 // data). It passes when the request it announces would be allowed.
@@ -29,6 +31,8 @@ type apiSecurityCfg struct {
 	AllowedMethods []string      `json:"allowed_methods"`
 	JSONOnly       bool          `json:"json_only"`
 	OpenAPI        apiOpenAPICfg `json:"openapi"`
+	GraphQL        graphqlCfg    `json:"graphql"`
+	JWT            jwtCfg        `json:"jwt"`
 }
 
 type apiOpenAPICfg struct {
@@ -55,6 +59,8 @@ type apiRules struct {
 	jsonOnly   bool
 	pages      map[string][]pathPattern // by method; nil = every page
 	contracts  *apiContracts            // nil = parameters and bodies are not compared
+	graphql    *graphqlRules            // nil = GraphQL is not limited
+	jwt        *jwtRules                // nil = tokens are not checked
 }
 
 // compileAPISecurity returns nil when the site has no such rule.
@@ -81,7 +87,9 @@ func compileAPISecurity(cfg apiSecurityCfg, report reportFunc) *apiRules {
 		}
 	}
 	a.contracts = compileContracts(cfg.OpenAPI, report)
-	if a.authHeader == "" && a.methods == nil && !a.jsonOnly && a.pages == nil && a.contracts == nil {
+	a.graphql = compileGraphQL(cfg.GraphQL, report)
+	a.jwt = compileJWT(cfg.JWT, report)
+	if a.authHeader == "" && a.methods == nil && !a.jsonOnly && a.pages == nil && a.contracts == nil && a.graphql == nil && a.jwt == nil {
 		return nil
 	}
 	return a

@@ -75,7 +75,7 @@ async function loadList(background) {
 const later = debounce(() => loadList(), 350);
 const search = h('input', { type: 'search', placeholder: t('IP, page address or reference number'), 'aria-label': t('Search'), oninput: () => { f.q = search.value.trim(); later(); } });
 const listCard = card(t('Latest requests'), t('Everything that came in, also the requests that were let through.'), null,
-  h('div.toolbar', h('div.search', icon('search'), search), select([['', t('Every result')], ['attacks', t('Only attacks')], ...['blocked', 'detected', 'challenged', 'allowed'].map((a) => [a, ACTION[a]])], { 'aria-label': t('Result'), style: 'width:auto', onchange: (e) => { f.action = e.target.value; loadList(); } })), listBox);
+  h('div.toolbar', h('div.search', icon('search'), search), select([['', t('Every result')], ['attacks', t('Only attacks')], ...['blocked', 'detected', 'challenged', 'maintenance', 'allowed'].map((a) => [a, ACTION[a]])], { 'aria-label': t('Result'), style: 'width:auto', onchange: (e) => { f.action = e.target.value; loadList(); } })), listBox);
 
 // ---- Page ------------------------------------------------------------------------
 const pick = h('div'); const body = h('div.stack');

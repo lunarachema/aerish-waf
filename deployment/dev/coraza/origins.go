@@ -1,33 +1,27 @@
 package main
 
-// The origin servers of one site: who gets the next request, and who is known to be down.
+// The origin servers of one site and who gets the next request. When an origin counts as
+// down and how it comes back is in origin_health.go.
 //
-// An origin goes down only for faults that are its own: it cannot be connected to (at
-// once), or it fails several times in a row to answer. "Down" is a preference, never a
-// refusal: when no better origin is left, a request is still tried on one that is down.
-// So a site with a single origin never answers 502 from memory.
+// "Down" is a preference, never a refusal: when no better origin is left, a request is
+// still tried on one that is down. So a site with a single origin never answers 502 from
+// memory. There is one limit: while no origin even answers the attempt to connect, only
+// originTries visitors at a time wait for that. The others hear at once to come back later.
 
 import (
-	"context"
 	"fmt"
-	"log"
 	"net"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
-const (
-	originCheckInterval = 15 * time.Second // default of health_check.interval
-	originCheckTimeout  = 10 * time.Second
-	// originMaxFaults unanswered requests in a row take an origin out. More than one,
-	// because a visitor may have found a single URL that makes the application crash.
-	originMaxFaults = 3
-	// originMaxCheckFaults failed health checks in a row take an origin out.
-	originMaxCheckFaults = 2
-)
+// originTries is how many requests at a time may wait for origins that do not answer the
+// attempt to connect.
+const originTries = 8
 
 // originHealthCheck is a site's health_check. With a path the origin is asked with a GET
 // that must answer 2xx or 3xx. Without one, only origins that are down are checked, by
@@ -35,22 +29,19 @@ const (
 type originHealthCheck struct {
 	Path     string `json:"path"`
 	Interval int    `json:"interval"` // seconds
+	// EjectErrors takes an origin out for a while when it mostly answers 5xx and the others do
+	// not. Missing = true, for a route = as the site.
+	EjectErrors *bool `json:"eject_errors"`
 }
 
 type originServer struct {
 	scheme string // http | https | h2c (HTTP/2 without TLS) | h2 (HTTP/2 over TLS)
 	addr   string // host or host:port
 	weight int
-	backup bool // used only while every primary is down
+	backup bool   // used only while every primary is down
+	mark   string // stands for it in the cookie of a visitor (sticky.go); guarded by originPool.mu
 
-	// Guarded by originPool.mu.
-	turn        int // smooth weighted round robin: the highest turn goes next
-	faults      int // unanswered requests in a row
-	checkFaults int // failed health checks in a row
-	down        bool
-	since       time.Time // when down last changed
-	failedAt    time.Time
-	lastError   string
+	originState // guarded by originPool.mu
 }
 
 func (o *originServer) usesTLS() bool   { return o.scheme == "https" || o.scheme == "h2" }
@@ -81,16 +72,23 @@ type originPool struct {
 	origins   []*originServer
 	options   originOptions
 	transport *http.Transport // for http and https
+	patient   *http.Transport // for plain questions to https origins (upstream.go)
 	http2     *http.Transport // for h2c and h2
+
+	patientUsed atomic.Int32
 
 	responseTimeout time.Duration // 0 = wait for ever
 	checkPath       string
-	checkInterval   time.Duration
+	ejectErrors     bool
+	sticky          bool
+	markedWith      string // the secret behind the marks of the origins; guarded by mu
+	originTimes
 
 	mu        sync.Mutex
 	startOnce sync.Once
 	stopOnce  sync.Once
 	stop      chan struct{}
+	wake      chan struct{} // the next check is due earlier than planned
 }
 
 // newOriginPool builds the pool of a site. It starts nothing: checks begin with the first
@@ -102,17 +100,20 @@ func newOriginPool(s site) (*originPool, error) {
 		return nil, err
 	}
 	p := &originPool{
-		domain: domain, options: s.OriginOptions, transport: transport, http2: http2Only(transport),
+		domain: domain, options: s.OriginOptions, transport: transport, patient: patientOnly(transport), http2: http2Only(transport),
 		responseTimeout: s.OriginOptions.responseTimeout(),
 		checkPath:       strings.TrimSpace(s.HealthCheck.Path),
-		checkInterval:   originCheckInterval,
+		ejectErrors:     s.HealthCheck.EjectErrors == nil || *s.HealthCheck.EjectErrors,
+		sticky:          s.Sticky.on(),
+		originTimes:     defaultOriginTimes,
 		stop:            make(chan struct{}),
+		wake:            make(chan struct{}, 1),
 	}
 	if p.checkPath != "" && !strings.HasPrefix(p.checkPath, "/") {
 		p.checkPath = "/" + p.checkPath
 	}
 	if s.HealthCheck.Interval > 0 {
-		p.checkInterval = time.Duration(s.HealthCheck.Interval) * time.Second
+		p.interval = time.Duration(s.HealthCheck.Interval) * time.Second
 	}
 	primaries := 0
 	for _, entry := range s.Origins {
@@ -138,6 +139,8 @@ func newOriginPool(s site) (*originPool, error) {
 	}
 	return p, nil
 }
+
+const maxOriginWeight = 1 << 30 // so that sums of shares never overflow
 
 // newOriginServer reads one entry of origins[]; nil when it has no address.
 func newOriginServer(entry origin) (*originServer, error) {
@@ -167,7 +170,7 @@ func newOriginServer(entry origin) (*originServer, error) {
 	if u.Hostname() == "" {
 		return nil, fmt.Errorf("origin address %q has no host", addr)
 	}
-	return &originServer{scheme: scheme, addr: u.Host, weight: max(entry.Weight, 1), backup: entry.IsBackup, since: time.Now()}, nil
+	return &originServer{scheme: scheme, addr: u.Host, weight: min(max(entry.Weight, 1), maxOriginWeight), backup: entry.IsBackup, originState: originState{since: time.Now()}}, nil
 }
 
 func (p *originPool) transportFor(o *originServer) *http.Transport {
@@ -179,38 +182,64 @@ func (p *originPool) transportFor(o *originServer) *http.Transport {
 
 // ---- Choosing ----------------------------------------------------------------
 
+// visit is one request on its way through a pool.
+type visit struct {
+	visitor  net.IP
+	marks    []string        // from his cookie, when the pool is sticky
+	secret   string          // behind the marks
+	tried    []*originServer // in this order
+	received int             // origins that may have got the request
+	bound    bool            // the visitor's cookie chose the origin
+	waiting  bool            // the origin was down when it was chosen, and v counts in its trying
+	trial    bool            // this attempt decides whether the origin comes back
+}
+
 // pick returns the origin for the next attempt, leaving out those already tried for this
-// request; nil when all were tried. Order: primaries that are up, backups that are up,
-// then the one that has been failing for the longest time without a new attempt.
-func (p *originPool) pick(tried []*originServer) *originServer {
+// request; nil when there is none worth trying. Order: the one the visitor is bound to when
+// it is up, primaries that are up, backups that are up, then the least bad of those that are
+// down.
+func (p *originPool) pick(v *visit) *originServer {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if o := p.nextUp(false, tried); o != nil {
-		return o
+	now := time.Now()
+	if p.sticky {
+		p.mark(v.secret)
 	}
-	if o := p.nextUp(true, tried); o != nil {
-		return o
+	o := p.boundTo(v)
+	v.bound = o != nil
+	if o == nil {
+		o = p.nextUp(false, v.tried, now)
 	}
-	var last *originServer
-	for _, o := range p.origins {
-		if !originListed(tried, o) && (last == nil || o.failedAt.Before(last.failedAt)) {
-			last = o
+	if o == nil {
+		o = p.nextUp(true, v.tried, now)
+	}
+	if o == nil {
+		o = p.leastBad(v.tried)
+	}
+	v.waiting, v.trial = false, false
+	if o != nil && o.down {
+		v.waiting, v.trial = true, o.trialDue(now)
+		if v.trial {
+			o.trialAt = now.Add(p.trialTime()) // the next one, if this one tells nothing
 		}
+		o.trying++
 	}
-	return last
+	return o
 }
 
 // nextUp is one step of smooth weighted round robin (as in nginx) over the origins of one
-// tier that are up: shares follow the weights and are spread evenly over time.
-func (p *originPool) nextUp(backup bool, tried []*originServer) *originServer {
+// tier that are up: shares follow the weights and are spread evenly over time. An origin
+// whose trial is due counts as up for one request at a time.
+func (p *originPool) nextUp(backup bool, tried []*originServer, now time.Time) *originServer {
 	var best *originServer
 	total := 0
 	for _, o := range p.origins {
-		if o.backup != backup || o.down || originListed(tried, o) {
+		if o.backup != backup || o.down && !o.trialDue(now) || originListed(tried, o) {
 			continue
 		}
-		total += o.weight
-		o.turn += o.weight
+		share := o.weight * p.warmth(o, now)
+		total += share
+		o.turn += share
 		if best == nil || o.turn > best.turn {
 			best = o
 		}
@@ -219,6 +248,27 @@ func (p *originPool) nextUp(backup bool, tried []*originServer) *originServer {
 		best.turn -= total
 	}
 	return best
+}
+
+// leastBad chooses among origins that are down: first who answers at least something, last
+// who does not even answer the attempt to connect, and among equals the one that has been
+// failing for the longest time without a new attempt.
+func (p *originPool) leastBad(tried []*originServer) *originServer {
+	var last *originServer
+	trying := 0
+	for _, o := range p.origins {
+		if o.away {
+			trying += o.trying
+		}
+		if !originListed(tried, o) && (last == nil || o.badness() < last.badness() || o.badness() == last.badness() && o.failedAt.Before(last.failedAt)) {
+			last = o
+		}
+	}
+	// Such an attempt takes the whole connect_timeout. One is enough for a request.
+	if last != nil && last.away && (len(tried) > 0 || trying >= originTries) {
+		return nil
+	}
+	return last
 }
 
 func originListed(list []*originServer, o *originServer) bool {
@@ -230,165 +280,12 @@ func originListed(list []*originServer, o *originServer) bool {
 	return false
 }
 
-// ---- Health ------------------------------------------------------------------
-
-// answered notes that o answered a visitor, with whatever status. When the owner set a
-// health check path, only that check may bring an origin back.
-func (p *originPool) answered(o *originServer) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	o.faults = 0
-	if o.down && p.checkPath == "" {
-		p.setDown(o, false)
-	}
-}
-
-// failed notes a fault of o. unreachable means that no connection was possible.
-func (p *originPool) failed(o *originServer, unreachable bool, err error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	o.faults++
-	o.failedAt = time.Now()
-	o.lastError = originErrorText(err)
-	switch {
-	case o.down:
-	case unreachable || o.faults >= originMaxFaults:
-		p.setDown(o, true)
-	case o.faults == 1:
-		log.Printf("[aerish-coraza] origin %s of %s did not answer a request: %s", o.addr, p.domain, o.lastError)
-	}
-}
-
-// checked notes the result of a background check.
-func (p *originPool) checked(o *originServer, err error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if err == nil {
-		o.faults, o.checkFaults = 0, 0
-		if o.down {
-			p.setDown(o, false)
-		}
-		return
-	}
-	o.checkFaults++
-	o.lastError = originErrorText(err)
-	if !o.down && o.checkFaults >= originMaxCheckFaults {
-		o.failedAt = time.Now()
-		p.setDown(o, true)
-	}
-}
-
-// setDown changes the state of o and logs it. Needs mu.
-func (p *originPool) setDown(o *originServer, down bool) {
-	before := time.Since(o.since)
-	o.down, o.since, o.turn = down, time.Now(), 0
-	if down {
-		log.Printf("[aerish-coraza] origin %s of %s is down: %s", o.addr, p.domain, o.lastError)
-		return
-	}
-	o.lastError = ""
-	log.Printf("[aerish-coraza] origin %s of %s is up again after %s", o.addr, p.domain, before.Round(time.Second))
-}
-
-// originErrorText keeps an error short: some of them quote what the origin sent.
-func originErrorText(err error) string {
-	s := strings.Map(func(r rune) rune {
-		if r < 0x20 || r == 0x7f {
-			return ' '
-		}
-		return r
-	}, err.Error())
-	if len(s) > 200 {
-		s = strings.ToValidUTF8(s[:200], "")
-	}
-	return s
-}
-
 func (p *originPool) start() { p.startOnce.Do(func() { go p.watch() }) }
-
-// watch checks origins in the background until the pool is closed.
-func (p *originPool) watch() {
-	tick := time.NewTicker(p.checkInterval)
-	defer tick.Stop()
-	for {
-		p.checkAll()
-		select {
-		case <-p.stop:
-			return
-		case <-tick.C:
-		}
-	}
-}
-
-func (p *originPool) checkAll() {
-	var wg sync.WaitGroup
-	for _, o := range p.origins {
-		if p.checkPath == "" && !p.isDown(o) {
-			continue
-		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			p.checked(o, p.check(o))
-		}()
-	}
-	wg.Wait()
-}
-
-func (p *originPool) isDown(o *originServer) bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return o.down
-}
-
-func (p *originPool) check(o *originServer) error {
-	ctx, cancel := context.WithTimeout(context.Background(), min(originCheckTimeout, p.checkInterval))
-	defer cancel()
-	if p.checkPath == "" {
-		c, err := (&net.Dialer{}).DialContext(ctx, "tcp", o.dialAddr())
-		if err != nil {
-			return err
-		}
-		return c.Close()
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, o.urlScheme()+"://"+o.addr+p.checkPath, nil)
-	if err != nil {
-		return err
-	}
-	req.Host = p.hostHeader(o, p.domain)
-	req.Header.Set("User-Agent", "Aerish-WAF-Health-Check")
-	res, err := p.transportFor(o).RoundTrip(req)
-	if err != nil {
-		return err
-	}
-	_ = res.Body.Close()
-	if res.StatusCode < 200 || res.StatusCode > 399 {
-		return fmt.Errorf("health check %s answered %d", p.checkPath, res.StatusCode)
-	}
-	return nil
-}
-
-func (p *originPool) health() []originHealth {
-	p.start()
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	out := make([]originHealth, 0, len(p.origins))
-	for _, o := range p.origins {
-		h := originHealth{
-			Domain: p.domain, Origin: o.scheme + "://" + o.addr, Healthy: !o.down, Backup: o.backup,
-			Since: o.since.UTC().Format(time.RFC3339),
-		}
-		if o.down {
-			h.LastError = o.lastError
-		}
-		out = append(out, h)
-	}
-	return out
-}
 
 // close ends the checks and drops idle connections. Requests still running finish.
 func (p *originPool) close() {
 	p.stopOnce.Do(func() { close(p.stop) })
 	p.transport.CloseIdleConnections()
+	p.patient.CloseIdleConnections()
 	p.http2.CloseIdleConnections()
 }

@@ -3,16 +3,18 @@ name: Uji HA
 on:
   push: { branches: [uji-ha] }
   workflow_dispatch:
+  workflow_call:   # mingguan.yml
 permissions:
   contents: read
-concurrency: { group: "${{ github.workflow }}-${{ github.ref }}", cancel-in-progress: true }
+concurrency: { group: "uji-ha-${{ github.ref }}", cancel-in-progress: true }
 jobs:
   kubernetes:
     name: Kubernetes, 4 nodes, load balancer
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
+        with: { persist-credentials: false }
       - run: kind version; kubectl version --client; helm version --short
       - run: node deployment/kubernetes/test/ha.js
 
@@ -21,7 +23,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
+        with: { persist-credentials: false }
       - run: go mod download   # the CRDs of the Gateway API come from here
         working-directory: deployment/kubernetes/controller
       - run: node deployment/kubernetes/test/e2e.js

@@ -15,7 +15,6 @@ const DAY = 24 * 60 * 60 * 1000;
 const DEFAULT_DAYS = 90;
 const MAX_PER_REQUEST = 50;
 const MAX_PER_SITE = 500;
-const METHODS = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']);
 
 // What makes two entries the same exception.
 function keyOf(e) {
@@ -66,7 +65,7 @@ function fromRequest(body, user, now = Date.now()) {
   const path = checkPath(body.path);
   if (body.path_match !== undefined && !['exact', 'prefix'].includes(body.path_match)) throw fail(400, 'Choose whether the path must match exactly or only begin this way.', null, { field: 'path_match' });
   const method = text(body.method).toUpperCase();
-  if (method && !METHODS.has(method)) throw fail(400, 'This is not an HTTP method.', null, { field: 'method' });
+  if (method && !/^[A-Z]{1,20}$/.test(method)) throw fail(400, 'This is not an HTTP method.', null, { field: 'method' });
   const source = text(body.source_ip) && normalizeIpOrCidr(text(body.source_ip));
   if (text(body.source_ip) && !source) throw fail(400, 'This is not an IP address or range.', null, { field: 'source_ip' });
   const reason = text(body.reason).replace(/\s+/g, ' ');

@@ -7,16 +7,12 @@
 //	0.2  A separate PLAIN-HTTP health listener on :18081 (HEALTH_PORT) serving
 //	     /healthz. It is plain on purpose: docker-compose's healthcheck and
 //	     HAProxy's `check` probe it DIRECTLY, without speaking the PROXY protocol
-//	     that fronts the public :8080/:8443 sockets. Mirrors the nginx path's
-//	     dedicated `listen 18081; location = /healthz` block (aerish-default.conf),
-//	     whose comment spells out exactly this reason.
+//	     that fronts the public :8080/:8443 sockets.
 //
 //	0.3  An ACME HTTP-01 handler for GET/HEAD /.well-known/acme-challenge/<token>,
 //	     served from a webroot (ACME_WEBROOT, default /etc/aerish/acme). Let's
 //	     Encrypt renewal depends on this responding in the clear, so it MUST bypass
-//	     every WAF/geo/vpn/bot/threat gate. It mirrors the nginx `location ^~
-//	     /.well-known/acme-challenge/ { root /etc/aerish/acme; try_files $uri =404; }`
-//	     block that appears on BOTH the :8080 and :8443 catch-all servers.
+//	     every WAF/geo/vpn/bot/threat gate, on both ports.
 //
 // Why a handler rather than a whole listener for 0.3: the challenge must be
 // reachable on the SAME public :8080/:8443 sockets a client's HTTP-01 validation
@@ -37,8 +33,7 @@ import (
 
 // acmeChallengePrefix is the fixed URL prefix Let's Encrypt HTTP-01 probes. It is
 // also the leaf directory under the webroot where certbot/lego drop the token file,
-// so the on-disk layout is <webroot>/.well-known/acme-challenge/<token> - identical
-// to the nginx `root /etc/aerish/acme; try_files $uri` mapping.
+// so the on-disk layout is <webroot>/.well-known/acme-challenge/<token>.
 const acmeChallengePrefix = "/.well-known/acme-challenge/"
 
 // newACMEChallengeHandler returns an http.Handler that serves ACME HTTP-01 tokens
@@ -48,7 +43,7 @@ const acmeChallengePrefix = "/.well-known/acme-challenge/"
 // add directory listings, redirect trailing slashes, honour If-Modified-Since, and
 // resolve "index.html" - none of which an ACME validator wants, and some of which
 // (listings) leak. We instead read exactly one file, guard the token against path
-// traversal, and reply text/plain or 404 - matching nginx's `try_files $uri =404`.
+// traversal, and reply text/plain or 404.
 //
 // webroot defaults to /etc/aerish/acme (env ACME_WEBROOT) when empty. The handler
 // re-reads the file per request: challenge files are tiny, short-lived, and written
@@ -106,9 +101,8 @@ func newACMEChallengeHandler(webroot string) http.Handler {
 		}
 		defer f.Close()
 
-		// text/plain is what the ACME spec expects for the key authorization, and
-		// matches nginx's `default_type "text/plain"`. Setting it explicitly stops
-		// net/http from sniffing the (short, tokenish) body into some other type.
+		// text/plain is what the ACME spec expects for the key authorization.
+		// Setting it explicitly stops net/http from sniffing the (short, tokenish) body into some other type.
 		w.Header().Set("Content-Type", "text/plain")
 		w.Header().Set("Content-Length", strconv.FormatInt(info.Size(), 10))
 		w.Header().Set("X-Aerish-WAF", "acme-challenge")

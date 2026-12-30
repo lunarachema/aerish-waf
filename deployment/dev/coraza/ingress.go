@@ -144,8 +144,8 @@ func (g *ingressSites) owns(name string) bool {
 
 // names reports whether a site was set up for host, other than the one for every name.
 func (rt *router) names(host string) bool {
-	sh := rt.siteFor(host)
-	return sh != nil && sh.domain != anyHost
+	sh, missing := rt.lookup(host)
+	return sh != nil && sh.domain != anyHost || missing != "" && missing != anyHost
 }
 
 // ---- Certificate validation (ACME HTTP-01) ------------------------------------------
@@ -222,6 +222,7 @@ func (e *engine) serveACMERoute(w http.ResponseWriter, r *http.Request) bool {
 	if q.ip, q.secure = e.trusted.visitor(r); q.ip != nil {
 		q.ipStr = q.ip.String()
 	}
+	takeStickyCookie(r.Header)
 	cr := rp.find(r)
 	if cr == nil || cr.split == nil || !strings.HasPrefix(cr.path.literal, acmeChallengePrefix) {
 		return false

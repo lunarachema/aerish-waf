@@ -1,11 +1,10 @@
 // Blocked IPs: your own list, the attackers the WAF banned by itself, and public lists.
 import { $, api, ApiError, busy, can, confirmDialog, empty, failed, fill, fmtDateTime, fmtNum, h, icon, notice, openDialog, t, table, timeEl, toast, toggle, tServer, card } from './ui.js';
-import { chips, field, input, ipProblem, isIp, number, select, setting, showErrors } from './forms.js';
+import { chips, endIn, field, input, ipProblem, isIp, number, select, setting, showErrors } from './forms.js';
 
 const root = $('#blocklist'); const edit = can('operator'); const admin = can('admin');
 let q = '';
 const fail = (e) => toast(e.message, { danger: true });
-const inDays = (n) => (n ? new Date(Date.now() + n * 864e5).toISOString() : undefined);
 
 // Some ranges are dangerous (your own address, half the internet): the server asks back.
 async function add(body) {
@@ -22,16 +21,16 @@ function addDialog(domains) {
   const go = h('button.btn.btn-danger', { type: 'button', onclick: () => busy(go, async () => {
     const ips = list.values(); if (!ips.length) { $('input', list).focus(); return; }
     let n = 0;
-    try { for (const ip of ips) if (await add({ ip, scope: scope.value, note: note.value.trim() || undefined, expires_at: inDays(until.value) })) n += 1; dlg.close(); if (n) toast(t('{n} addresses blocked.', { n })); await load(); } catch (e) { showErrors(dlg.el, e); if (n) load(); }
+    try { for (const ip of ips) if (await add({ ip, scope: scope.value, note: note.value.trim() || undefined, expires_at: endIn(until.value) })) n += 1; dlg.close(); if (n) toast(t('{n} addresses blocked.', { n })); await load(); } catch (e) { showErrors(dlg.el, e); if (n) load(); }
   }) }, t('Block'));
   const dlg = openDialog({ title: t('Block addresses'), body: h('div.form', list, h('div.fields', field({ label: t('For'), control: scope }), field({ label: t('How long?'), control: until })), field({ label: t('Reason'), control: note, optional: true })), actions: [h('button.btn', { type: 'button', onclick: () => dlg.close() }, t('Cancel')), go] });
   $('input', list).focus();
 }
 async function remove(x) {
   if (!await confirmDialog({ title: t('Let {ip} in again?', { ip: x.ip }), text: x.scope === 'global' ? t('The address can reach your sites again at once. Attacks from it are still stopped.') : t('The address can reach {domain} again at once. Attacks from it are still stopped.', { domain: x.scope }), confirm: t('Let in') })) return;
-  try { if (x.ban) await api('/api/threat/bans/' + encodeURIComponent(x.ip), { method: 'DELETE' }); else await api('/api/blocklist/' + encodeURIComponent(x.ip) + '?scope=' + encodeURIComponent(x.scope), { method: 'DELETE' }); toast(t('{ip} can visit again.', { ip: x.ip })); await load(); } catch (e) { fail(e); }
+  try { if (x.ban) await api('/api/threat/bans/' + encodeURIComponent(x.ip), { method: 'DELETE' }); else if ((await api('/api/blocklist/' + encodeURIComponent(x.ip) + '?scope=' + encodeURIComponent(x.scope), { method: 'DELETE' })).pending) { toast(t('Your change waits for a second administrator. Until then the old settings stay in use.')); return; } toast(t('{ip} can visit again.', { ip: x.ip })); await load(); } catch (e) { fail(e); }
 }
-const letIn = (x, ok = edit) => (ok ? h('button.btn.btn-s', { type: 'button', onclick: () => remove(x) }, t('Let in')) : '');
+const letIn = (x) => (edit ? h('button.btn.btn-s', { type: 'button', onclick: () => remove(x) }, t('Let in')) : '');
 
 function own(r) {
   const box = h('div');
@@ -47,7 +46,7 @@ function own(r) {
 }
 function bans(list) {
   return card(t('Banned for a while'), t('Addresses that attacked several times in a short period. They get in again by themselves.'), null, h('div', { style: 'margin-top:12px' },
-    list.length ? table([t('Address'), t('Why'), t('Until'), ''], list.map((b) => [h('b.mono.break', b.ip), b.source === 'auto' ? (b.blocks ? t('{n} attacks blocked', { n: fmtNum(b.blocks) }) : t('Repeated attacks')) : tServer(b.reason || '') || '-', b.until ? timeEl(b.until) : t('For good'), letIn({ ip: b.ip, ban: true, scope: 'global' }, admin)])) : h('p.card-body.muted', t('Nobody at the moment.'))));
+    list.length ? table([t('Address'), t('Why'), t('Until'), ''], list.map((b) => [h('b.mono.break', b.ip), b.source === 'auto' ? (b.blocks ? t('{n} attacks blocked', { n: fmtNum(b.blocks) }) : t('Repeated attacks')) : tServer(b.reason || '') || '-', b.until ? timeEl(b.until) : t('For good'), letIn({ ip: b.ip, ban: true, scope: 'global' })])) : h('p.card-body.muted', t('Nobody at the moment.'))));
 }
 function automatic(s) {
   const a = { enabled: false, blocks: 10, window_minutes: 10, ban_minutes: 60, exempt: [], ...(s.auto_ban || {}) };

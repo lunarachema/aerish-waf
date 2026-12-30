@@ -20,9 +20,8 @@ import (
 // fresh random run, and CRS 930120 (@pmFromFile lfi-os-files.data, case-insensitive
 // substring) lists dot-files such as ".env", ".nsr", ".bash_", ".docker",
 // ".profile". A token whose random bytes spell one of them right after a dot
-// scores a critical LFI hit on EVERY request, which on staging (PL2, threshold 5)
-// blocked one user from every page, /signin and /api/auth/session included
-// (2026-11-28, request 46698c4154c7fb45, rule 930120, client 203.0.113.226).
+// scores a critical LFI hit on EVERY request, which at the policy standard (PL2,
+// threshold 5) blocks one user from every page, /signin and /api/auth/session included.
 const nextAuthJWEHeader = "eyJhbGciOiJkaXIiLCJlbmMiOiJBMjU2R0NNIn0"
 
 func b64url(t *testing.T, n int) string {
@@ -82,6 +81,12 @@ func probeCookies(t *testing.T, s site, path, cookie string) cookieHit {
 	tx.AddRequestHeader("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
 	tx.AddRequestHeader("Accept-Language", "id-ID,id;q=0.9,en;q=0.8")
 	tx.AddRequestHeader("Cookie", cookie)
+	r, err := http.NewRequest(http.MethodGet, path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Header.Set("Cookie", cookie)
+	(&inspection{waf: waf, r: r}).spareSecrets(tx) // as the engine does before the first rule
 	var h cookieHit
 	if it := tx.ProcessRequestHeaders(); it != nil {
 		h.block = true
@@ -186,7 +191,7 @@ func containsStr(xs []string, x string) bool {
 	return false
 }
 
-// Monte-Carlo check over random NextAuth tokens (sizes like the real staging session:
+// Monte-Carlo check over random NextAuth tokens (sizes like real sessions:
 // ~1.5-5 KB ciphertext, chunked above 3,9 KB). Run with WAF_COOKIE_FP_N=20000 to
 // measure; the default run is a quick regression that must find zero matches.
 func TestRandomNextAuthTokensNoCRSMatch(t *testing.T) {

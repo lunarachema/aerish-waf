@@ -7,19 +7,15 @@
 //                                                      a.test without a folder of its own
 //   <folder>/source.json                               where the pair came from (no secret)
 //
-// ACCESS TO THE KEYS. The engine is another user (uid and gid 65532 in the shipped image),
-// so keys belong to group CERT_GID with mode 0640, in folders with mode 0750. That needs
-// the right to change the group: the Console container runs as root and has it. Where it
-// does not work, keys stay readable for every account (0644), because a key the engine
-// cannot read means no HTTPS at all; accessProblems() says so and the page shows it.
+// ACCESS TO THE KEYS. Keys belong to the group of the engine with mode 0640, in folders with
+// mode 0750 (lib/engine-access.js). Where that does not work they stay readable for every
+// account; accessProblems() says so and the page shows it.
 // ---------------------------------------------------------------------------
 const fs = require('fs');
 const path = require('path');
 const { CERTS_DIR, LEGO_DATA } = require('./config');
+const { CERT_GID, giveToEngine } = require('./engine-access');
 const { HttpError } = require('./http');
-
-const ENGINE_GID = 65532;
-const CERT_GID = /^\d+$/.test(process.env.CERT_GID || '') ? Number(process.env.CERT_GID) : ENGINE_GID;
 
 // Names come from requests: nothing but host name characters may become a path.
 function folderOf(name) {
@@ -47,8 +43,7 @@ const hasCert = (domain) => complete(servingPaths(domain));
 // ---- Access ---------------------------------------------------------------
 const problems = new Map(); // path -> why other accounts can read it
 function setAccess(file, { dir = false, secret = false } = {}) {
-  let grouped = true;
-  try { fs.chownSync(file, fs.statSync(file).uid, CERT_GID); } catch (_) { grouped = false; }
+  const grouped = giveToEngine(file);
   const open = dir ? 0o755 : 0o644; const closed = dir ? 0o750 : 0o640;
   try { fs.chmodSync(file, grouped && (dir || secret) ? closed : open); } catch (e) {
     // Another owner. Only a problem when the key is open to everybody now.

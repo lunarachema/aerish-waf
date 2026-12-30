@@ -17,6 +17,7 @@ const crypto = require('crypto');
 const net = require('net');
 const os = require('os');
 const tls = require('tls');
+const { lookup, refusal } = require('../cloud-addresses');
 
 class MailError extends Error {
   constructor(message, permanent = false) { super(message); this.permanent = permanent; }
@@ -70,7 +71,8 @@ class Conversation {
 
 function connect(options, secure, timeout) {
   return new Promise((resolve, reject) => {
-    const socket = secure ? tls.connect(options) : net.connect(options);
+    if (!options.socket && refusal(options.host)) { reject(new MailError('The mail server cannot be reached: ' + refusal(options.host).message, true)); return; }
+    const socket = secure ? tls.connect({ ...options, lookup }) : net.connect({ ...options, lookup });
     const timer = setTimeout(() => { socket.destroy(); reject(new MailError('The mail server cannot be reached: no answer in time.')); }, timeout);
     socket.once(secure ? 'secureConnect' : 'connect', () => { clearTimeout(timer); socket.off('error', failed); resolve(socket); });
     function failed(e) { clearTimeout(timer); socket.destroy(); reject(connectError(e)); }

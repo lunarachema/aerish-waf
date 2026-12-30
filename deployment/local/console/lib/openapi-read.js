@@ -23,6 +23,9 @@ const MAX_SIZE = 512 * 1024; // of rules and schemas as JSON: every stored versi
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const list = (v) => (Array.isArray(v) ? v : []);
 const CONTROL = /[\u0000-\u001f\u007f]/;
+// For places where a word belongs. A list there would be written out with everything in it,
+// and in YAML 600 bytes can hold a list of gigabytes (see spend).
+const asText = (v) => (v !== null && typeof v === 'object' ? '' : String(v));
 
 // ---- Text to document -------------------------------------------------------------
 let yaml = null;
@@ -34,6 +37,25 @@ function yamlReader() {
   }
   return yaml;
 }
+// With "&name" and "*name" one part of a YAML file stands in many places, and with $ref one
+// part of any document. In memory it is one object; written out, every place gets a copy, and
+// 600 bytes can become gigabytes. So nothing is written before its length is known, and the
+// reader counts what it visits again.
+// left = how much JSON text may still come. Throws RangeError when v needs more. Escaped
+// characters are not counted, so v may still be longer, never shorter.
+function spend(v, left) {
+  let rest = left;
+  if (typeof v === 'string') rest -= v.length + 2;
+  else if (v === null || typeof v !== 'object') rest -= v === undefined ? 0 : JSON.stringify(v).length;
+  else {
+    rest -= 1;
+    if (Array.isArray(v)) for (const x of v) rest = spend(x, rest) - 1;
+    else for (const k of Object.keys(v)) if (v[k] !== undefined) rest = spend(v[k], rest - k.length - 4);
+  }
+  if (rest < 0) throw new RangeError('size');
+  return rest;
+}
+
 function parse(text, bad) {
   const s = text.replace(/^\ufeff/, '');
   if (/^\s*[{[]/.test(s)) { try { return JSON.parse(s); } catch (_) { /* YAML may look like this too */ } }
@@ -56,7 +78,7 @@ const variables = (template) => template.split(VARIABLE).filter((_, i) => i % 2)
 function basePaths(servers) {
   const out = new Set();
   for (const s of list(servers)) {
-    const url = String((s && s.url) || '').replace(/\{([^}]+)\}/g, (m, k) => (s.variables && s.variables[k] && s.variables[k].default) || m);
+    const url = asText((s && s.url) || '').replace(/\{([^}]+)\}/g, (m, k) => asText((s.variables && s.variables[k] && s.variables[k].default) || '') || m);
     try { out.add(decodeURI(new URL(url, 'http://server.invalid').pathname).replace(/\/+$/, '')); } catch (_) { /* not an address: ignored like browsers do */ }
   }
   return out.size ? [...out] : [''];
@@ -76,17 +98,24 @@ const TYPES = new Set(['null', 'boolean', 'integer', 'number', 'string', 'array'
 
 // JavaScript writes some characters in a way that Go does not know.
 const forGo = (s) => s.replace(/\\(?:u\{([0-9a-fA-F]+)\}|u([0-9a-fA-F]{4})|(\/)|([\s\S]))/g, (m, a, b, slash) => (a || b ? '\\x{' + (a || b) + '}' : slash || m));
-const usable = (pattern) => { const s = forGo(pattern); return re2.problem(s) ? null : s; };
+const readable = (pattern) => { const s = forGo(pattern); return re2.problem(s) ? null : s; };
 
 class Reader {
   constructor(doc, note) {
-    this.doc = doc; this.note = note; this.nodes = 0;
-    this.old = !/^3\.[1-9]/.test(String(doc.openapi || '')); // 3.0
+    this.doc = doc; this.note = note; this.nodes = 0; this.left = MAX_SIZE;
+    this.old = !/^3\.[1-9]/.test(asText(doc.openapi || '')); // 3.0
     this.names = new Map(); // reference -> name of the shared schema, null = not found
-    this.schemas = new Map();
+    this.schemas = new Map(); this.patterns = new Map();
   }
 
-  count() { if ((this.nodes += 1) > MAX_NODES) throw new RangeError('nodes'); }
+  // An expression for the engine, or null. Many places can refer to the same long one.
+  usable(pattern) {
+    if (!this.patterns.has(pattern)) this.patterns.set(pattern, readable(pattern));
+    return this.patterns.get(pattern);
+  }
+
+  // Also for every entry of a list that is looked at: the next place may have the same list.
+  count(n = 1) { if ((this.nodes += n) > MAX_NODES) throw new RangeError('nodes'); }
 
   // The part of the document that "#/components/schemas/Siswa" means; undefined = none.
   target(ref) {
@@ -147,6 +176,7 @@ class Reader {
   }
   isReadOnly(p) {
     if (!isObject(p)) return false;
+    this.count(list(p.allOf).length);
     return p.readOnly === true || this.plain(p).readOnly === true || list(p.allOf).some((x) => this.plain(x).readOnly === true);
   }
 
@@ -177,6 +207,7 @@ class Reader {
   word(out, word, v, where, all, readOnly) {
     if (WORDS.has(word) || word.startsWith('x-') || v === undefined) return;
     const not = (what = word) => this.note(what, where);
+    if (Array.isArray(v)) this.count(v.length);
     if (ONE.includes(word)) { if (Array.isArray(v)) return void not(word + ' (list)'); out[word] = this.schema(v, where); return; }
     if (MANY.includes(word)) {
       if (!Array.isArray(v) || !v.length) return void not();
@@ -188,11 +219,17 @@ class Reader {
     switch (word) {
       case 'type': {
         const names = Array.isArray(v) ? v : [v];
-        if (names.length && names.every((x) => TYPES.has(x))) out.type = names.length === 1 ? names[0] : names; else not('type ' + String(names[0]).slice(0, 30));
+        if (names.length && names.every((x) => TYPES.has(x))) out.type = names.length === 1 ? names[0] : names; else not('type ' + asText(names[0]).slice(0, 30));
         return;
       }
-      case 'enum': if (Array.isArray(v)) out.enum = v; else not(); return;
-      case 'const': out.enum = Array.isArray(all.enum) ? all.enum.filter((x) => JSON.stringify(x) === JSON.stringify(v)) : [v]; return;
+      // Copied as they are, once for every place that refers to this schema.
+      case 'enum': if (Array.isArray(v)) { this.left = spend(v, this.left); out.enum = v; } else not(); return;
+      case 'const': {
+        this.left = spend(v, this.left);
+        const same = JSON.stringify(v);
+        out.enum = Array.isArray(all.enum) && spend(all.enum, MAX_SIZE) >= 0 ? all.enum.filter((x) => JSON.stringify(x) === same) : [v];
+        return;
+      }
       case 'minimum': case 'maximum': {
         const strict = word === 'minimum' ? 'exclusiveMinimum' : 'exclusiveMaximum';
         if (typeof v !== 'number') not(); else out[all[strict] === true ? strict : word] = v; // true: how 3.0 writes it
@@ -208,15 +245,15 @@ class Reader {
         return;
       }
       case 'dependentRequired': if (isObject(v) && Object.values(v).every(Array.isArray)) out[word] = v; else not(); return;
-      case 'pattern': { const p = typeof v === 'string' ? usable(v) : null; if (p === null) not('pattern (look-around)'); else out.pattern = p; return; }
+      case 'pattern': { const p = typeof v === 'string' ? this.usable(v) : null; if (p === null) not('pattern (look-around)'); else out.pattern = p; return; }
       case 'patternProperties': {
         if (!isObject(v)) return void not();
         const fine = [];
-        for (const [k, x] of Object.entries(v)) { const p = usable(k); if (p === null) { not('pattern (look-around)'); out.additionalProperties = true; } else fine.push([p, this.schema(x, where + '/' + k)]); }
+        for (const [k, x] of Object.entries(v)) { const p = this.usable(k); if (p === null) { not('pattern (look-around)'); out.additionalProperties = true; } else fine.push([p, this.schema(x, where + '/' + k)]); }
         out[word] = Object.fromEntries(fine);
         return;
       }
-      case 'format': if (FORMATS.has(v)) out.format = v; else if (!LOOSE_FORMATS.has(v)) not('format ' + String(v).slice(0, 40)); return;
+      case 'format': if (FORMATS.has(v)) out.format = v; else if (!LOOSE_FORMATS.has(v)) not('format ' + asText(v).slice(0, 40)); return;
       case 'unevaluatedProperties': if (typeof v === 'boolean') out[word] = v; else { out[word] = true; not(); } return;
       default: not(word.slice(0, 40));
     }
@@ -226,7 +263,7 @@ class Reader {
   takes(node, type, seen = new Set()) {
     const s = this.plain(node);
     if (seen.has(s)) return false;
-    seen.add(s); this.count();
+    seen.add(s); this.count(1 + list(s.type).length);
     if (s.type !== undefined) return list(s.type).includes(type) || s.type === type;
     if (type === 'object' && isObject(s.properties)) return true;
     return [...list(s.allOf), ...list(s.anyOf), ...list(s.oneOf)].some((x) => this.takes(x, type, seen));
@@ -248,7 +285,7 @@ class Reader {
   parameter(p, where, groups) {
     const kind = p.in; const name = p.name;
     if (typeof name !== 'string' || !name || name !== name.trim() || name.length > 200 || CONTROL.test(name)) { this.note('parameter (invalid name)', where); return { rows: [] }; }
-    if (!['path', 'query', 'header'].includes(kind)) { this.note('in: ' + String(kind).slice(0, 20), where); return { rows: [], open: kind === 'querystring' }; }
+    if (!['path', 'query', 'header'].includes(kind)) { this.note('in: ' + asText(kind).slice(0, 20), where); return { rows: [], open: kind === 'querystring' }; }
     if (kind === 'header' && /^(accept|content-type|authorization)$/i.test(name)) return { rows: [] }; // by the standard
     const row = { in: kind, name };
     if (kind === 'path') { row.group = groups.indexOf(name) + 1; if (!row.group) return { rows: [] }; }
@@ -267,7 +304,7 @@ class Reader {
       return { open: f.open, rows: [...f.all].map(([k, x]) => ({ in: 'query', name: k, ...(p.required === true && f.required.has(k) ? { required: true } : {}), schema: this.schema(x, where + '/schema/' + k) })) };
     }
     if (style === 'deepObject' && kind === 'query') { row.style = 'deep'; return plain(); }
-    if (object || !(kind === 'query' ? ['form', 'spaceDelimited', 'pipeDelimited'] : ['simple']).includes(style)) { this.note('style: ' + String(style).slice(0, 30) + (object ? ' (object)' : ''), where); return { rows: [row] }; }
+    if (object || !(kind === 'query' ? ['form', 'spaceDelimited', 'pipeDelimited'] : ['simple']).includes(style)) { this.note('style: ' + asText(style).slice(0, 30) + (object ? ' (object)' : ''), where); return { rows: [row] }; }
     if (array && !explode) row.style = { spaceDelimited: 'space', pipeDelimited: 'pipe' }[style] || 'comma';
     if (array && explode && kind !== 'query') row.style = 'comma';
     return plain();
@@ -276,6 +313,7 @@ class Reader {
   body(node, where) {
     const b = this.follow(node, where);
     if (!b || !isObject(b.content) || !Object.keys(b.content).length) return { types: { '*/*': {} } };
+    this.count(Object.keys(b.content).length);
     const types = Object.entries(b.content).map(([type, media]) => {
       const name = type.split(';')[0].trim().toLowerCase(); const schema = isObject(media) ? media.schema : undefined;
       if (schema === undefined) return [name, {}];
@@ -295,16 +333,18 @@ function readOpenApi(text, { bad, note }) {
   if (doc === undefined) return undefined;
   if (isObject(doc) && !isObject(doc.paths) && isObject(doc.webhooks)) return bad('This document only describes messages that the API sends itself, and no address that could be protected.');
   if (!isObject(doc) || !isObject(doc.paths)) return bad('This document has no list of paths. Choose an OpenAPI 3 document.');
-  if (/^2/.test(String(doc.swagger || ''))) return read(doc, false, bad, note, 'swagger');
+  if (/^2/.test(asText(doc.swagger || ''))) return read(doc, false, bad, note, 'swagger');
   try {
     const all = read(doc, true, bad, note, '');
-    if (!all || JSON.stringify(all).length <= MAX_SIZE) return all;
-  } catch (e) { if (!(e instanceof RangeError)) throw e; } // no end, or nested too deeply
+    if (!all || (spend(all, MAX_SIZE) >= 0 && JSON.stringify(all).length <= MAX_SIZE)) return all;
+  } catch (e) { if (!(e instanceof RangeError)) throw e; } // too long, no end, or nested too deeply
   return read(doc, false, bad, () => {}, 'large');
 }
+const TOO_MANY = 'This document lists {count} operations. At most {max} are possible.';
 // all: also parameters and content.
 function read(doc, all, bad, note, why) {
   const reader = new Reader(doc, note); const rules = new Map();
+  const bases = new Map(); const basesOf = (servers) => { if (!bases.has(servers)) bases.set(servers, basePaths(servers)); return bases.get(servers); };
   // A key in the address belongs to signing in, so no operation lists it as a parameter.
   const keys = Object.values((isObject(doc.components) && isObject(doc.components.securitySchemes) && doc.components.securitySchemes) || {})
     .map((s) => (isObject(s) ? reader.plain(s) : {})).filter((s) => s.type === 'apiKey' && s.in === 'query' && typeof s.name === 'string').map((s) => ({ in: 'query', name: s.name }));
@@ -319,21 +359,24 @@ function read(doc, all, bad, note, why) {
       const rule = { method }; const where = method + ' ' + name;
       if (all) {
         const params = new Map();
-        for (const p of [...list(item.parameters), ...list(op.parameters)]) { const x = reader.follow(p, where); if (x) params.set(x.in + ' ' + x.name, x); }
+        reader.count(list(item.parameters).length + list(op.parameters).length + keys.length);
+        for (const p of [...list(item.parameters), ...list(op.parameters)]) { const x = reader.follow(p, where); if (x) params.set(asText(x.in) + ' ' + asText(x.name), x); }
         const rows = [];
-        for (const p of params.values()) { const got = reader.parameter(p, where + ' ' + p.name, variables(name)); rows.push(...got.rows); if (got.open) rule.open_query = true; }
+        for (const p of params.values()) { const got = reader.parameter(p, where + ' ' + asText(p.name), variables(name)); rows.push(...got.rows); if (got.open) rule.open_query = true; }
         rows.push(...keys.filter((k) => !rows.some((r) => r.in === 'query' && r.name === k.name)));
         if (rows.length) rule.params = rows.map((r) => { const { schema, ...rest } = r; return schema === undefined || schema === true ? rest : r; });
         if (op.requestBody !== undefined) rule.body = reader.body(op.requestBody, where + ' requestBody');
       }
-      for (const base of why === 'swagger' ? [String(doc.basePath || '').replace(/\/+$/, '')] : basePaths(op.servers || item.servers || doc.servers)) {
+      for (const base of why === 'swagger' ? [asText(doc.basePath || '').replace(/\/+$/, '')] : basesOf(op.servers || item.servers || doc.servers)) {
         const regex = pathRegex(base + name); const skipped = variables(base).length;
         rules.set(method + regex, { ...rule, pathRegex: regex, ...(skipped && rule.params ? { params: rule.params.map((r) => (r.group ? { ...r, group: r.group + skipped } : r)) } : {}) });
+        // Every address counts once per server, so a short file can list millions.
+        if (rules.size > 10 * MAX_RULES) return bad(TOO_MANY, { count: rules.size, max: MAX_RULES });
       }
     }
   }
   if (!rules.size) return bad('This document lists no path with a method, so every request would be refused.');
-  if (rules.size > MAX_RULES) return bad('This document lists {count} operations. At most {max} are possible.', { count: rules.size, max: MAX_RULES });
+  if (rules.size > MAX_RULES) return bad(TOO_MANY, { count: rules.size, max: MAX_RULES });
   return { rules: [...rules.values()], ...(all ? { schemas: Object.fromEntries(reader.schemas) } : { why }) };
 }
 

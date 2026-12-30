@@ -64,14 +64,16 @@ func trustedNets(name, list string) []*net.IPNet {
 // visitor returns the visitor's address and whether they used HTTPS.
 func (t trustedProxies) visitor(r *http.Request) (ip net.IP, secure bool) {
 	peer := peerIP(r)
-	believed := matchNet(t.web, peer)
-	if !believed && !cameByProxyHeader(r) {
-		believed = matchNet(t.peers, peer)
-	}
-	if !believed {
+	if !t.sent(r) {
 		return peer, r.TLS != nil
 	}
 	return t.forwardedFor(r.Header, peer), r.TLS != nil || saysHTTPS(r.Header)
+}
+
+// sent: does r come from a listed proxy, which is believed when it names the visitor?
+func (t trustedProxies) sent(r *http.Request) bool {
+	peer := peerIP(r)
+	return matchNet(t.web, peer) || !cameByProxyHeader(r) && matchNet(t.peers, peer)
 }
 
 // saysHTTPS reads what the sender claims about the visitor. Ask only for listed proxies.

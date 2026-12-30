@@ -18,13 +18,16 @@
 // protocol, canary, auth and cors: missing = leave as it is, null = take away. On an Ingress
 // they are annotations, in a WafPolicy they are spec.auth and spec.cors.
 // ---------------------------------------------------------------------------
+const { hidden } = require('./address-keys');
 const { auditLog } = require('./audit');
+const { Problems, isObject, run } = require('./check');
 const { controllerState } = require('./engine-client');
 const { fail } = require('./fail');
 const { readJson, safeDecode, sendJson } = require('./http');
 const { CLASS, ENABLED, NAMESPACES, WRITE, kube, kubeList } = require('./kube');
 const { normalizeIpOrCidr } = require('./net');
 const { getSettings } = require('./settings');
+const { FIELDS } = require('./site-fields');
 
 const INGRESSES = '/apis/networking.k8s.io/v1';
 const POLICIES = '/apis/waf.aerish.com/v1alpha1';
@@ -265,15 +268,16 @@ const isOurs = (ing, state) => (state && state.served.has('Ingress ' + keyOf(ing
 const locked = () => (!WRITE ? 'read_only' : getSettings().approval.required ? 'approval' : '');
 const byName = (a, b) => a.namespace.localeCompare(b.namespace) || a.name.localeCompare(b.name) || a.kind.localeCompare(b.kind);
 
-async function overview(res) {
+async function overview(res, ctx) {
   const state = await askController();
   const [ingresses, policies, api] = await Promise.all([kubeList(INGRESSES, 'ingresses'), kubeList(POLICIES, 'wafpolicies'), gatewayObjects(state)]);
   const ours = ingresses.filter((i) => isOurs(i, state));
+  const seen = ctx.role === 'viewer' ? hidden : (v) => v; // keys in addresses
   return sendJson(res, 200, {
     ok: true, class: CLASS, locked: locked(), controller: !!state, others: ingresses.length - ours.length, gateway_api: api.status,
-    ingresses: ours.map((i) => viewOf(i, policies, state)).sort(byName),
-    gateways: api.gateways.map((g) => gatewayView(g, policies, state, api.classes)).sort(byName),
-    routes: api.routes.map((r) => routeView(r, policies, state, api.byKey)).sort(byName),
+    ingresses: seen(ours.map((i) => viewOf(i, policies, state)).sort(byName)),
+    gateways: seen(api.gateways.map((g) => gatewayView(g, policies, state, api.classes)).sort(byName)),
+    routes: seen(api.routes.map((r) => routeView(r, policies, state, api.byKey)).sort(byName)),
   });
 }
 
@@ -487,9 +491,29 @@ const oneOf = (v, all, field) => { if (!all.includes(v)) throw fail(400, 'Choose
 const flag = (v, field) => { if (typeof v !== 'boolean') throw fail(400, 'Choose on or off.', null, { field }); return v; };
 const addresses = (v, field) => list(v).map((x) => normalizeIpOrCidr(x) || (() => { throw fail(400, 'This is not an IP address or a range such as 203.0.113.0/24.', null, { field }); })());
 
+// Settings with the same form and the same checks as those of a site. Each is sent as a whole,
+// because a WafPolicy replaces a whole group of the defaults.
+const LIKE_A_SITE = ['sticky', 'maintenance', 'compression', 'cache', 'websocket', 'bot_block', 'api_security', 'custom_rules'];
+function likeSite(s, out, before, warnings) {
+  const c = new Problems();
+  for (const k of LIKE_A_SITE) {
+    if (s[k] === null) delete out[k];
+    else if (s[k] !== undefined) out[k] = run(FIELDS[k][0], s[k], k, c, before[k]);
+  }
+  if (c.errors.length) { const { field, error, key, params } = c.errors[0]; throw fail(400, key || error, params, { field, errors: c.errors }); }
+  warnings.push(...c.warnings);
+}
+// Is something of `sent` missing in what the cluster stored?
+function dropped(sent, kept) {
+  if (Array.isArray(sent)) return sent.some((x, i) => dropped(x, list(kept)[i]));
+  if (isObject(sent)) return Object.keys(sent).some((k) => sent[k] !== undefined && dropped(sent[k], obj(kept)[k]));
+  return sent !== null && kept === undefined;
+}
+
 // The part of the settings this page has fields for. Everything else in the WafPolicy stays.
-function readSettings(input, before) {
+function readSettings(input, before, warnings) {
   const s = obj(input); const out = { ...before };
+  if (s.routes !== undefined) throw fail(400, 'Paths, their servers and a sign-in belong to the Ingress or the route itself. Set them there.', null, { field: 'routes' });
   // null: no value here, so that the defaults count again.
   for (const k of ['mode', 'policy']) if (s[k] === null) delete out[k];
   if (s.mode !== undefined && s.mode !== null) out.mode = oneOf(s.mode, ['off', 'monitor', 'block'], 'mode');
@@ -510,6 +534,7 @@ function readSettings(input, before) {
       return e;
     });
   }
+  likeSite(s, out, before, warnings);
   return out;
 }
 async function protect(req, res, plural, ns, name) {
@@ -526,8 +551,8 @@ async function protect(req, res, plural, ns, name) {
   const taken = new Set(all.map((p) => p.metadata.name)); let own = name;
   for (let i = 2; taken.has(own); i += 1) own = name.slice(0, 240) + '-' + i;
   const fresh = { metadata: { namespace: ns, name: own, labels: { [MARK]: OURS } }, spec: { targetRefs: [{ group: kind === 'Ingress' ? 'networking.k8s.io' : GATEWAY_GROUP, kind, name }] } };
-  const changed = new Set(); const first = mine[0] || fresh;
-  if (body.settings !== undefined) { first.spec.settings = readSettings(body.settings, obj(first.spec.settings)); changed.add(first); }
+  const changed = new Set(); const first = mine[0] || fresh; const warnings = [];
+  if (body.settings !== undefined) { first.spec.settings = readSettings(body.settings, obj(first.spec.settings), warnings); changed.add(first); }
   for (const [key, read] of [['auth', readAuth], ['cors', readCors]]) {
     if (body[key] === undefined) continue;
     const p = mine.find((x) => x.spec[key]) || first; const value = read(body[key], p.spec[key]);
@@ -540,15 +565,19 @@ async function protect(req, res, plural, ns, name) {
     const kept = obj(await (p === fresh ? kube('POST', policyPath(ns), whole) : kube('PUT', policyPath(ns, p.metadata.name), whole)));
     // A cluster silently drops fields that its definition of WafPolicy does not have.
     if ((auth && !obj(kept.spec).auth) || (cors && !obj(kept.spec).cors)) throw fail(409, 'The cluster did not keep the sign-in or CORS, because its definition of WafPolicy is older. Nobody is asked to sign in. Update the custom resource definition, then save again.', null, { code: 'old_crd' });
+    const gone = p === first ? LIKE_A_SITE.filter((k) => obj(body.settings)[k] && dropped(p.spec.settings[k], obj(obj(kept.spec).settings)[k])) : [];
+    if (gone.length) throw fail(409, 'The cluster did not keep all of {list}, because its definition of WafPolicy is older. Update the custom resource definition, then save again.', { list: gone.join(', ') }, { code: 'old_crd', field: gone[0] });
   }
-  auditLog(req, 'kubernetes.policy.update', { target: (kind === 'Ingress' ? '' : kind + ' ') + ns + '/' + name, detail: JSON.stringify({ ...obj(body.settings), ...(body.auth === undefined ? {} : { auth: body.auth }), ...(body.cors === undefined ? {} : { cors: body.cors }) }).slice(0, 400) });
-  return sendJson(res, 200, { ok: true });
+  // Of these only the name: a rule can hold the secret value of a header, and pasted keys are long.
+  const told = Object.fromEntries(Object.entries(obj(body.settings)).map(([k, v]) => [k, LIKE_A_SITE.includes(k) && v ? 'changed' : v]));
+  auditLog(req, 'kubernetes.policy.update', { target: (kind === 'Ingress' ? '' : kind + ' ') + ns + '/' + name, detail: JSON.stringify({ ...told, ...(body.auth === undefined ? {} : { auth: body.auth }), ...(body.cors === undefined ? {} : { cors: body.cors }) }).slice(0, 400) });
+  return sendJson(res, 200, { ok: true, ...(warnings.length ? { warnings } : {}) });
 }
 
-async function handleKubernetesApi(req, res, pathname, method) {
+async function handleKubernetesApi(req, res, pathname, method, ctx) {
   if (!ENABLED) throw fail(404, 'This Console does not run in Kubernetes.', null, { code: 'not_found' });
   const [, , , kind, ns, name, sub] = pathname.split('/').map(safeDecode);
-  if (method === 'GET' && !kind) return overview(res);
+  if (method === 'GET' && !kind) return overview(res, ctx);
   if (method === 'GET' && kind === 'choices') return choices(res);
   if (!Object.hasOwn(KINDS, kind)) throw fail(404, 'Unknown address.', null, { code: 'not_found' });
   if (locked() === 'read_only') throw fail(403, 'This page can only show. Changes from here were switched off when the Console was installed.', null, { code: 'read_only' });

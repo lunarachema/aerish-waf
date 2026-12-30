@@ -86,13 +86,14 @@ function turnOff(user) {
 
 // Check a code and use it up. Must run on the record that is saved right after.
 // Returns { ok, method: 'totp'|'recovery', reason: 'wrong'|'used' }.
+const spent = new Map(); // secret -> step, for when the account cannot be saved
 function useCode(user, code) {
   if (!isOn(user)) return { ok: false, reason: 'wrong' };
   const step = stepOf(user.mfa.secret, code);
   if (step) {
     // A code seen over the shoulder or in transit must not work a second time.
-    if (step <= (user.mfa.last_step || 0)) return { ok: false, reason: 'used' };
-    user.mfa.last_step = step;
+    if (step <= Math.max(user.mfa.last_step || 0, spent.get(user.mfa.secret) || 0)) return { ok: false, reason: 'used' };
+    user.mfa.last_step = step; spent.set(user.mfa.secret, step);
     return { ok: true, method: 'totp' };
   }
   if (cleanCode(code).length !== 10) return { ok: false, reason: 'wrong' };

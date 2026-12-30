@@ -82,6 +82,11 @@ func TestReloadCannotHurt(t *testing.T) {
 	if st := lab.e.status(); !strings.Contains(st.Config.LastError, "sites.json could not be read") {
 		t.Errorf("last_error = %q", st.Config.LastError)
 	}
+	lab.writeSites(`["same.test","new.test"]`) // a list, but not of sites
+	lab.e.load(false)
+	if s := lab.get("same.test", "/"); s != 200 {
+		t.Errorf("after a list of names: %d", s)
+	}
 	lab.writeSites(siteJSON(t, site{Domain: "new.test", Origins: o}))
 	lab.e.load(false)
 	if s := lab.get("same.test", "/"); s != 404 {
@@ -362,6 +367,39 @@ func TestAnswersToBlockedVisitors(t *testing.T) {
 	}
 }
 
+// Many programs send no Accept-Language. They get the language of the installation, everybody else keeps his own.
+func TestLanguageOfVisitorsWhoNameNone(t *testing.T) {
+	lab := startOriginLab(t, site{Domain: "a.test", Origins: []origin{closedOrigin(t)}, Challenge: challengeCfg{Enabled: true}, PathRules: []pathRule{{Path: "/closed", Action: "block"}}})
+	settings := &engineSettings{}
+	lab.e.settings.cur.Store(settings)
+	defer func() { defaultLang = "id" }()
+	const id, en = "Permintaan ditolak", "Request blocked"
+	for _, c := range []struct{ of, owner, accept, want string }{
+		{"id", "auto", "", id}, {"en", "auto", "", en}, {"en", "auto", "*", en}, {"en", "", "", en},
+		{"en", "auto", "id-ID,id;q=0.9", id}, {"id", "auto", "en-US", en}, {"id", "auto", "fr", en},
+		{"en", "id", "", id}, {"id", "en", "", en},
+	} {
+		defaultLang, settings.BlockPage.Language = c.of, c.owner
+		headers := []string{"Accept", "text/html"}
+		if c.accept != "" {
+			headers = append(headers, "Accept-Language", c.accept)
+		}
+		if _, page, _ := lab.do("GET", "a.test", "/closed", nil, headers...); !strings.Contains(page, c.want) {
+			t.Errorf("%+v: %.300s", c, page)
+		}
+	}
+	defaultLang, settings.BlockPage.Language = "en", "auto"
+	for path, want := range map[string]string{"/closed": "The security system of this site refused your request.", "/": `<html lang="en">`} {
+		accept := "application/json"
+		if path == "/" { // the browser check
+			accept = "text/html"
+		}
+		if _, body, h := lab.do("GET", "a.test", path, nil, "Accept", accept); !strings.Contains(body, want) || h.Get("Content-Language") != "en" {
+			t.Errorf("%s: %q in %.300s", path, h.Get("Content-Language"), body)
+		}
+	}
+}
+
 // The Console shows the owner what a blocked visitor sees. UPDATE_PICTURES=1 writes the files again.
 func TestConsoleShowsTheSamePicture(t *testing.T) {
 	for _, lang := range []string{"id", "en"} {
@@ -390,6 +428,59 @@ func TestHSTS(t *testing.T) {
 		if got := buildHSTS(c); got != want {
 			t.Errorf("%q, want %q", got, want)
 		}
+	}
+}
+
+// In a cluster many people write origins, and to the control port every gateway is a neighbour. So
+// it matters who asks, whatever address led there: this gateway, another one or a Service.
+func TestControlPortThroughASite(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "ingress.json")
+	t.Setenv("INGRESS_SITES_JSON", file)
+	lab := startOriginLab(t, site{Domain: "secret.test", Origins: []origin{testOrigin(t, answer("ok"))}})
+	control := testOrigin(t, lab.e.controlHandler().ServeHTTP)
+	other := siteRoute{Path: "/logs", Origins: []origin{control}, RequestHeaders: &headerChanges{Set: []headerValue{{Name: "X-Own", Value: "1"}}}}
+	tenant := func(name string) site {
+		return site{Domain: name, Mode: "off", Routes: []siteRoute{other, {Path: "/", Origins: []origin{control}}}}
+	}
+	writeSites(t, file, tenant("tenant.test"), tenant("*"))
+	lab.e.load(false)
+	logged := authCaptureLog(t)
+	for _, path := range []string{"/status", "/metrics", "/logs", "/bans"} {
+		status, body, _ := lab.do("GET", "tenant.test", path, nil, "Connection", "X-Real-IP, X-Forwarded-Host, X-Request-Id", "X-Forwarded-Port", "443")
+		if status != 404 || strings.Contains(body, "secret.test") {
+			t.Errorf("%s through a site: %d %.200s", path, status, body)
+		}
+		if status, _ := lab.control("GET", path, "", ""); status == 404 {
+			t.Errorf("%s asked directly: 404", path)
+		}
+	}
+	if !strings.Contains(logged.String(), "control port") {
+		t.Errorf("nobody is told: %s", logged.String())
+	}
+	// Without a name in the request there is none to pass on.
+	if got := lab.raw(time.Second, "GET /status HTTP/1.0\r\n\r\n"); !strings.Contains(got, " 404 ") || strings.Contains(got, "secret.test") {
+		t.Errorf("HTTP/1.0 without a host: %.300s", got)
+	}
+	if status := lab.get("tenant.test", "/healthz"); status != 200 {
+		t.Errorf("/healthz is for everybody: %d", status)
+	}
+	// A proxy of the owner in front of the metrics is not a site of this WAF.
+	for name, headers := range map[string][]string{
+		"none": nil, "nginx": {"X-Real-IP", "X-Forwarded-For", "X-Forwarded-Proto", "X-Forwarded-Host"},
+		"ingress-nginx": {"X-Real-IP", "X-Forwarded-For", "X-Forwarded-Proto", "X-Forwarded-Host", "X-Request-Id", "X-Forwarded-Port"},
+	} {
+		r := httptest.NewRequest("GET", "/metrics", nil)
+		r.RemoteAddr = "10.0.0.7:1"
+		for _, h := range headers {
+			r.Header.Set(h, "10.0.0.8")
+		}
+		rec := httptest.NewRecorder()
+		if lab.e.controlHandler().ServeHTTP(rec, r); rec.Code != 200 {
+			t.Errorf("behind %s: %d", name, rec.Code)
+		}
+	}
+	if requestHeaderProblem("x-forwarded-port") == "" {
+		t.Error("a site can pretend to be such a proxy")
 	}
 }
 

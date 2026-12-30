@@ -21,14 +21,17 @@ type multipartScanner struct {
 	part     *partReader // nil = the next part starts
 	tail     *textScanner
 	buf      []byte
+	related  bool // multipart/related: a part is a document and no field
+	levels   int  // [..] in the names of all file fields, see countLevels
 }
 
 type partReader struct {
 	*multipart.Part
-	text    bool // the content is a text field
-	value   longValue
-	picture *scriptSearch // nil = the content is not searched for scripts
-	file    *uploadedFile // nil = the type of the file is not checked, or known already
+	text     bool // the content is a text field
+	document bool // unless it is a picture or the like, see take
+	value    longValue
+	picture  *scriptSearch // nil = the content is not searched for scripts
+	file     *uploadedFile // nil = the type of the file is not checked, or known already
 }
 
 func newMultipartScanner(src visitorSide, boundary string) *multipartScanner {
@@ -76,8 +79,33 @@ func (s *multipartScanner) open(b *fieldBatch) (int, error) {
 		return 0, err
 	}
 	s.part = newPartReader(part, b, s.src.uploads)
+	s.part.document = s.related && part.Header.Get("Content-Disposition") == ""
+	s.countLevels(b)
 	return s.lookahead(), nil
 }
+
+// mostFileLevels: PHP makes six lists of lists for each file field, also without a file, and
+// CVE-2026-109618 needs its memory to be full. Three levels in 100 fields are more than any form
+// of rows with pictures has. Fields such as foto[] do not count, somebody may send 500 pictures.
+const mostFileLevels = 300
+
+// countLevels reads the header itself: PHP finds a name there that the parser does not, as in
+// name='..', name==.., a second name or attachment; name="..".
+func (s *multipartScanner) countLevels(b *fieldBatch) {
+	disposition := s.part.Header.Get("Content-Disposition")
+	name := valueOfFileName.ReplaceAllLiteralString(disposition, "")
+	if len(name) > longestPHPName {
+		b.problem(problemLongName)
+	}
+	if levels := strings.Count(name, "["); levels > 1 && len(name) < len(disposition) {
+		if s.levels += levels; s.levels > mostFileLevels {
+			b.problem(problemFileNames)
+		}
+	}
+}
+
+// valueOfFileName ends at the first quote, never later than PHP ends it.
+var valueOfFileName = regexp.MustCompile(`(?i)(?:^|[;\s])filename(?:\*[0-9]*\*?)?\s*=[\s=]*(?:"[^"]*"?|'[^']*'?|[^;]*)`)
 
 // openTail: what follows the last boundary belongs to no field, but somebody may have put
 // it there because other readers see it.
@@ -135,6 +163,10 @@ func (p *partReader) undecided() int {
 }
 
 func (p *partReader) take(b *fieldBatch, data []byte) {
+	if p.document && len(data) > 0 { // as kindOfBody decides about a body that is not in parts
+		p.document = false
+		p.text = bytes.IndexByte(data[:min(512, len(data))], 0) < 0
+	}
 	if p.text {
 		p.value.text = append(p.value.text, data...)
 		p.value.hand(b, plainText)

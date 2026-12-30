@@ -4,10 +4,12 @@
 !dev/coraza/go.sum
 !dev/coraza/*.go
 !dev/coraza/crs
+!dev/coraza/licences.sh
 !kubernetes/controller/go.mod
 !kubernetes/controller/go.sum
 !kubernetes/controller/*.go
 !local/waf/*.conf
 !local/console/data/ip-country-ipv4.csv.gz
 !local/console/data/ip-country-ipv6.csv.gz
+!local/console/data/ATTRIBUTION.txt
 **/*_test.go

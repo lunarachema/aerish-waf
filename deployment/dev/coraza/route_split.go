@@ -75,8 +75,11 @@ func compileBackend(s site, b routeBackend) (cb compiledBackend, err error) {
 	if cb.response, err = b.ResponseHeaders.compileResponse(); err != nil {
 		return cb, fmt.Errorf("response_headers: %w", err)
 	}
+	if b.HealthCheck.EjectErrors == nil {
+		b.HealthCheck.EjectErrors = s.HealthCheck.EjectErrors
+	}
 	if len(b.Origins) > 0 {
-		own := site{Domain: s.Domain, Origins: b.Origins, OriginOptions: b.OriginOptions, HealthCheck: b.HealthCheck}
+		own := site{Domain: s.Domain, Origins: b.Origins, OriginOptions: b.OriginOptions, HealthCheck: b.HealthCheck, Sticky: s.Sticky}
 		cb.origin = firstOrigin(own)
 		cb.proxy, err = newSiteProxy(own)
 	}
@@ -120,7 +123,9 @@ func (b *compiledBackend) adapt(host string, outer *compiledChanges) error {
 }
 
 // pick returns the backend for this request; nil when all weights are 0. Every request is
-// decided anew, by chance: a visitor does not stay with one backend.
+// decided anew, by chance, unless the route is sticky: then a visitor stays with the backend
+// he met last, as long as its weight is not 0. Backends with the same servers cannot be told
+// apart by his cookie, so chance decides between them.
 func (sp *splitter) pick(r *http.Request) *compiledBackend {
 	if sp.total <= 0 {
 		return nil
@@ -135,9 +140,24 @@ func (sp *splitter) pick(r *http.Request) *compiledBackend {
 	}
 	b := sp.at(rand.IntN(sp.total))
 	if q != nil {
+		latest := b.met(q)
+		for i := range sp.backends {
+			if other := &sp.backends[i]; other.weight > 0 {
+				if place := other.met(q); place > latest {
+					b, latest = other, place
+				}
+			}
+		}
 		q.routed.backend = b
 	}
 	return b
+}
+
+func (b *compiledBackend) met(q *reqInfo) int {
+	if b.proxy == nil {
+		return -1
+	}
+	return b.proxy.pool.met(q)
 }
 
 // at returns the backend that owns the place n of 0 ... total-1.

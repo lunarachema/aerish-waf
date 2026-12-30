@@ -316,7 +316,6 @@ func TestDLPEventStream(t *testing.T) {
 	}
 }
 
-// Long answers: block looks at the beginning, redact at everything, with little memory.
 // Personal data in an answer with an error, and what a rule that only watches would have
 // refused, say more than CRS 950100 does about the status of the answer.
 func TestErrorPageLeavesTheNameToOthers(t *testing.T) {
@@ -373,6 +372,7 @@ func TestErrorPageLeavesTheNameToOthers(t *testing.T) {
 	}
 }
 
+// Long answers: block looks at the beginning, redact at everything, with little memory.
 func TestDLPLongAnswers(t *testing.T) {
 	filler := strings.Repeat("baris biasa tanpa data; ", 8000) // 192 KB, the limit is 64 KB
 	o := testOrigin(t, func(w http.ResponseWriter, r *http.Request) {

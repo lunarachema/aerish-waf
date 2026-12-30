@@ -1,6 +1,7 @@
 'use strict';
 // Settings of the whole installation.
 const { adminCount } = require('./accounts');
+const approval = require('./approval');
 const { auditLog } = require('./audit');
 const { THREAT_INTEL_ENFORCE } = require('./config');
 const { HttpError, readJson, sendJson } = require('./http');
@@ -24,6 +25,7 @@ async function putSettings(req, res, ctx) {
   const after = await saveSettings(patch);
   const changes = settingsDiff(before, after);
   if (changes.length) auditLog(req, 'settings.update', { actor: ctx.user, detail: describe(changes) });
+  if (before.approval.required && !after.approval.required) approval.switchedOff(ctx.user);
   return sendJson(res, 200, answer({ changed: changes.map((c) => c.field) }));
 }
 

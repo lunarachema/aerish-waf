@@ -1,16 +1,7 @@
-// Aerish WAF - Coraza data plane: the per-site `semantic` toggle.
+// The switch `semantic { enabled }` of a site: libinjection for SQL injection and XSS.
 //
-// The Aerish SEMANTIC detection layer (libinjection SQLi/XSS, rule IDs 10100-10199)
-// is loaded VERBATIM from aerish-semantic-include.conf via rules.go (AERISH_RULES_DIR),
-// the same file the nginx+ModSecurity data plane uses - that shared source of truth is
-// what keeps the two data planes at DECISION PARITY for the shadow diff.
-//
-// This file no longer emits the rules itself (an earlier build baked a Go re-translation
-// in here; we deliberately dropped it so there is exactly ONE source of those rules and
-// no risk of double-registering ids 10100-10199). All that remains is the Console's
-// per-site `semantic { enabled }` switch: buildSiteWAF appends `SecRuleRemoveByTag
-// aerish-semantic` when a site turns the layer off (the rules ARE registered in that
-// site's own engine by rules.go, so removing them by tag is valid here).
+// The rules themselves (10100 to 10199) are in aerish-semantic-include.conf (rules.go). A site
+// that turns the layer off gets `SecRuleRemoveByTag aerish-semantic` behind them (directives.go).
 package main
 
 // semanticCfg is the Console `semantic` sub-object of a site.

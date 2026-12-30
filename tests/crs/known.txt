@@ -1,0 +1,172 @@
+# Accepted differences between the engine and the expectations of the CRS tests. The run fails
+# for every result that is not in here, and for every line that is not true any more.
+#
+#   missed|refused  RULE  SITE:TESTS...  KIND: reason
+#
+# missed: the test expects this rule to match, but the request reaches the application.
+# refused: the test expects this rule not to match, but the request is refused.
+#
+# KIND
+#   crs      unchanged CRS does the same with these rules, this level and this threshold
+#   tuned    changed on purpose: the rule also refuses ordinary requests (crs_tuned.go,
+#            crs_rce_variants.go, aerish-auth-exclusions.conf)
+#   setting  a setting of the site decides
+#   hole     an attack gets through; to be closed in the engine, then the line goes
+#   alarm    a false alarm that only the engine has; the same
+#
+# UNCHANGED=1 tests/crs/run.sh checks "crs" against unchanged CRS. PROPOSE=1 prints the lines
+# for new results, with ? where a person has to look and say why.
+
+# ---- Attacks for CRS that reach the application ----
+missed 911100 strict:6 standard:6 setting: DELETE is allowed for REST APIs; crs_allowed_methods or api_security.allowed_methods of the site restrict it
+missed 920100 strict:16 tuned: a valid address without a path; the rules get it as the engine has read it
+missed 920100 standard:16 crs: score 3, below the threshold 5 of standard
+missed 920121 strict:2 standard:2 tuned: an apostrophe in a file name (te'st.txt); quotes, semicolons and = in it are still refused
+missed 920180 standard:1,3 crs: score 3, below the threshold 5 of standard
+missed 920200 standard:1,3,4,7 crs: score 3, below the threshold 5 of standard
+missed 920201 standard:1,2 crs: score 3, below the threshold 5 of standard
+missed 920210 standard:2-4,6,7 crs: score 3, below the threshold 5 of standard
+missed 920230 standard:1 crs: score 3, below the threshold 5 of standard
+missed 920240 standard:1,5,6 crs: score 3, below the threshold 5 of standard
+missed 920250 standard:1-4 crs: score 3, below the threshold 5 of standard
+missed 920260 standard:1,3 crs: score 3, below the threshold 5 of standard
+missed 920300 strict:1 crs: score 2, below the threshold 3 of strict
+missed 920320 strict:1 standard:1 crs: score 2, below every threshold
+missed 920330 strict:1 standard:1 crs: score 2, below every threshold
+missed 920350 standard:1,3-6 crs: score 3, below the threshold 5 of standard
+missed 920360 strict:1 standard:1 crs: CRS has no limit for the length of names unless one is set
+missed 920370 strict:1 standard:1 crs: CRS has no limit for the length of values unless one is set
+missed 920380 strict:1 standard:1 crs: CRS has no limit for the number of arguments unless one is set
+missed 920390 strict:1 standard:1 crs: CRS has no limit for the length of all arguments unless one is set
+missed 920420 strict:21 standard:21 tuned: reports of browsers about a Content-Security-Policy
+missed 920420 strict:19,20,22 standard:19,20,22 crs: CRS itself accepts types that end in +json
+missed 920610 strict:2 standard:2 crs: no rule: the test expects an error of the web server Apache
+missed 920650 strict:1-4,7-12,16,17,34,35 standard:1-4,7-12,16,17,34,35 tuned: forms of Laravel, Rails and others name PUT, PATCH and DELETE in the field _method; a method that the site does not accept is still refused
+missed 921230 strict:1 tuned: any Range header; without it no video can be wound forward. 920190 to 920202 still refuse the dangerous ones
+missed 931130 strict:4-8,10,12-14 standard:4-8,10,12-14 tuned: a link to another site as a value; it is refused when it looks like a file to include, or stands in a parameter that includes files
+missed 932130 strict:2,34 standard:2,34 tuned: ${cmd} and $[] alone, as templates of messages have them; with a command inside they are refused
+missed 932140 strict:74,75,153 standard:3-9,12-18,23-28,34-39,42,43,46-50,55,56,59,62,74,75,143,153 tuned: FOR and IF of Windows without & | or ; before them, which nothing would run; after such a sign they are refused
+missed 932220 strict:1 standard:1 tuned: | before a word that is no known command with an argument
+missed 932236 strict:96 standard:96 tuned: | before a word that is no known command with an argument
+missed 932236 strict:15-17,39,58-60,77,88,90,91,93,95 standard:15-17,39,58-60,77,88,90,91,93,95 tuned: a value that begins with a command, because Indonesian names and sentences do (Ida, IPA, Top Up); after ; | & or $( it is refused
+missed 932237 strict:4,12 tuned: a Referer that begins with the name of a command
+missed 932239 strict:27,29 standard:27,29 tuned: words in the Referer that are commands (?lang=id, ?menu=top); shell expressions, paths and script attacks in it are still refused
+missed 932250 strict:9,15 standard:9,15 tuned: a short word with ordinary words behind it, without an option or a path
+missed 932331 strict:1,2 tuned: !1 and !! alone
+missed 932340 strict:6 standard:6 tuned: the name of a command as the name of a parameter
+missed 932350 strict:1,2 tuned: a number, or the word id alone
+missed 932371 strict:1 standard:1 tuned: 'at' with a time and echo; with a program it is refused
+missed 933135 strict:6,9 standard:6,9 tuned: ${a} alone, as templates of messages have it
+missed 934100 strict:11,14,15 standard:11,14,15 tuned: console.info and the like only write a line for developers
+missed 941120 strict:12 standard:12 tuned: the token in the header Authorization is random text, here with onload= in it
+missed 941150 strict:1 standard:1 tuned: a plain link; with a script in it it is refused
+missed 941160 strict:6 standard:6 tuned: < before a word that is no tag of HTML
+missed 941181 strict:1-4 standard:1-4 tuned: --> alone
+missed 941320 strict:1 standard:1 tuned: a tag that runs nothing
+missed 941340 strict:1 standard:1 tuned: a quote and ordinary words
+missed 942120 strict:1-16,20,21,40,42,43 standard:1-16,20,21,40,42,43 tuned: an operator or word of SQL alone (LIKE, IS NULL, >=)
+missed 942131 strict:4 standard:4 tuned: a sentence, '1 is not 2'
+missed 942180 strict:3 standard:3 tuned: a quote before ordinary words
+missed 942200 strict:1,3-5 standard:1,3-5 tuned: commas and quotes of a list
+missed 942210 strict:7,9,11,12,17,19-25,27,29,36,45-47,53-68,70,74 standard:7,9,11,12,17,19-25,27,29,36,45-47,53-68,70,74 tuned: pieces of program code, of addresses and of SQL (|| c ==, /3 or, ;drop) without the rest that would do something
+missed 942230 strict:10,12 standard:10,12 tuned: the beginning of if( without the rest
+missed 942260 strict:1 standard:1 tuned: the word LIKE before a quote, without the rest
+missed 942270 strict:2 standard:2 tuned: union, select and from inside one word
+missed 942290 strict:9 standard:9 tuned: $text alone changes no query
+missed 942330 strict:1,3 standard:1,3 tuned: a quote or \x23 alone
+missed 942350 strict:4 standard:4 tuned: ;truncate before other signs, without a table
+missed 942361 strict:1-7 standard:1-7 tuned: a quote with alter or union, without the rest
+missed 942362 strict:6-8,10,12,14,16-20,22,23,25,26,29 standard:6-8,10,12,14,16-20,22,23,25,26,29 tuned: ') AS name FROM', the end of a query without the rest
+missed 942370 strict:2-4,6-9 standard:2-4,6-9 tuned: quotes with other signs, no complete condition
+missed 942380 strict:1,4-7,15,17,23,30-38 standard:1,4-7,15,17,23,30-38,40 tuned: words of SQL in a row (execute views, order by), no complete query
+missed 942400 strict:1 standard:1 tuned: and '5' without a comparison
+missed 942410 strict:1-5,8-48,51-63,65-68 standard:1-5,8-48,51-63,65-68 tuned: the name of a function with a bracket, as in every lesson about programming or spreadsheets
+missed 942420 strict:1 tuned: a row of ~ in a cookie
+missed 942430 strict:1,6 tuned: a row of signs without a word
+missed 942430 standard:1,6 crs: score 3, below the threshold 5 of standard
+missed 942431 strict:1,5 tuned: a row of signs without a word
+missed 942440 strict:24 standard:24 tuned: the answer of Cloudflare Turnstile, random text with -- in it
+missed 942450 strict:1 standard:1 tuned: a hexadecimal number alone
+missed 942460 strict:1 tuned: four dots at the end of a sentence
+missed 942470 strict:1,3 standard:1,3 tuned: the name of a type (varchar) alone
+missed 942490 strict:1-3,6,7,10,12,13,15,16,18,20,21 tuned: quotes and numbers as in lists and JSON
+missed 942510 strict:1 standard:1 tuned: a word in backticks
+missed 942511 strict:2 tuned: a word in quotes
+missed 942521 strict:3,5 standard:3,5 tuned: English sentences with an apostrophe (your parents' or yours)
+missed 942521 strict:18 standard:17,18 tuned: a long row of signs without a word
+missed 942522 strict:4 standard:4 tuned: \'and alone
+
+# ---- Refused although this rule must not match ----
+refused 920100 strict:3,4,6,7 standard:3,4,6,7 crs: the HTTP server of Go answers OPTIONS * and CONNECT itself; 920610 refuses the # in the address
+refused 920120 strict:18-35,38 standard:18-35,38 crs: refused by 920121
+refused 920180 strict:4 standard:4 crs: refused by the HTTP server of Go
+refused 920230 strict:2 crs: refused by 920272
+refused 920240 strict:4 standard:4 crs: refused by the check of the body
+refused 920260 strict:2 crs: refused by 920272
+refused 920270 strict:7 crs: refused by 920272
+refused 920271 strict:6 crs: refused by 920272
+refused 920290 strict:2 standard:2 crs: refused by 920270, 920271 and 920272
+refused 920300 strict:2,3 crs: the HTTP server of Go answers OPTIONS * and CONNECT itself
+refused 920310 strict:2,5,6 standard:2,5,6 crs: refused by 920600
+refused 920311 strict:2 standard:2 crs: refused by 920600
+refused 920400 strict:2 standard:2 crs: refused by the check of the body
+refused 920410 strict:2 standard:2 crs: refused by 920120 and 920121
+refused 920420 strict:10 standard:10 crs: refused by the check of the body
+refused 920430 strict:4 standard:4 crs: refused by the HTTP server of Go
+refused 920470 strict:3,11,15,16 standard:3,11,15,16 crs: refused by 921422, 920420 and 920480
+refused 920490 strict:2,3 crs: refused by 920272
+refused 920620 strict:1 standard:1 crs: refused by 920420, 920470, 920620 and 921421
+refused 920640 strict:2,4,5 standard:2,4 crs: refused by 942100, 942150, 942160 and 942410
+refused 920660 strict:23 standard:23 crs: refused by 10009 and 920450
+refused 921110 strict:4,5 standard:4 crs: refused by 932236 and 920510
+refused 921120 strict:3 standard:3 crs: refused by 921151, 921160 and 920272
+refused 921200 standard:3 tuned: rule 10155 of Aerish finds LDAP filters; two filters in a row are what an attack adds
+refused 921200 strict:1,3,9 crs: refused by 933211 and 10155
+refused 922130 strict:3,5,6,8 standard:3,5,6,8 crs: refused by 930120, 932160, 932200 and 933100
+refused 932180 strict:3 standard:3 crs: refused by the check of the body
+refused 932207 strict:3 standard:3 crs: refused by 932205
+refused 932207 strict:4 standard:4 tuned: ;ls -al in the Referer is a command; the rule of the test looks for other evasions, 10000046 of Aerish refuses it
+refused 932230 standard:17 tuned: rule 10000010 (whole-word form of 932236) finds the command behind the ;
+refused 932230 strict:1-12,14-21,23,26,27,39-44,46 standard:1-12,14-16,18-21,23,26,27,40,41,43,44,46 crs: refused by 932236, 932231, 932160 and 932235
+refused 932235 strict:47 crs: refused by 933161
+refused 932236 strict:6,9 crs: refused by 932232, 942460 and 932238
+refused 932237 strict:7,8 crs: refused by 932232, 942460 and 932238
+refused 932250 strict:1,2 standard:1,2 crs: refused by 930120 and 932236
+refused 932260 strict:2,3,14,15 standard:2,3,14,15 crs: refused by 932236, 932235, 932160 and 932240
+refused 932270 strict:13,14 standard:13,14 crs: refused by 932271
+refused 932271 strict:5,6 standard:5,6 crs: refused by 932270
+refused 932310 strict:8 standard:8 crs: refused by 920271 and 920272
+refused 932311 strict:2 crs: refused by 920272
+refused 932320 strict:7 standard:7 crs: refused by 920271
+refused 932321 strict:5 crs: refused by 920272 and 921151
+refused 932370 strict:5 standard:5 crs: refused by 921151 and 920272
+refused 932390 strict:15 standard:15 crs: refused by 932236, 932235, 934100 and 942460
+refused 933100 strict:31,32,37,59,60,64,65,75,76,78-81,86,90 standard:59,79,81 crs: refused by 933190, 942431, 942460 and 932130
+refused 933120 strict:10 crs: refused by 920510
+refused 933131 strict:1,2 crs: refused by 933130
+refused 933150 strict:34 standard:34 crs: refused by 933160 and 933150
+refused 933151 strict:3 crs: refused by 933161
+refused 933152 strict:3 crs: refused by 933161
+refused 933153 strict:3 crs: refused by 933161
+refused 933160 strict:31 standard:31 crs: refused by 934100, 941390 and 933150
+refused 933161 strict:5 crs: refused by 933150 and 933151
+refused 933210 strict:19 crs: refused by 933211
+refused 934110 strict:7 standard:7 crs: refused by 931100
+refused 934140 strict:49 standard:49 crs: refused by 931130
+refused 934160 strict:1 standard:1 crs: refused by 942100
+refused 934170 strict:2 standard:2 crs: refused by 931130, 932260, 941130 and 941170
+refused 941100 strict:5 standard:5 crs: refused by 932205, 932206, 941101 and 941110
+refused 941110 strict:10 standard:10 crs: refused by 941390 and 920272
+refused 941310 strict:4-11 standard:4-11 crs: refused by 920480 and 941390
+refused 942130 strict:5 standard:5 crs: refused by 942120
+refused 942131 strict:3,7 standard:3,7 crs: refused by 942120, 942520 and 942511
+refused 942151 strict:12,14,16,21 standard:12,16,21 crs: refused by 942151, 920240 and 932271
+refused 942160 strict:12 standard:12 tuned: BENCHMARK( with a number in the path is a function that only an attacker asks for; 10000045 of Aerish looks at each part of a path
+refused 942190 strict:43,45,46 standard:43,45,46 crs: refused by 920170
+refused 942210 strict:31 standard:31 crs: refused by 942100
+refused 942350 strict:9 standard:9 crs: refused by 942100, 942150, 942180 and 942210
+refused 942360 strict:29-31 standard:29-31 crs: refused by 942370, 942430, 942120 and 942200
+refused 942420 strict:6-8 crs: refused by 920272
+refused 942521 strict:15,16 standard:15,16 crs: refused by 942100, 942330, 942511 and 942522
+refused 942522 strict:5,8 standard:5,8 crs: refused by 942100, 942330, 942511 and 942521
+refused 942540 strict:5 crs: refused by 942431

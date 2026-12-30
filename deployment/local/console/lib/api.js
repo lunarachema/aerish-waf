@@ -60,6 +60,8 @@ const ROUTES = {
   forwarding: ['admin', 'admin', handleForwardingApi],
   support: ['admin', 'admin', handleSupportApi],
 };
+// Parts of a resource that hold keys to something outside of the WAF.
+const ADMIN_ONLY = new Set(['/api/certificates/dns']);
 const RANK = { viewer: 1, operator: 2, admin: 3 };
 
 function allowed(need, ctx) {
@@ -75,13 +77,13 @@ async function handleApi(req, res, pathname, method, ctx) {
   const resource = pathname.split('/')[2] || '';
   const route = Object.prototype.hasOwnProperty.call(ROUTES, resource) ? ROUTES[resource] : null;
   if (!route) throw new HttpError(404, 'Unknown address.', { code: 'not_found' });
-  if (!allowed(route[method === 'GET' || method === 'HEAD' ? 0 : 1], ctx)) {
+  if (!allowed(ADMIN_ONLY.has(pathname) ? 'admin' : route[method === 'GET' || method === 'HEAD' ? 0 : 1], ctx)) {
     auditLog(req, 'rbac.deny', { actor: ctx.user, result: 'blocked', target: method + ' ' + pathname, detail: 'role=' + ctx.role });
     throw new HttpError(403, 'Your role does not allow this.', { code: 'forbidden' });
   }
   if (resource === 'me') return sendJson(res, 200, { ok: true, user: ctx.user, role: ctx.role, mfa_enabled: isOn(getUser(ctx.user)), must: ctx.must || null });
   if (route[0] !== 'self') refuseUntilDone(ctx);
-  if (/^\/api\/sites\/[^/]+\/selftest$/.test(pathname)) return handleSelftestApi(req, res, pathname, method, ctx);
+  if (/^\/api\/sites\/[^/]+\/selftest(\/report)?$/.test(pathname)) return handleSelftestApi(req, res, pathname, method, ctx);
   return route[2](req, res, pathname, method, ctx);
 }
 

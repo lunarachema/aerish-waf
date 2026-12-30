@@ -8,10 +8,11 @@ const { ruleTitle } = require('./rules');
 const text = (v, max = 300) => (v === undefined || v === null ? '' : String(v)).slice(0, max);
 const DLP_NAMES = { nik: 'ID card numbers (NIK)', credit_card: 'Card numbers', email: 'E-mail addresses', phone_id: 'Phone numbers' };
 
-// "942100 ARGS:q; 942190 ARGS:q" or "dlp:nik x3; dlp:email x1".
+// "942100 ARGS:q; 942133; 942190 ARGS:q" or "dlp:nik x3; dlp:email x1". A rule that counted
+// something, instead of finding it in one place, stands there without a place.
 function matchedList(vars) {
   const out = [];
-  for (const part of text(vars, 8000).split(/; (?=\d{3,9} |dlp:)/)) {
+  for (const part of text(vars, 8000).split(/; (?=\d{3,9}(?: |;|$)|dlp:)/)) {
     const m = /^(\d{3,9}|dlp:\S+)(?: ([\s\S]+))?$/.exec(part.trim());
     if (!m) continue;
     const dlp = m[1].startsWith('dlp:');
@@ -37,7 +38,7 @@ function readLine(line, kind) {
   const ts = o && typeof o === 'object' ? Date.parse(o.timestamp) : NaN;
   if (!Number.isFinite(ts)) return null;
   return {
-    raw: o, ts, action: text(o.action, 20) || kind, host: text(o.host, 253).toLowerCase(), threat: threatKey(o.threat), rule: text(o.rule_id, 80),
+    raw: o, ts, action: text(o.action, 20) || kind, host: text(o.host, 253).toLowerCase(), threat: threatKey(o.threat, text(o.rule_id, 80)), rule: text(o.rule_id, 80),
     ip: text(o.client_ip, 64), path: text(o.path, 2048), method: text(o.method, 20).toUpperCase(), request_id: text(o.request_id, 64), repeat: Math.max(1, Math.floor(Number(o.repeat)) || 1),
   };
 }

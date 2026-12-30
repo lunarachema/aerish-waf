@@ -1,6 +1,6 @@
 'use strict';
 // ---------------------------------------------------------------------------
-// The stored sites, their history, and the global blocklist.
+// The stored sites and the global blocklist. The history of the sites: revisions.js.
 //
 // A site is one JSON object in sites.json. Its keys are either SETTINGS (what a person
 // chose, and what the engine enforces) or FACTS (what the Console found out). Settings
@@ -8,7 +8,7 @@
 // as they were written, because a load followed by a save must not change anything.
 // To change sites use changeSites() in change-sites.js.
 // ---------------------------------------------------------------------------
-const { CATEGORY_KEYS, GLOBAL_BLOCKLIST_FILE, REVISIONS_MAX, REVISIONS_STORE, STORE } = require('./config');
+const { GLOBAL_BLOCKLIST_FILE, PROTECTION_KEYS, STORE } = require('./config');
 const { readJson, writeJson } = require('./json-store');
 const { normalizeIpList } = require('./net');
 
@@ -24,7 +24,7 @@ const isFact = (key) => FACTS.has(key) || /^(dns|cert|acme)_/.test(key);
 // absent then means "as the engine did before the setting existed".
 const DEFAULTS = {
   origins: [],
-  protection: Object.fromEntries(CATEGORY_KEYS.map((k) => [k, true])),
+  protection: Object.fromEntries(PROTECTION_KEYS.map((k) => [k, true])),
   rate_limit: { enabled: false, rate: 0, burst: 0, key: 'ip', name: '' },
   access_rules: { allow_ips: [], block_ips: [], trusted_ips: [] },
   path_rules: [],
@@ -83,71 +83,13 @@ function migrateSite(s) {
 // All sites. Throws StoreError when the file is damaged and has no good copy: a damaged
 // file must never look like "no sites", because the next save would delete them all.
 function loadStore() { return readJson(STORE, [], { check: Array.isArray }).map(migrateSite); }
-function saveStore(sites) { writeJson(STORE, sites); }
-
-// ---- History --------------------------------------------------------------
-// site-revisions.json: { "<site id>": [{ rev, ts, actor, approved_by?, note, full, snapshot }] },
-// oldest first; rev only ever grows. `full: true`: the snapshot holds every setting, so
-// one that is missing there was really absent (older entries know only some settings).
-const KEEP_ENTRIES = Math.max(50, REVISIONS_MAX);
-const KEEP_MS = 366 * 24 * 60 * 60 * 1000;
-
-function loadRevisions() { return readJson(REVISIONS_STORE, {}, { check: isObject }); }
-function saveRevisions(all) { writeJson(REVISIONS_STORE, all, { secret: true }); }
+function saveStore(sites) { writeJson(STORE, sites, { engine: true }); }
 
 // Private keys never enter the history, not even one pasted into the wrong field.
 const PRIVATE_KEY = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g;
 function snapshotPolicy(site) {
   const settings = Object.fromEntries(Object.entries(site).filter(([key]) => !isFact(key)));
   return JSON.parse(JSON.stringify(settings, (key, v) => (typeof v === 'string' && v.includes('PRIVATE KEY') ? v.replace(PRIVATE_KEY, '[private key removed]') : v)));
-}
-
-// Keep the newest KEEP_ENTRIES and everything younger than a year; also for deleted sites.
-function prune(all, now = Date.now()) {
-  const young = (r) => now - Date.parse(r.ts) < KEEP_MS;
-  let sites; try { sites = new Set(loadStore().map((s) => s.id)); } catch (_) { return; }
-  for (const [id, list] of Object.entries(all)) {
-    if (!Array.isArray(list)) continue;
-    if (!sites.has(id) && !list.some(young)) delete all[id];
-    else all[id] = list.filter((r, i) => i >= list.length - KEEP_ENTRIES || young(r));
-  }
-}
-
-// Returns the new entry, or null when it could not be written (the change itself is live).
-function recordRevision(siteId, site, { actor = null, approved_by = null, note = null } = {}) {
-  try {
-    const all = loadRevisions();
-    const list = Array.isArray(all[siteId]) ? all[siteId] : [];
-    const entry = {
-      rev: (list.length ? list[list.length - 1].rev || 0 : 0) + 1, ts: new Date().toISOString(),
-      actor: actor || 'system', ...(approved_by ? { approved_by } : {}), note: note || null, full: true, snapshot: snapshotPolicy(site),
-    };
-    all[siteId] = list.concat([entry]);
-    prune(all);
-    saveRevisions(all);
-    return entry;
-  } catch (e) {
-    console.error('[aerish-console] the history of ' + siteId + ' could not be written: ' + e.message);
-    return null;
-  }
-}
-
-function revisionsOf(siteId) {
-  const all = loadRevisions();
-  return Object.prototype.hasOwnProperty.call(all, siteId) && Array.isArray(all[siteId]) ? all[siteId] : [];
-}
-// Newest first, with the names of the changed settings but without the snapshots.
-function listRevisions(siteId) {
-  return revisionsOf(siteId).map((r, i, list) => ({
-    rev: r.rev, ts: r.ts, actor: r.actor, approved_by: r.approved_by || null, note: r.note || null, is_initial: i === 0,
-    changed: i ? diffPolicy(list[i - 1].snapshot, r.snapshot).map((d) => d.field) : [],
-  })).reverse();
-}
-// { entry, prev } or null. prev is the version before it, if it is still stored.
-function getRevision(siteId, rev) {
-  const list = revisionsOf(siteId);
-  const i = list.findIndex((r) => r.rev === rev);
-  return i === -1 ? null : { entry: list[i], prev: list[i - 1] || null };
 }
 
 // ---- Differences ----------------------------------------------------------
@@ -186,6 +128,6 @@ function saveGlobalBlocklist(list) {
 }
 
 module.exports = {
-  DEFAULTS, diffPolicy, getRevision, isFact, listRevisions, loadGlobalBlocklist, loadRevisions, loadStore, migrateSite,
-  recordRevision, sameValue, saveGlobalBlocklist, saveRevisions, saveStore, snapshotPolicy, stable,
+  DEFAULTS, diffPolicy, isFact, loadGlobalBlocklist, loadStore, migrateSite,
+  sameValue, saveGlobalBlocklist, saveStore, snapshotPolicy, stable,
 };

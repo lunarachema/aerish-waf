@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -24,6 +26,7 @@ type fakeClickHouse struct {
 	mu   sync.Mutex
 	rows []map[string]any
 	urls []string
+	size []int // bytes of each insert
 	fail func(try int) int
 	try  int
 }
@@ -41,7 +44,7 @@ func newFakeClickHouse(t *testing.T, fail func(try int) int) *fakeClickHouse {
 			_, _ = io.WriteString(w, "Code: 1. DB::Exception: row {secret-row} (TABLE_IS_READ_ONLY)")
 			return
 		}
-		f.urls = append(f.urls, r.URL.String())
+		f.urls, f.size = append(f.urls, r.URL.String()), append(f.size, len(body))
 		for _, line := range bytes.Split(bytes.TrimSpace(body), []byte("\n")) {
 			var row map[string]any
 			if err := json.Unmarshal(line, &row); err != nil {
@@ -65,6 +68,16 @@ func (f *fakeClickHouse) stored(table string) []map[string]any {
 		}
 	}
 	return out
+}
+
+// settle waits for so many events, which may come a little after the answers, and stores them.
+func (f *fakeClickHouse) settle(e *engine, events int64) {
+	for end := time.Now().Add(patience); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		if rows := e.events.rows; rows.writtenRows()+int64(rows.status().Queued) >= events {
+			break
+		}
+	}
+	e.closeTelemetry()
 }
 
 func alwaysUp(int) int { return 0 }
@@ -128,6 +141,160 @@ func TestClickHouseQueueIsBounded(t *testing.T) {
 	}
 }
 
+func (f *fakeClickHouse) waitRows(t *testing.T, want int, limit time.Duration) time.Duration {
+	t.Helper()
+	start := time.Now()
+	for {
+		f.mu.Lock()
+		n := len(f.rows)
+		f.mu.Unlock()
+		if n >= want {
+			return time.Since(start)
+		}
+		if time.Since(start) > limit {
+			t.Fatalf("%d rows after %v, want %d", n, limit, want)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func (f *fakeClickHouse) inserts() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.size)
+}
+
+// scale-cost-10: ClickHouse has five times the work with small inserts, but people look at the
+// page because of the attacks.
+func TestClickHouseGetsFewInserts(t *testing.T) {
+	f := newFakeClickHouse(t, alwaysUp)
+	target, _ := chTargetFromEnv()
+	s := newCHSink(target, "waf_events", 32<<20)
+	if s.interval != 5*time.Second || s.attackWait != time.Second {
+		t.Fatalf("waits %v, attacks %v", s.interval, s.attackWait)
+	}
+	s.attackWait = 300 * time.Millisecond
+	s.start()
+	row := func(id string) []byte { return jsonLine(wafEvent{RequestID: id}) }
+	for i := range 4900 {
+		s.add(row(itoa(i)), false)
+	}
+	time.Sleep(600 * time.Millisecond)
+	if n := f.inserts(); n != 0 {
+		t.Fatalf("%d inserts although nothing is urgent", n)
+	}
+	s.add(row("attack"), true) // takes along what waits
+	if took := f.waitRows(t, 4901, patience); took > 2*time.Second || f.inserts() != 1 {
+		t.Errorf("the attack came after %v, %d inserts", took, f.inserts())
+	}
+	for i := range 20 { // the next ones share an insert
+		s.add(row("more"+itoa(i)), true)
+		time.Sleep(5 * time.Millisecond)
+	}
+	f.waitRows(t, 4921, patience)
+	if n := f.inserts(); n > 3 {
+		t.Errorf("%d inserts for 20 attacks in a tenth of a second", n)
+	}
+	before := f.inserts()
+	for i := range 15000 {
+		s.add(row(itoa(i)), false)
+	}
+	f.waitRows(t, 4921+15000-chWakeRows, patience)
+	if n := f.inserts() - before; n > 4 {
+		t.Errorf("%d inserts for 15,000 rows", n)
+	}
+	s.close(10 * time.Second)
+	if n := len(f.stored("waf_events")); n != 4921+15000 || s.status().Dropped != 0 {
+		t.Errorf("%d rows, %+v", n, s.status())
+	}
+}
+
+// With a small CLICKHOUSE_BUFFER_MB nothing may wait until the memory is full: the database is there.
+func TestClickHouseSmallBufferLosesNothing(t *testing.T) {
+	f := newFakeClickHouse(t, alwaysUp)
+	target, _ := chTargetFromEnv()
+	s := newCHSink(target, "waf_events", 1<<20)
+	s.start()
+	row := jsonLine(chEvent(wafEvent{RequestID: "x", Action: "allowed", Path: "/" + strings.Repeat("pa/", 100)}))
+	for range 30 {
+		for range 200 {
+			s.add(row, false)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	s.close(10 * time.Second)
+	if st := s.status(); st.Dropped != 0 || len(f.stored("waf_events")) != 6000 {
+		t.Errorf("%d rows of %d bytes stored, %+v", len(f.stored("waf_events")), len(row), st)
+	}
+}
+
+// ClickHouse stored a batch, but the answer came too late: the second try is no second batch.
+func TestClickHouseGetsATokenForEachBatch(t *testing.T) {
+	var mu sync.Mutex
+	tries := map[string]int{}
+	rows := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		q := r.URL.Query()
+		token := q.Get("insert_deduplication_token")
+		mu.Lock()
+		tries[token]++
+		first := tries[token] == 1
+		if first {
+			rows += bytes.Count(body, []byte("\n"))
+		}
+		mu.Unlock()
+		if token == "" || q.Get("deduplicate_blocks_in_dependent_materialized_views") != "1" {
+			t.Errorf("asked %s", r.URL.RawQuery)
+		}
+		if first {
+			<-r.Context().Done()
+		}
+	}))
+	defer srv.Close()
+	t.Setenv("CLICKHOUSE_URL", srv.URL)
+	target, _ := chTargetFromEnv()
+	s := newCHSink(target, "waf_events", 1<<20)
+	s.client.Timeout, s.firstPause = 200*time.Millisecond, time.Millisecond
+	s.start()
+	for i := range 3 {
+		s.add(jsonLine(wafEvent{RequestID: itoa(i)}), true)
+		for end := time.Now().Add(patience); s.writtenRows() != int64(i+1); time.Sleep(time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("batch %d is not stored: %+v", i, s.status())
+			}
+		}
+	}
+	s.close(5 * time.Second)
+	if rows != 3 || len(tries) != 3 {
+		t.Errorf("%d rows, tries by token: %v", rows, tries)
+	}
+}
+
+// Rows of a flood of long addresses are ten times the usual size: the inserts must not be.
+func TestClickHouseInsertsAreBounded(t *testing.T) {
+	f := newFakeClickHouse(t, alwaysUp)
+	target, _ := chTargetFromEnv()
+	s := newCHSink(target, "waf_events", 32<<20)
+	long := jsonLine(wafEvent{RequestID: "x", Path: strings.Repeat("p", 2000)})
+	for range 8000 {
+		s.add(long, false)
+	}
+	s.start()
+	f.waitRows(t, 2000, 2*time.Second) // so much waits that it goes without any delay
+	s.close(10 * time.Second)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, n := range f.size {
+		if n > chBatchBytes+len(long) {
+			t.Errorf("an insert of %d bytes", n)
+		}
+	}
+	if len(f.rows) != 8000 {
+		t.Errorf("%d rows", len(f.rows))
+	}
+}
+
 // What reaches the database, and dash6: only attacks count as attacks.
 func TestClickHouseRows(t *testing.T) {
 	f := newFakeClickHouse(t, alwaysUp)
@@ -165,11 +332,8 @@ func TestClickHouseRows(t *testing.T) {
 	if actions["allowed"] != 2 || actions["blocked"] != 1 || actions["challenged"] != 1 || len(rows) != 4 {
 		t.Errorf("actions: %v", actions)
 	}
-	if n := len(f.stored("waf_latency")); n != 4 {
-		t.Errorf("%d timing rows", n)
-	}
-	for _, u := range f.urls {
-		if !strings.Contains(u, "input_format_skip_unknown_fields=1") {
+	for _, u := range f.urls { // the times are in the event, so there is no second table
+		if !strings.Contains(u, "input_format_skip_unknown_fields=1") || !strings.Contains(u, "waf_events") {
 			t.Errorf("insert %s", u)
 		}
 	}
@@ -207,11 +371,7 @@ func TestLatencyLeavesTheVisitorOut(t *testing.T) {
 	if a := lab.raw(3*time.Second, "GET /socket HTTP/1.1\r\nHost: slow.test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"); !strings.Contains(a, " 101 ") {
 		t.Fatalf("no WebSocket: %.200q", a)
 	}
-	// The event of the WebSocket comes after its connection was closed, and is sent every 2 seconds.
-	for end := time.Now().Add(20 * time.Second); len(f.stored("waf_events")) < 2 && time.Now().Before(end); {
-		time.Sleep(20 * time.Millisecond)
-	}
-	lab.e.closeTelemetry()
+	f.settle(lab.e, 2) // the event of the WebSocket comes after its connection was closed
 	rows := f.stored("waf_events")
 	if len(rows) != 2 {
 		t.Fatalf("%d rows", len(rows))
@@ -321,6 +481,90 @@ func TestMetrics(t *testing.T) {
 	}
 	if got := labelEscapes.Replace("a\"b\\c\nd"); got != `a\"b\\c\nd` {
 		t.Errorf("escaped: %s", got)
+	}
+}
+
+// Prometheus asks for gzip. What it unpacks is what others get, and who does not ask gets text.
+func TestMetricsPacked(t *testing.T) {
+	origins := []origin{testOrigin(t, answer("halo"))}
+	sites := make([]site, 200)
+	for i := range sites {
+		sites[i] = site{Domain: fmt.Sprintf("s%d.test", i), Origins: origins}
+	}
+	lab := startOriginLab(t, sites...)
+	for i := range 20 {
+		lab.get(sites[i].Domain, "/")
+	}
+	ask := func(accept string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("GET", "/metrics", nil)
+		r.RemoteAddr = "127.0.0.1:1"
+		if accept != "" {
+			r.Header.Set("Accept-Encoding", accept)
+		}
+		w := httptest.NewRecorder()
+		lab.e.controlHandler().ServeHTTP(w, r)
+		return w
+	}
+	plain, packed := ask(""), ask("gzip")
+	if plain.Header().Get("Content-Encoding") != "" || packed.Header().Get("Content-Encoding") != "gzip" || packed.Header().Get("Content-Type") != plain.Header().Get("Content-Type") {
+		t.Fatalf("headers: %v and %v", plain.Header(), packed.Header())
+	}
+	if packed.Body.Len()*8 > plain.Body.Len() {
+		t.Errorf("%d bytes packed, %d not", packed.Body.Len(), plain.Body.Len())
+	}
+	z, err := gzip.NewReader(packed.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := io.ReadAll(z)
+	if err != nil || !strings.HasSuffix(string(text), "\n") || strings.Count(string(text), "\n") != strings.Count(plain.Body.String(), "\n") {
+		t.Errorf("unpacked: %v, %d lines, want %d", err, strings.Count(string(text), "\n"), strings.Count(plain.Body.String(), "\n"))
+	}
+}
+
+// What an autoscaler and the question "what does it cost" need.
+func TestMetricsOfTheLoad(t *testing.T) {
+	arrived, goOn := make(chan bool, 3), make(chan bool)
+	lab := startOriginLab(t, site{Domain: "slow.test", Origins: []origin{testOrigin(t, func(http.ResponseWriter, *http.Request) { arrived <- true; <-goOn })}})
+	value := func(name string) float64 {
+		_, text := lab.control("GET", "/metrics", "", "")
+		_, rest, ok := strings.Cut(text, "\n"+name+" ")
+		if !ok {
+			t.Fatalf("no %s", name)
+		}
+		n, err := strconv.ParseFloat(rest[:strings.IndexByte(rest, '\n')], 64)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if n := value("aerish_requests_running"); n != 0 {
+		t.Errorf("%v requests before the first one", n)
+	}
+	var wg sync.WaitGroup
+	for range 3 {
+		wg.Add(1)
+		go func() { defer wg.Done(); lab.get("slow.test", "/") }()
+	}
+	for range 3 {
+		<-arrived
+	}
+	if n := value("aerish_requests_running"); n != 3 {
+		t.Errorf("%v requests are open, want 3", n)
+	}
+	close(goOn)
+	wg.Wait()
+	for end := time.Now().Add(patience); value("aerish_requests_running") != 0; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("requests stay counted after their end")
+		}
+	}
+	before := value("aerish_cpu_seconds_total")
+	for start := time.Now(); time.Since(start) < 100*time.Millisecond; {
+		_ = strings.Repeat("x", 100)
+	}
+	if after := value("aerish_cpu_seconds_total"); after <= before || after > before+60 {
+		t.Errorf("processor time went from %v to %v", before, after)
 	}
 }
 

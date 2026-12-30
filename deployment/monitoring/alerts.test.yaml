@@ -1,0 +1,222 @@
+# Recorded numbers for every rule in alerts.yaml: promtool test rules alerts.test.yaml
+# The tests of the engine read this file too (monitoring_test.go), with the same meaning.
+# The first test is an engine without trouble, where nothing may fire. Each of the others is one
+# fault: when the alert comes, and that it does not come too early.
+rule_files: [alerts.yaml]
+evaluation_interval: 1m
+
+tests:
+  # ---- No trouble: two engines, one starts anew once, a few errors, a short wait, Redis is fast ----
+  - interval: 1m
+    input_series:
+      - { series: 'up{job="w", instance="a"}', values: "1x240" }
+      - { series: 'up{job="w", instance="b"}', values: "1x100 0x1 1x138" }
+      - { series: 'up{job="w", instance="controller"}', values: "0x240" } # never was an engine
+      - { series: 'aerish_build_info{job="w", instance="a", version="1", crs_version="4"}', values: "1x240" }
+      - { series: 'aerish_build_info{job="w", instance="b", version="1", crs_version="4"}', values: "1x100 _x2 1x138" }
+      - { series: 'aerish_start_time_seconds{job="w", instance="a"}', values: "5x240" }
+      - { series: 'aerish_start_time_seconds{job="w", instance="b"}', values: "5x100 _x2 6120x138" }
+      - { series: 'aerish_config_ok{job="w", instance="a"}', values: "1x240" }
+      - { series: 'aerish_site_errors{job="w", instance="a"}', values: "0x240" }
+      - { series: 'aerish_sites_unserved{job="w", instance="a"}', values: "0x240" }
+      - { series: 'aerish_virtual_patches_ok{job="w", instance="a"}', values: "1x240" }
+      - { series: 'aerish_jwks_up{job="w", instance="a", site="api.example.com"}', values: "1x240" }
+      - { series: 'aerish_certificate_expiry_time_seconds{job="w", instance="a", site="example.com"}', values: "2592000x240" } # 30 days
+      - { series: 'aerish_origin_up{job="w", instance="a", site="example.com", origin="http://10.0.0.1:80"}', values: "1x240" }
+      - { series: 'aerish_origin_up{job="w", instance="a", site="example.com", origin="http://10.0.0.2:80"}', values: "1x50 0x3 1x186" }
+      - { series: 'aerish_responses_total{job="w", instance="a", site="example.com", class="2xx"}', values: "0+600x240" }
+      - { series: 'aerish_responses_total{job="w", instance="a", site="example.com", class="5xx"}', values: "0+6x240" }
+      - { series: 'aerish_responses_total{job="w", instance="a", site="quiet.example.com", class="5xx"}', values: "0x100 1x139" } # one visitor in hours
+      - { series: 'aerish_waf_duration_seconds_bucket{job="w", instance="a", le="0.005"}', values: "0+590x240" }
+      - { series: 'aerish_waf_duration_seconds_bucket{job="w", instance="a", le="0.05"}', values: "0+604x240" }
+      - { series: 'aerish_waf_duration_seconds_bucket{job="w", instance="a", le="+Inf"}', values: "0+606x240" }
+      - { series: 'aerish_waf_duration_seconds_count{job="w", instance="a"}', values: "0+606x240" }
+      - { series: 'aerish_overload_refused_total{job="w", instance="a", reason="inspection"}', values: "0x100 3x139" }
+      - { series: 'aerish_overload_refused_total{job="w", instance="a", reason="slow_body"}', values: "0+30x240" } # one address
+      - { series: 'aerish_connections_refused_total{job="w", instance="a", reason="limit"}', values: "0x240" }
+      - { series: 'aerish_connections_refused_total{job="w", instance="a", reason="address"}', values: "0+30x240" }
+      - { series: 'aerish_memory_used_bytes{job="w", instance="a"}', values: "700x240" }
+      - { series: 'aerish_memory_limit_bytes{job="w", instance="a"}', values: "1000x240" }
+      - { series: 'aerish_http2_waiting{job="w", instance="a"}', values: "0x100 40x3 0x135" }
+      - { series: 'aerish_shared_limits_up{job="w", instance="a"}', values: "1x100 0x2 1x136" }
+      - { series: 'aerish_sink_enabled{job="w", instance="a", sink="security_log"}', values: "1x240" }
+      - { series: 'aerish_sink_enabled{job="w", instance="a", sink="clickhouse_events"}', values: "0x240" }
+      - { series: 'aerish_sink_ok{job="w", instance="a", sink="security_log"}', values: "1x240" }
+      - { series: 'aerish_sink_ok{job="w", instance="a", sink="clickhouse_events"}', values: "0x240" } # not in use
+      - { series: 'aerish_sink_dropped_total{job="w", instance="a", sink="security_log"}', values: "0x240" }
+    promql_expr_test:
+      - { expr: 'ALERTS{alertstate="firing"}', eval_time: 20m, exp_samples: [] }
+      - { expr: 'ALERTS{alertstate="firing"}', eval_time: 55m, exp_samples: [] }
+      - { expr: 'ALERTS{alertstate="firing"}', eval_time: 103m, exp_samples: [] }
+      - { expr: 'ALERTS{alertstate="firing"}', eval_time: 106m, exp_samples: [] }
+      - { expr: 'ALERTS{alertstate="firing"}', eval_time: 111m, exp_samples: [] }
+      - { expr: 'ALERTS{alertstate="firing"}', eval_time: 4h, exp_samples: [] }
+
+  # ---- Is it there? ----
+  - interval: 1m
+    input_series:
+      - { series: 'up{job="w", instance="a"}', values: "1x20 0x40" }
+      - { series: 'aerish_build_info{job="w", instance="a", version="1", crs_version="4"}', values: "1x20" }
+      - { series: 'up{job="w", instance="b"}', values: "1x60" }
+      - { series: 'aerish_build_info{job="w", instance="b", version="1", crs_version="4"}', values: "1x60" }
+    promql_expr_test:
+      - { expr: 'ALERTS{alertstate="firing"}', eval_time: 22m, exp_samples: [] }
+      - expr: 'ALERTS{alertstate="firing"}'
+        eval_time: 50m
+        exp_samples:
+          - { labels: 'ALERTS{alertname="AerishEngineAway", alertstate="firing", severity="critical", job="w", instance="a"}', value: 1 }
+
+  # The only engine is away: one alert, not two.
+  - interval: 1m
+    input_series:
+      - { series: 'up{job="w", instance="a"}', values: "1x20 0x40" }
+      - { series: 'aerish_build_info{job="w", instance="a", version="1", crs_version="4"}', values: "1x20" }
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing"}'
+        eval_time: 50m
+        exp_samples:
+          - { labels: 'ALERTS{alertname="AerishEngineAway", alertstate="firing", severity="critical", job="w", instance="a"}', value: 1 }
+
+  # The port was never opened, or nobody scrapes it.
+  - interval: 1m
+    input_series:
+      - { series: 'up{job="w", instance="a"}', values: "0x60" }
+    promql_expr_test:
+      - { expr: 'ALERTS{alertstate="firing"}', eval_time: 9m, exp_samples: [] }
+      - expr: 'ALERTS{alertstate="firing"}'
+        eval_time: 11m
+        exp_samples:
+          - { labels: 'ALERTS{alertname="AerishNoNumbers", alertstate="firing", severity="critical"}', value: 1 }
+
+  - interval: 1m
+    input_series:
+      - { series: 'aerish_build_info{job="w", instance="a", version="1", crs_version="4"}', values: "1x60" }
+      - { series: 'aerish_start_time_seconds{job="w", instance="a"}', values: "0x9 600x4 900x4 1200x40" }
+    promql_expr_test:
+      - { expr: 'ALERTS{alertstate="firing"}', eval_time: 19m, exp_samples: [] }
+      - expr: 'ALERTS{alertstate="firing"}'
+        eval_time: 21m
+        exp_samples:
+          - { labels: 'ALERTS{alertname="AerishRestarts", alertstate="firing", severity="critical", job="w", instance="a"}', value: 1 }
+      - { expr: 'ALERTS{alertstate="firing"}', eval_time: 55m, exp_samples: [] }
+
+  # ---- Does it do what was set? ----
+  - interval: 1m
+    input_series:
+      - { series: 'aerish_build_info{job="w", instance="a", version="1", crs_version="4"}', values: "1x60" }
+      - { series: 'aerish_sites_unserved{job="w", instance="a"}', values: "0x9 1x50" }
+      - { series: 'aerish_site_errors{job="w", instance="a"}', values: "0x9 1x50" }
+      - { series: 'aerish_config_ok{job="w", instance="a"}', values: "1x60" }
+      - { series: 'aerish_config_ok{job="w", instance="b"}', values: "1x9 0x50" }
+      - { series: 'aerish_virtual_patches_ok{job="w", instance="a"}', values: "1x9 0x50" }
+      - { series: 'aerish_jwks_up{job="w", instance="a", site="api.example.com"}', values: "1x9 0x50" }
+    promql_expr_test:
+      - { expr: 'ALERTS{alertstate="firing"}', eval_time: 11m, exp_samples: [] }
+      - expr: 'ALERTS{alertstate="firing"}'
+        eval_time: 20m
+        exp_samples:
+          - { labels: 'ALERTS{alertname="AerishSiteNotServed", alertstate="firing", severity="critical", job="w", instance="a"}', value: 1 }
+          - { labels: 'ALERTS{alertname="AerishSettingsNotLoaded", alertstate="firing", severity="warning", job="w", instance="a"}', value: 1 }
+          - { labels: 'ALERTS{alertname="AerishSettingsNotLoaded", alertstate="firing", severity="warning", job="w", instance="b"}', value: 1 }
+          - { labels: 'ALERTS{alertname="AerishVirtualPatchesNotLoaded", alertstate="firing", severity="warning", job="w", instance="a"}', value: 1 }
+          - { labels: 'ALERTS{alertname="AerishTokenKeysAway", alertstate="firing", severity="critical", job="w", instance="a", site="api.example.com"}', value: 1 }
+
+  # An emergency of an hour is no alert. "On" blocks more, not less.
+  - interval: 5m
+    input_series:
+      - { series: 'aerish_build_info{job="w", instance="a", version="1", crs_version="4"}', values: "1x70" }
+      - { series: 'aerish_engine_override{job="w", instance="a", mode="DetectionOnly"}', values: "0x11 1x11 0x11 1x34" }
+      - { series: 'aerish_engine_override{job="w", instance="a", mode="Off"}', values: "0x70" }
+      - { series: 'aerish_engine_override{job="w", instance="b", mode="On"}', values: "1x70" }
+    promql_expr_test:
+      - { expr: 'ALERTS{alertstate="firing"}', eval_time: 1h55m, exp_samples: [] }
+      - { expr: 'ALERTS{alertstate="firing"}', eval_time: 4h50m, exp_samples: [] }
+      - expr: 'ALERTS{alertstate="firing"}'
+        eval_time: 5h10m
+        exp_samples:
+          - { labels: 'ALERTS{alertname="AerishProtectionSwitchedOff", alertstate="firing", severity="critical", job="w", instance="a"}', value: 1 }
+
+  # ---- Certificates: 13 days, two hours and 20 days left. Several engines, one alert ----
+  - interval: 1m
+    input_series:
+      - { series: 'aerish_build_info{job="w", instance="a", version="1", crs_version="4"}', values: "1x120" }
+      - { series: 'aerish_certificate_expiry_time_seconds{job="w", instance="a", site="soon.example.com"}', values: "1123200x120" }
+      - { series: 'aerish_certificate_expiry_time_seconds{job="w", instance="b", site="soon.example.com"}', values: "1123200x120" }
+      - { series: 'aerish_certificate_expiry_time_seconds{job="w", instance="a", site="now.example.com"}', values: "7200x120" }
+      - { series: 'aerish_certificate_expiry_time_seconds{job="w", instance="a", site="fine.example.com"}', values: "1728000x120" }
+    promql_expr_test:
+      - expr: 'ALERTS{alertstate="firing"}'
+        eval_time: 30m
+        exp_samples:
+          - { labels: 'ALERTS{alertname="AerishCertificateEndsNow", alertstate="firing", severity="critical", job="w", site="now.example.com"}', value: 1 }
+      - expr: 'ALERTS{alertstate="firing"}'
+        eval_time: 90m
+        exp_samples:
+          - { labels: 'ALERTS{alertname="AerishCertificateEnds", alertstate="firing", severity="warning", job="w", site="soon.example.com"}', value: 1 }
+          - { labels: 'ALERTS{alertname="AerishCertificateEnds", alertstate="firing", severity="warning", job="w", site="now.example.com"}', value: 1 }
+          - { labels: 'ALERTS{alertname="AerishCertificateEndsNow", alertstate="firing", severity="critical", job="w", site="now.example.com"}', value: 1 }
+
+  # ---- The applications: all servers away, one of two away, one answer in ten an error ----
+  - interval: 1m
+    input_series:
+      - { series: 'aerish_build_info{job="w", instance="a", version="1", crs_version="4"}', values: "1x60" }
+      - { series: 'aerish_origin_up{job="w", instance="a", site="all.example.com", origin="http://10.0.0.1:80"}', values: "1x9 0x50" }
+      - { series: 'aerish_origin_up{job="w", instance="a", site="all.example.com", origin="http://10.0.0.2:80"}', values: "0x60" }
+      - { series: 'aerish_origin_up{job="w", instance="a", site="one.example.com", origin="http://10.0.0.3:80"}', values: "1x60" }
+      - { series: 'aerish_origin_up{job="w", instance="a", site="one.example.com", origin="http://10.0.0.4:80"}', values: "1x9 0x50" }
+      - { series: 'aerish_responses_total{job="w", instance="a", site="bad.example.com", class="2xx"}', values: "0+90x60" }
+      - { series: 'aerish_responses_total{job="w", instance="a", site="bad.example.com", class="5xx"}', values: "0+10x60" }
+      - { series: 'aerish_responses_total{job="w", instance="b", site="bad.example.com", class="2xx"}', values: "0+90x60" }
+      - { series: 'aerish_responses_total{job="w", instance="b", site="bad.example.com", class="5xx"}', values: "0+10x60" }
+    promql_expr_test:
+      # The second server of all.example.com was away from the start, for less than ten minutes.
+      - { expr: 'ALERTS{alertstate="firing"}', eval_time: 9m, exp_samples: [] }
+      - expr: 'ALERTS{alertstate="firing"}'
+        eval_time: 30m
+        exp_samples:
+          - { labels: 'ALERTS{alertname="AerishApplicationAway", alertstate="firing", severity="critical", job="w", instance="a", site="all.example.com"}', value: 1 }
+          - { labels: 'ALERTS{alertname="AerishServerOfApplicationAway", alertstate="firing", severity="warning", job="w", instance="a", site="one.example.com", origin="http://10.0.0.4:80"}', value: 1 }
+          - { labels: 'ALERTS{alertname="AerishApplicationErrors", alertstate="firing", severity="warning", job="w", site="bad.example.com"}', value: 1 }
+
+  # ---- Slow and too small ----
+  - interval: 1m
+    input_series:
+      - { series: 'aerish_build_info{job="w", instance="a", version="1", crs_version="4"}', values: "1x60" }
+      - { series: 'aerish_waf_duration_seconds_bucket{job="w", instance="a", le="0.1"}', values: "0+580x60" }
+      - { series: 'aerish_waf_duration_seconds_bucket{job="w", instance="a", le="0.25"}', values: "0+600x60" }
+      - { series: 'aerish_waf_duration_seconds_bucket{job="w", instance="a", le="+Inf"}', values: "0+600x60" }
+      - { series: 'aerish_waf_duration_seconds_count{job="w", instance="a"}', values: "0+600x60" }
+      - { series: 'aerish_overload_refused_total{job="w", instance="a", reason="inspection"}', values: "0x19 20+20x40" }
+      - { series: 'aerish_connections_refused_total{job="w", instance="a", reason="limit"}', values: "0x19 20+20x40" }
+      - { series: 'aerish_memory_used_bytes{job="w", instance="a"}', values: "800x19 900x40" }
+      - { series: 'aerish_memory_limit_bytes{job="w", instance="a"}', values: "1000x60" }
+      - { series: 'aerish_http2_waiting{job="w", instance="a"}', values: "0x19 20x40" }
+    promql_expr_test:
+      - { expr: 'ALERTS{alertstate="firing"}', eval_time: 14m, exp_samples: [] }
+      - expr: 'ALERTS{alertstate="firing"}'
+        eval_time: 30m
+        exp_samples:
+          - { labels: 'ALERTS{alertname="AerishSlow", alertstate="firing", severity="warning", job="w", instance="a"}', value: 1 }
+          - { labels: 'ALERTS{alertname="AerishOverloaded", alertstate="firing", severity="critical", job="w", instance="a", reason="inspection"}', value: 1 }
+          - { labels: 'ALERTS{alertname="AerishOverloaded", alertstate="firing", severity="critical", job="w", instance="a", reason="limit"}', value: 1 }
+          - { labels: 'ALERTS{alertname="AerishMemoryNearLimit", alertstate="firing", severity="warning", job="w", instance="a"}', value: 1 }
+          - { labels: 'ALERTS{alertname="AerishHttp2Flood", alertstate="firing", severity="warning", job="w", instance="a"}', value: 1 }
+
+  # ---- What it writes and shares ----
+  - interval: 1m
+    input_series:
+      - { series: 'aerish_build_info{job="w", instance="a", version="1", crs_version="4"}', values: "1x60" }
+      - { series: 'aerish_shared_limits_up{job="w", instance="a"}', values: "1x9 0x50" }
+      - { series: 'aerish_sink_enabled{job="w", instance="a", sink="security_log"}', values: "1x60" }
+      - { series: 'aerish_sink_ok{job="w", instance="a", sink="security_log"}', values: "1x9 0x50" }
+      - { series: 'aerish_sink_enabled{job="w", instance="a", sink="clickhouse_events"}', values: "1x60" }
+      - { series: 'aerish_sink_ok{job="w", instance="a", sink="clickhouse_events"}', values: "1x60" }
+      - { series: 'aerish_sink_dropped_total{job="w", instance="a", sink="clickhouse_events"}', values: "0x9 5+5x50" }
+    promql_expr_test:
+      - { expr: 'ALERTS{alertstate="firing"}', eval_time: 12m, exp_samples: [] }
+      - expr: 'ALERTS{alertstate="firing"}'
+        eval_time: 20m
+        exp_samples:
+          - { labels: 'ALERTS{alertname="AerishSharedLimitsAway", alertstate="firing", severity="warning", job="w", instance="a"}', value: 1 }
+          - { labels: 'ALERTS{alertname="AerishEventsLost", alertstate="firing", severity="warning", job="w", instance="a", sink="security_log"}', value: 1 }
+          - { labels: 'ALERTS{alertname="AerishEventsLost", alertstate="firing", severity="warning", job="w", instance="a", sink="clickhouse_events"}', value: 1 }

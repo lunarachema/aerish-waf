@@ -40,7 +40,7 @@ async function changePassword(req, res, ctx) {
   passwords.checkNewPassword(b.new, { username: ctx.user, field: 'new' });
   if (b.new === b.current) throw fail(400, 'Choose a password you do not use yet.', null, { field: 'new' });
   const hash = await passwords.hashPassword(b.new);
-  accounts.updateUser(ctx.user, (r) => { Object.assign(r, hash); delete r.env_bootstrap; delete r.must_change; });
+  accounts.updateUser(ctx.user, (r) => { Object.assign(r, hash); delete r.env_bootstrap; delete r.must_change; accounts.ownSignIn(r); });
   const ended = sessions.endAll(ctx.user, ctx.jti);
   auditLog(req, 'account.password', { actor: ctx.user, detail: 'other sessions ended: ' + ended });
   return sendJson(res, 200, { ok: true, sessions_ended: ended });
@@ -91,7 +91,10 @@ async function handleMfa(req, res, action, method, ctx) {
     if (mfa.isOn(accounts.getUser(ctx.user))) throw fail(409, 'The second sign-in step is already on. Turn it off first to use another app.', null, { code: 'mfa_on' });
     if (!mfa.pending(accounts.getUser(ctx.user))) throw fail(409, 'This took too long. Start again and scan the new picture.', null, { code: 'mfa_expired' });
     const a = attempt(req, ctx);
-    const codes = accounts.updateUser(ctx.user, (r) => mfa.confirm(r, code) || false);
+    const codes = accounts.updateUser(ctx.user, (r) => {
+      const fresh = mfa.confirm(r, code) || false; if (fresh && r.source) accounts.ownSignIn(r); // there is no password of their own to choose
+      return fresh;
+    });
     if (!codes) { a.failed(); throw fail(400, 'That code does not fit. Check that the time on your phone is right, then type the newest code.', null, { field: 'code', code: 'wrong_code' }); }
     a.success();
     auditLog(req, 'mfa.enable', { actor: ctx.user });

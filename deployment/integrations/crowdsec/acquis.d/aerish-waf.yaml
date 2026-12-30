@@ -1,0 +1,5 @@
+# To /etc/crowdsec/acquis.d/aerish-waf.yaml, with the folder of your installation.
+filenames:
+  - /opt/aerish-waf/deployment/server/data/security-logs/blocked-*.jsonl
+labels:
+  type: aerish-waf

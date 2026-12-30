@@ -6,6 +6,7 @@ const { apiSecurityLines } = require('./nginx-api');
 const { writeDlpRules } = require('./nginx-dlp');
 const { comment, dollarLine, q } = require('./nginx-text');
 const { bypassRuleActive, normalizeTlsMin, sanToken } = require('./policy');
+const { guarded } = require('./routes');
 const waf = require('./waf');
 const { SEMANTIC_RULE_IDS_FALLBACK, loadCategoryIdsSync } = require('./waf');
 const {
@@ -286,6 +287,18 @@ function pathRuleLocations(site, proxyBody) {
   return out.join('\n');
 }
 
+// nginx knows no sign-in and no servers per path (site.routes, lib/routes.js), and the Console
+// refuses them here. A site that was written for the Coraza engine keeps its protected paths
+// shut. At server level, so that no location below can open one; $uri is decoded already.
+function closedRoutes(site) {
+  const start = (r) => {
+    if (r.match === 'regex') return '^(?:' + String(r.path).replace(/^\^/, '') + ')';
+    if (r.path === '/' && r.match !== 'exact') return '^/(?!\\.well-known/acme-challenge/)';
+    return '^' + String(r.path).replace(/\/$/, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + (r.match === 'exact' ? '/?$' : '(/|$)');
+  };
+  return (Array.isArray(site.routes) ? site.routes : []).filter((r) => r && r.path && guarded(r)).map((r) => '    if ($uri ~* ' + q(start(r)) + ') { return 403; }').join('\n');
+}
+
 // Per-site VPN/Proxy/Tor gate. `geo $aerish_vpn` is defined once at http context
 // (vpn-blocklist.conf, included before the site blocks); here we just consume it.
 // Emitted at the TOP of the server block, BEFORE `location /`, but AFTER the ACME
@@ -464,10 +477,11 @@ function customRuleLines(site, indent) {
   const lines = [i + '# Custom rules (virtual patching).', i + 'set $aerish_deny_custom 0;'];
   for (const r of rules) {
     const v = customRuleVar(r);
-    if (!v) continue;
+    // Several conditions, other comparisons and rules that only record exist in the Coraza engine.
+    if (!v || r.enabled === false || (r.action || 'block') !== 'block' || !['equals', 'regex', 'regex_i'].includes(r.op || 'equals')) continue;
     const opTok = r.op === 'regex' ? '~' : (r.op === 'regex_i' ? '~*' : '=');
     // Expressions are taken as they are; in a text nginx would look for variables.
-    const value = r.op === 'equals' ? q(r.value, dollarVar(site)) : q(r.value);
+    const value = (r.op || 'equals') === 'equals' ? q(r.value, dollarVar(site)) : q(r.value);
     lines.push(i + 'if (' + v + ' ' + opTok + ' ' + value + ') { set $aerish_deny_custom 1; }' + (r.description ? '  # ' + comment(r.description) : ''));
   }
   lines.push(
@@ -772,6 +786,7 @@ function buildConf(site) {
   // Bypass/path rules reuse proxyLocationBody (which now carries the VPN gate).
   const bypassLocations = bypassRuleLocations(site, proxyLocationBody);
   const pathLocations = pathRuleLocations(site, proxyLocationBody);
+  const shutPaths = closedRoutes(site);
   // Branded WAF block/rate-limit pages (error_page + internal locations).
   const brandLines = blockPageLocations('    ');
   // GLOBAL IP blocklist: server-level `deny` lines applied to EVERY site (covers
@@ -819,6 +834,7 @@ function buildConf(site) {
     brandLines,
     acmeLocation,
     (httpDataplane || null),
+    (shutPaths || null),
     (bypassLocations || null),
     (pathLocations || null),
     '',
@@ -844,6 +860,7 @@ function buildConf(site) {
     brandLines,
     acmeLocation,
     (httpsDataplane || null),
+    (shutPaths || null),
     (bypassLocations || null),
     (pathLocations || null),
     '',

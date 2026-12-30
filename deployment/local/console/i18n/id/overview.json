@@ -89,5 +89,6 @@
   "The certificate of {domain} is for another name": "Sertifikat {domain} dibuat untuk nama lain",
   "Visitors may not reach your sites.": "Pengunjung mungkin tidak bisa membuka situs Anda.",
   "The Console cannot read the events": "Console tidak bisa membaca kejadian",
-  "Attacks are still stopped, but you cannot see them here.": "Serangan tetap dihentikan, tetapi tidak terlihat di sini."
+  "Attacks are still stopped, but you cannot see them here.": "Serangan tetap dihentikan, tetapi tidak terlihat di sini.",
+  "Attacks reach your servers until the emergency setting is taken out.": "Serangan sampai ke server Anda sampai pengaturan darurat itu dihapus."
 }

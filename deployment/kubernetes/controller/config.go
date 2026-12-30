@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"k8s.io/apimachinery/pkg/types"
+	ctrl "sigs.k8s.io/controller-runtime"
 )
 
 type config struct {
@@ -120,8 +121,8 @@ func readConfig() (config, error) {
 		if err := json.Unmarshal([]byte(raw), &c.options.defaults); err != nil {
 			return c, fmt.Errorf("SITE_DEFAULTS: %w", err)
 		}
-		for _, key := range structural {
-			delete(c.options.defaults, key)
+		if dropped := withoutStructural(c.options.defaults); len(dropped) > 0 {
+			ctrl.Log.Info("these settings have no effect in controller.siteDefaults, because an Ingress or route decides them", "settings", dropped)
 		}
 	}
 	return c, nil

@@ -130,11 +130,11 @@ func buildCRSWordVariant(text string, v crsWordVariant) (string, error) {
 	switch {
 	case v.stripAnchor:
 		if !strings.HasPrefix(operator, anchored) || strings.Count(operator, anchored) != 1 {
-			return "", errors.New("operator no longer starts with " + anchored)
+			return "", fmt.Errorf("operator no longer starts with %q", anchored)
 		}
 		operator = plain + strings.TrimPrefix(operator, anchored)
 	case !strings.HasPrefix(operator, plain) || strings.HasPrefix(operator, `"@rx (?i)(?:^`):
-		return "", errors.New("operator no longer starts with " + plain)
+		return "", fmt.Errorf("operator no longer starts with %q", plain)
 	}
 	if !strings.HasSuffix(operator, `)"`) {
 		return "", errors.New("operator no longer ends with the command group")

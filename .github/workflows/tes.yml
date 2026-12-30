@@ -1,32 +1,122 @@
+# What has to be right before a change is taken in. Every step runs on your own computer too, in the main folder.
 name: Tes
 on:
   push: { branches: [main] }
   pull_request:
+  workflow_call:   # rilis.yml: a version that fails here is not published
 permissions:
   contents: read
 jobs:
   mesin:
-    runs-on: ubuntu-latest
+    name: Engine
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    defaults: { run: { working-directory: deployment/dev/coraza } }
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16  # v6.5.0
         with: { go-version: "1.26", cache-dependency-path: deployment/dev/coraza/go.sum }
-      - run: go vet ./... && go test ./...
-        working-directory: deployment/dev/coraza
-  serangan:
-    runs-on: ubuntu-latest
+      - run: test -z "$(gofmt -l . | tee /dev/stderr)"
+      - run: go vet ./...
+      - run: go test -timeout 20m ./...
+      - run: go run honnef.co/go/tools/cmd/staticcheck@v0.7.0 ./...
+
+  balapan:
+    name: Engine, race detector (${{ matrix.part }} of 3)
+    strategy: { fail-fast: false, matrix: { part: [1, 2, 3] } }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16  # v6.5.0
+        with: { go-version: "1.26", cache-dependency-path: deployment/dev/coraza/go.sum }
+      - run: go vet ./...
+      - name: a third of the tests
+        env: { PART: "${{ matrix.part }}" }
+        run: |
+          tests="$(go test -list '^(Test|Fuzz|Example)' . | grep -E '^(Test|Fuzz|Example)' | awk -v i="$PART" 'NR % 3 == i - 1' | paste -sd'|' -)"
+          test -n "$tests"
+          go test -race -timeout 40m -run "^($tests)\$" .
+        working-directory: deployment/dev/coraza
+
+  serangan:
+    name: Attacks and OWASP CRS
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16  # v6.5.0
         with: { go-version: "1.26", cache-dependency-path: deployment/dev/coraza/go.sum }
       - run: tests/engine/run.sh
+      - run: go test tests/crs/send.go tests/crs/send_test.go
+      - run: UNCHANGED=1 tests/crs/run.sh
+      - run: go test tests/bench/load.go tests/bench/capacity.go tests/bench/load_test.go
+
+  pengendali:
+    name: Ingress controller
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    defaults: { run: { working-directory: deployment/kubernetes/controller } }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16  # v6.5.0
+        with: { go-version: "1.26", cache-dependency-path: deployment/kubernetes/controller/go.sum }
+      - run: test -z "$(gofmt -l . | tee /dev/stderr)"
+      - run: go vet ./...
+      - run: go test -race -timeout 15m ./...
+      - run: go run honnef.co/go/tools/cmd/staticcheck@v0.7.0 ./...
+
   console:
-    runs-on: ubuntu-latest
+    name: ${{ matrix.folder }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     strategy:
+      fail-fast: false
       matrix: { folder: [console, dashboard] }
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38  # v6.5.0
         with: { node-version: 22 }
       - run: node --test
         working-directory: deployment/local/${{ matrix.folder }}
+
+  paket:
+    name: Chart, manifest, alerts, compose, scripts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6.1.0
+        with: { persist-credentials: false }
+      - run: helm lint deployment/kubernetes/chart/aerish-waf
+      - run: deployment/kubernetes/test/chart.sh
+      - name: helm template with every example
+        run: |
+          for f in deployment/kubernetes/examples/values-*.yaml; do
+            echo "== $f"
+            helm lint deployment/kubernetes/chart/aerish-waf -f "$f" > /dev/null
+            helm template t deployment/kubernetes/chart/aerish-waf -f "$f" --api-versions gateway.networking.k8s.io/v1 > /dev/null
+          done
+      - run: deployment/kubernetes/build-manifest.sh --check
+      - run: tools/release-test.sh
+      # The engine's own tests compare the names in these rules with its real /metrics.
+      - name: alert rules
+        run: docker run --rm --network none -v "$PWD/deployment/monitoring:/rules:ro" -w /rules --entrypoint promtool prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c test rules alerts.test.yaml
+      - name: docker compose config
+        run: |
+          export CONSOLE_SECRET=only-for-this-check CLICKHOUSE_PASSWORD=only-for-this-check
+          cd deployment/server
+          docker compose --profile traffic config -q
+          for f in docker-compose.*.yml; do echo "== $f"; docker compose -f docker-compose.yml -f "$f" config -q; done
+          docker compose -f ../dev/coraza/docker-compose.yml config -q
+          docker compose -f ../integrations/crowdsec/docker-compose.yml config -q --no-env-resolution
+      - name: shellcheck
+        run: |
+          scripts="deployment/server/aerish $(git ls-files '*.sh')"
+          for f in $scripts; do bash -n "$f"; done
+          docker run --rm --network none -v "$PWD:/src:ro" -w /src koalaman/shellcheck-alpine:stable@sha256:267bcb337f0fc1ff95b8670ee44fe9bfcb0306a922fadbdf5d54df094a0060ac \
+            shellcheck -x -P SCRIPTDIR -S warning -e SC2034 $scripts

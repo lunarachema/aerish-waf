@@ -48,8 +48,8 @@ func probeHeaders(t *testing.T, policy, path string, hdr map[string]string) head
 
 // The Referer of every sub-request is the page URL. A query value that starts with a
 // Unix command word (`id`, `ip`, `top`, `eval`...) matched CRS 932239 (PL2) and blocked
-// favicon, images and /api/auth/session after the idle-timeout logout on staging
-// (2026-11-28, /signin?reason=idle-timeout).
+// favicon, images and /api/auth/session after an idle-timeout logout
+// (/signin?reason=idle-timeout).
 func TestRefererQueryWordsNotRCE(t *testing.T) {
 	base := "https://" + crsTestHost
 	referers := []string{
@@ -80,7 +80,7 @@ func TestRefererQueryWordsNotRCE(t *testing.T) {
 }
 
 // Only the Referer target left 932237-932239. Shell syntax in the Referer, and command
-// words in the User-Agent, still block on the staging policy.
+// words in the User-Agent, still block at the policy standard.
 func TestRefererExclusionStaysNarrow(t *testing.T) {
 	base := "https://" + crsTestHost
 	cases := []struct {
@@ -118,9 +118,8 @@ func TestRefererExclusionStaysNarrow(t *testing.T) {
 func TestRefererExclusionCompilesWithoutRCERules(t *testing.T) {
 	off := false
 	sites := map[string]site{
-		"rce off":         {Policy: "standard", Protection: protectionCfg{RCE: &off}},
-		"932239 excepted": {Policy: "standard", RuleExceptions: []ruleException{{RuleID: 932239}}},
-		"932237-9 except": {Policy: "strict", RuleExceptions: []ruleException{{RuleID: 932237}, {RuleID: 932238}, {RuleID: 932239}}},
+		"rce off":        {Policy: "standard", Protection: protectionCfg{RCE: &off}},
+		"rce off strict": {Policy: "strict", Protection: protectionCfg{RCE: &off}},
 	}
 	for name, s := range sites {
 		s.Domain, s.Mode = crsTestHost, "block"

@@ -5,10 +5,12 @@
 // ---------------------------------------------------------------------------
 const { URL } = require('url');
 const accounts = require('./accounts');
+const approval = require('./approval');
 const auth = require('./auth');
 const passwords = require('./passwords');
 const sessions = require('./sessions');
 const sso = require('./sso-config');
+const { ssoChanged } = require('./sso-change');
 const tokens = require('./tokens');
 const { auditLog, readAudit, verifyAudit } = require('./audit');
 const { clientIp, ipMatcher } = require('./client-address');
@@ -100,7 +102,7 @@ function allSessions(req, res, pathname, method, ctx) {
 async function apiTokens(req, res, pathname, method, ctx) {
   if (method === 'GET' && pathname === '/api/tokens') return sendJson(res, 200, { ok: true, tokens: tokens.listTokens(), roles: accounts.ROLES, default_days: tokens.DEFAULT_DAYS, max_days: tokens.MAX_DAYS });
   if (method === 'POST' && pathname === '/api/tokens') {
-    const { token, record } = await tokens.createToken(await readJson(req), ctx.user);
+    const { token, record } = await tokens.createToken(await readJson(req), ctx.user, approval.personOf(ctx));
     auditLog(req, 'token.create', { actor: ctx.user, target: record.name, detail: 'role=' + record.role + ' until=' + (record.expires_at || 'no end') });
     return sendJson(res, 201, { ok: true, token, ...record });
   }
@@ -114,9 +116,10 @@ async function apiTokens(req, res, pathname, method, ctx) {
 async function ssoConfig(req, res, method, ctx) {
   if (method === 'GET') return sendJson(res, 200, { ok: true, config: sso.publicSso(), roles: accounts.ROLES, warnings: sso.warningsOf(sso.getSso()) });
   if (method !== 'PUT') throw unknown();
-  const warnings = await sso.saveSso(await readJson(req));
+  const patch = await readJson(req); const noted = approval.required(); // not before the body: it can take its time
+  const { warnings, changes } = await sso.saveSso(patch, noted ? approval.behind(ctx) : null);
   const config = sso.publicSso();
-  auditLog(req, 'sso.config.update', { actor: ctx.user, detail: 'oidc=' + config.oidc.enabled + ' ldap=' + config.ldap.enabled });
+  ssoChanged(changes, config, { req, ctx, noted });
   return sendJson(res, 200, { ok: true, config, warnings });
 }
 

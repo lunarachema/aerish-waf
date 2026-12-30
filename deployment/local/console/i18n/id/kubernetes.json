@@ -209,5 +209,11 @@
   "The WafPolicy has a problem": "WafPolicy bermasalah",
   "The namespaces cannot be read, so no route is let in": "Namespace tidak bisa dibaca, jadi tidak ada route yang diterima",
   "The choice of namespaces is wrong, so no route is let in": "Pilihan namespace salah, jadi tidak ada route yang diterima",
-  "The route itself has annotations for the sign-in or CORS. Change those with kubectl.": "Route ini sendiri punya anotasi untuk syarat masuk atau CORS. Ubah dengan kubectl."
+  "The route itself has annotations for the sign-in or CORS. Change those with kubectl.": "Route ini sendiri punya anotasi untuk syarat masuk atau CORS. Ubah dengan kubectl.",
+  "Saved, with a remark": "Tersimpan, dengan catatan",
+  "Pods of the application": "Pod aplikasi",
+  "Pods and maintenance": "Pod dan pemeliharaan",
+  "WebSockets and AI crawlers": "WebSocket dan perayap AI",
+  "The cluster did not keep all of {list}, because its definition of WafPolicy is older. Update the custom resource definition, then save again.": "Klaster tidak menyimpan seluruh isi {list}, karena definisi WafPolicy di sana lebih lama. Perbarui custom resource definition, lalu simpan lagi.",
+  "Paths, their servers and a sign-in belong to the Ingress or the route itself. Set them there.": "Path, servernya, dan login diatur di Ingress atau route-nya sendiri. Atur di sana."
 }

@@ -259,6 +259,7 @@ hr { height: 1px; margin: 20px 0; border: 0; background: var(--line); }
 .btn:not(.btn-primary):not(.btn-danger)[aria-busy="true"]::after { border-color: var(--ink-2) transparent var(--ink-2) var(--ink-2); }
 .icon-btn { display: inline-grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 1px solid transparent; border-radius: var(--r-m); background: transparent; color: var(--ink-2); cursor: pointer; }
 .icon-btn:hover { background: var(--surface-3); color: var(--ink); text-decoration: none; }
+.icon-btn:disabled { opacity: .35; background: none; cursor: not-allowed; }
 .icon-btn.menu-btn { display: none; }
 .link-btn { text-align: left; padding: 4px 0; border: 0; background: none; color: var(--brand); font: 500 14px/1.4 var(--font); cursor: pointer; }
 .link-btn:hover { text-decoration: underline; }
@@ -428,6 +429,7 @@ input:disabled, select:disabled, textarea:disabled { background-color: var(--sur
 .rule[open] > summary .icon:first-child { transform: rotate(90deg); }
 .rule .rule-title { min-width: 0; flex: 1; overflow-wrap: anywhere; }
 .rule .rule-title span { display: block; font-size: 13px; color: var(--ink-3); }
+.rule .rule-title .field-error span { color: inherit; }
 .rule-body { padding: 14px; border-top: 1px solid var(--line); }
 
 /* Sticky bar that appears while a form has unsaved changes. */
@@ -440,7 +442,8 @@ input:disabled, select:disabled, textarea:disabled { background-color: var(--sur
 .tabs a, .tabs button { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 8px 12px; border: 0; border-radius: var(--r-m); background: none; color: var(--ink-2); font: 400 14px/1.35 var(--font); text-align: left; cursor: pointer; }
 .tabs a:hover, .tabs button:hover { background: var(--surface-3); color: var(--ink); text-decoration: none; }
 .tabs [aria-current="true"], .tabs [aria-selected="true"] { background: var(--surface-3); color: var(--ink); font-weight: 600; }
-.tabs .state { width: 8px; height: 8px; margin-left: auto; border-radius: 50%; background: var(--warn); }
+/* relative: its hidden word would otherwise stand outside the row that scrolls and widen a small page. */
+.tabs .state { position: relative; width: 8px; height: 8px; margin-left: auto; border-radius: 50%; background: var(--warn); }
 .tabs .state[hidden] { display: none; }
 
 /* ---- Notice, empty state, skeleton ----------------------------------------- */
@@ -532,7 +535,7 @@ dialog::backdrop { background: var(--scrim); }
 .diff { display: grid; gap: 10px; }
 .diff > div { border: 1px solid var(--line); border-radius: var(--r-m); overflow: hidden; }
 .diff b { display: block; padding: 8px 12px; font-size: 14px; background: var(--surface-2); }
-.diff del, .diff ins { display: block; padding: 7px 12px; font-size: 13.5px; text-decoration: none; overflow-wrap: anywhere; }
+.diff del, .diff ins { display: block; padding: 7px 12px; font-size: 13.5px; text-decoration: none; white-space: pre-line; overflow-wrap: anywhere; }
 .diff del { background: var(--danger-soft); } .diff del::before { content: "\2212\00a0\00a0"; color: var(--danger); font-weight: 700; }
 .diff ins { background: var(--ok-soft); } .diff ins::before { content: "+\00a0\00a0"; color: var(--ok); font-weight: 700; }
 pre { margin: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r-m); background: var(--surface-2); font: 13px/1.55 var(--mono); overflow-x: auto; }

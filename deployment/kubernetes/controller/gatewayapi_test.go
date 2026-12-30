@@ -739,6 +739,36 @@ func TestGatewayTimeouts(t *testing.T) {
 	}
 }
 
+func TestGatewaySessionPersistence(t *testing.T) {
+	for _, kind := range []string{"HTTPRoute", "GRPCRoute"} {
+		for spec, want := range map[string]string{
+			"{}": "cookie", "{type: Cookie, cookieConfig: {lifetimeType: Session}}": "cookie",
+			"{sessionName: x, absoluteTimeout: 1h, cookieConfig: {lifetimeType: Permanent}}": "cookie, but sessionName, absoluteTimeout, cookieConfig.lifetimeType of",
+			"{type: Header}": "no effect",
+		} {
+			tr := newGWLab(t, gwHTTP+"kind: "+kind+"\nmetadata: {name: r}\nspec: {parentRefs: [{name: gw}], hostnames: [a.test], rules: [{sessionPersistence: "+spec+", backendRefs: [{name: web, port: 80}]}, {backendRefs: [{name: api, port: 80}]}]}").run()
+			got := []string{}
+			for _, r := range siteOf(t, tr, "a.test")["routes"].([]engineRoute) {
+				if r.Sticky != nil {
+					got = append(got, r.Sticky.Mode)
+				}
+			}
+			mode, told, _ := strings.Cut(want, ", ")
+			if want == "no effect" {
+				mode, told = "", want
+			}
+			expect(t, kind+" "+spec, strings.Join(got, " "), mode) // of the first rule only
+			said := ""
+			for _, n := range tr.notes {
+				said += n.message
+			}
+			if (told == "") != (said == "") || !strings.Contains(said, told) {
+				t.Errorf("%s %s: told %q, want %q", kind, spec, said, told)
+			}
+		}
+	}
+}
+
 func TestGatewayGRPC(t *testing.T) {
 	l := newGWLab(t, gwHTTP+`
 kind: GRPCRoute

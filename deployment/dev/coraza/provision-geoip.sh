@@ -1,49 +1,11 @@
 #!/bin/sh
-# =============================================================================
-# provision-geoip.sh - provision the IP->country dataset the Coraza data plane
-#                      needs for GEO blocking (enrich.go's stdlib CSV backend).
-# =============================================================================
+# Fetches another list of countries and address ranges for the engine (GEOIP_CIDR_FILE, geoip.go). Nobody needs
+# this: the Console and the gateway image bring a list of their own.
 #
-# WHY THIS EXISTS
-#   deployment/dev/coraza/enrich.go does per-site geo blocking (geo_block =
-#   {mode:block|allow, countries:[...]}). To resolve a client IP -> ISO country
-#   it needs an IP->country data source at runtime. Two backends behind one
-#   interface (geoDB):
-#     (a) a MaxMind .mmdb  at env GEOIP_DB          - PREFERRED, but inert as
-#         shipped (enrich.go carries NO maxminddb import; newMMDB returns nil),
-#         so today the CSV path below is what actually makes geo work.
-#     (b) a stdlib CSV/CIDR file at env GEOIP_CIDR_FILE - 100% stdlib, works now.
-#   With NEITHER present, geo blocking is a graceful, logged no-op (VPN/DLP are
-#   unaffected). This script provisions (b) so geo can actually block/allow.
-#
-# EXACT FORMAT enrich.go's cidrCountryDB LOADER EXPECTS (loadCIDRCountryDB)
-#   It auto-detects by the first 2 bytes of the file:
-#     * gzip magic (0x1f 0x8b)  -> the Console's DELTA-ENCODED gzipped IPv4 CSV
-#       (the geoip.js dataset). Each text line is:
-#             <startDelta>,<length>,<CC>
-#       decoded as: start = prevEnd + 1 + startDelta ; end = start + length
-#       with prevEnd initialised to -1. CC = ISO alpha-2. This is byte-for-byte
-#       the format deployment/local/console/geoip.js writes/reads
-#       (data/ip-country-ipv4.csv.gz), so Coraza deliberately REUSES the
-#       Console's own dataset - copy it verbatim and it loads as-is.
-#     * anything else -> a PLAIN text file, one range per line, either:
-#             <CIDR>,<CC>        e.g.  8.8.8.0/24,US
-#             <CIDR> <CC>        e.g.  8.8.8.0/24 US
-#             <start>-<end> <CC> e.g.  8.8.8.0-8.8.8.255 US
-#       '#' comments and blank lines ignored. IPv4 only (the fallback resolves
-#       IPv4 only; mount a real .mmdb via GEOIP_DB for IPv6 country lookup).
-#
-#   This script emits the PLAIN format for the MaxMind/DB-IP/offline-sample
-#   paths, and COPIES the gzipped delta CSV verbatim for the Console-reuse path.
-#   Both are accepted by the same loader.
-#
-# HONEST CAVEATS
-#   * MaxMind GeoLite2 needs a FREE license key (env LICENSE_KEY). Without it we
-#     fall back to the DB-IP lite dataset (CC BY 4.0) or the Console's own dataset.
-#   * Geo accuracy depends entirely on dataset FRESHNESS. IP->country allocations
-#     drift; a stale file mislabels/omits ranges. Re-run this periodically.
-#   * The fallback is IPv4-only. IPv6 clients resolve to "unknown" (treated as
-#     not-listed: denied under an allow-list, passed under a block-list).
+# The result is a text file with one range per line, "8.8.8.0/24,US", IPv4 only, or a copy of the list of the
+# Console. MaxMind GeoLite2 needs a free licence key (LICENSE_KEY). DB-IP Lite is CC BY 4.0: where its results are
+# shown, the text "IP Geolocation by DB-IP" is required, see THIRD_PARTY.md. Ranges change owners, so run it again
+# from time to time.
 #
 # USAGE
 #   sh provision-geoip.sh                 # auto: console-reuse -> download -> sample
@@ -59,7 +21,6 @@
 #                 (default: ../../local/console/data/ip-country-ipv4.csv.gz)
 #   LICENSE_KEY   MaxMind GeoLite2 license key (required for the maxmind source)
 #   NO_NETWORK    set to 1 to skip all downloads (offline: console-reuse or sample)
-# =============================================================================
 set -eu
 
 # ---- Resolve script dir (so relative defaults work from anywhere) -----------
@@ -67,9 +28,7 @@ set -eu
 SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 
 # ---- Config / defaults ------------------------------------------------------
-# Default OUT: enrich.go's feedDir defaults to dirname(SITES_JSON) (=/data in
-# the container), and GEOIP_CIDR_FILE is what the loader reads. For local runs we
-# stage it under ./data next to this script; mount that as /data (see footer).
+# Next to this script; mount the folder as /data.
 OUT=${OUT:-"$SCRIPT_DIR/data/ip-country-ipv4.csv.gz"}
 SOURCE=${SOURCE:-auto}
 CONSOLE_DB=${CONSOLE_DB:-"$SCRIPT_DIR/../../local/console/data/ip-country-ipv4.csv.gz"}
@@ -111,7 +70,7 @@ fetch() {
 }
 
 # ---- Source (a): reuse the Console's existing dataset -----------------------
-# The Console's geoip.js writes/reads the SAME gzipped delta CSV that enrich.go
+# The Console's geoip.js writes/reads the SAME gzipped delta CSV that geoip.go
 # loads, so we can copy it VERBATIM (no conversion). We probe a few known paths.
 try_console() {
 	for _p in \
@@ -122,7 +81,7 @@ try_console() {
 	do
 		if [ -f "$_p" ] && [ -s "$_p" ]; then
 			# Sanity: must be gzip (delta CSV) - the loader keys off the magic.
-			if head -c 2 -- "$_p" 2>/dev/null | od -An -tx1 2>/dev/null | grep -qi '1f 8b'; then
+			if head -c 2 -- "$_p" 2>/dev/null | od -An -tx1 2>/dev/null | tr -d ' ' | grep -qi 1f8b; then
 				cp -- "$_p" "$OUT"
 				log "copied Console dataset (gzipped delta CSV, geoip.js format): $_p -> $OUT"
 				return 0
@@ -218,13 +177,13 @@ try_dbip() {
 # external dataset. Written in the PLAIN "CIDR,CC" form the loader parses. This
 # is NOT a real geo dataset - it only lets you prove the geo path end-to-end.
 try_sample() {
-	# NOTE: enrich.go's plain parser only strips '#' at the START of a line - a
+	# NOTE: the plain parser of geoip.go only strips '#' at the START of a line - a
 	# trailing "…US  # comment" would make the CC field "US  # COMMENT" and be
 	# rejected (len != 2). So EVERY comment goes on its OWN line; data lines are
 	# strictly "<CIDR>,<CC>" with nothing after the CC.
 	cat > "$OUT" <<-'EOF'
 		# Aerish Coraza - tiny SAMPLE ip-country dataset (offline smoke-test only).
-		# Plain "<CIDR>,<CC>" form; parsed by enrich.go loadCIDRCountryDB fallback.
+		# Plain "<CIDR>,<CC>" form; read by geoip.go.
 		# NOT a real dataset - replace with the Console/MaxMind/DB-IP data for prod.
 		# Comments MUST be on their own line (trailing comments break the CC field).
 		#
@@ -281,7 +240,7 @@ _bytes=$(wc -c < "$OUT" | tr -d ' ')
 log ""
 log "DONE. source=$provisioned  file=$OUT  bytes=$_bytes"
 log ""
-log "Point the Coraza data plane at it via GEOIP_CIDR_FILE (enrich.go reads this):"
+log "Name it in GEOIP_CIDR_FILE:"
 log ""
 log "  # docker-compose.yml (deployment/dev/coraza):"
 log "  environment:"
@@ -295,5 +254,4 @@ log ""
 log "  # or plain env for a local (non-container) run:"
 log "  GEOIP_CIDR_FILE=\"$OUT\" ./coraza-waf"
 log ""
-log "On load enrich.go logs: 'geo: loaded N IPv4 country ranges from <file>'."
 log "Reminder: geo accuracy depends on dataset freshness - re-run to refresh."

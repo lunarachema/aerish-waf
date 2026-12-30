@@ -75,7 +75,7 @@ function facts(p, site) {
     trusted: c.trusted_chain && days >= 0 && !f.error, status, error: f.error,
     subject: c.subject, issuer_dn: c.issuer_dn, serial: c.serial, fingerprint_sha256: c.fingerprint_sha256, valid_from: c.valid_from,
     key_type: f.key_type, self_signed: c.self_signed, staging: c.staging, lets_encrypt: c.lets_encrypt, chain_incomplete: c.chain_incomplete,
-    directory: f.note.directory || null, updated_at: f.updated_at,
+    directory: f.note.directory || null, updated_at: f.updated_at, uploaded_here: f.note.source === 'custom',
   };
 }
 

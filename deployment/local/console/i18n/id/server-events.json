@@ -62,7 +62,6 @@
   "The server answers, but does not know this page or domain. Check that the domain is set up on that server.": "Server menjawab, tetapi tidak mengenal halaman atau domain ini. Pastikan domainnya sudah diatur di server itu.",
   "The server sends visitors to HTTPS by itself. Choose https here, otherwise visitors go round in circles.": "Server mengarahkan pengunjung ke HTTPS. Pilih https di sini, kalau tidak pengunjung akan berputar-putar.",
   "This name is already in use by another site here.": "Nama ini sudah dipakai situs lain di sini.",
-  "This WAF does not know its own public address, so it cannot compare. Set WAF_PUBLIC_IP or WAF_PUBLIC_HOSTNAME.": "WAF ini tidak tahu alamat publiknya sendiri, jadi tidak bisa membandingkan. Isi WAF_PUBLIC_IP atau WAF_PUBLIC_HOSTNAME.",
   "This name does not lead anywhere yet. Create the DNS record after adding the site.": "Nama ini belum mengarah ke mana pun. Buat catatan DNS setelah menambahkan situs.",
   "This name still leads to another server. Add and test the site first, then change the DNS record.": "Nama ini masih mengarah ke server lain. Tambahkan dan uji situsnya dulu, baru ubah catatan DNS.",
   "No WAF engine answers. Visitors may not reach your sites. Check that the program for the WAF is running.": "Tidak ada mesin WAF yang menjawab. Pengunjung mungkin tidak bisa membuka situs Anda. Pastikan program WAF berjalan.",
@@ -90,7 +89,6 @@
   "The disk is {percent}% full. Free some space soon, or events and settings can no longer be saved.": "Disk terisi {percent}%. Segera kosongkan ruang, kalau tidak kejadian dan pengaturan tidak bisa disimpan lagi.",
   "There is enough free space ({percent}% used).": "Ruang kosong cukup (terpakai {percent}%).",
   "The public address of this WAF is {address}.": "Alamat publik WAF ini adalah {address}.",
-  "The Console does not know the public address of this WAF, so it cannot check DNS records. Set WAF_PUBLIC_IP.": "Console tidak tahu alamat publik WAF ini, jadi tidak bisa memeriksa catatan DNS. Isi WAF_PUBLIC_IP.",
   "The licence is valid for {days} more days.": "Lisensi berlaku {days} hari lagi.",
   "There is no valid licence for this number of sites. Open the page License.": "Tidak ada lisensi yang berlaku untuk jumlah situs ini. Buka halaman Lisensi.",
   "Attacks on web applications are stopped": "Serangan ke aplikasi web dihentikan",
@@ -123,5 +121,8 @@
   "This report shows what was switched on and recorded. It supports an audit, but it is no certificate.": "Laporan ini menunjukkan apa yang dinyalakan dan dicatat. Laporan ini mendukung audit, tetapi bukan sertifikat.",
   "No event was recorded so far. If your sites have visitors, check that the WAF writes its log to the folder that the Console reads.": "Belum ada kejadian yang tercatat. Kalau situs Anda sudah ada pengunjungnya, pastikan WAF menulis log ke folder yang dibaca Console.",
   "WAF engines answering: {n}.": "Mesin WAF yang menjawab: {n}.",
-  "WAF engines answering: {n} of {expected}.": "Mesin WAF yang menjawab: {n} dari {expected}."
+  "WAF engines answering: {n} of {expected}.": "Mesin WAF yang menjawab: {n} dari {expected}.",
+  "Error page of your application": "Halaman error dari aplikasi Anda",
+  "Your application answered with an error (code 500 to 599), or did not answer at all. The visitor did nothing wrong, and nobody was refused.": "Aplikasi Anda menjawab dengan error (kode 500 sampai 599), atau tidak menjawab sama sekali. Pengunjung tidak berbuat salah, dan tidak ada yang ditolak.",
+  "Look at the log of your application at this time. The WAF only writes such answers down, because error pages can show details that help attackers.": "Lihat log aplikasi Anda pada jam ini. WAF hanya mencatat jawaban seperti ini, karena halaman error bisa memperlihatkan rincian yang membantu penyerang."
 }

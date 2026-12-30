@@ -9,7 +9,10 @@ const geoip = require('../geoip');
 const re2 = require('./re2');
 const { bool, ips, isObject, list, moment, object, oneOf, text, whole } = require('./check');
 const { PROTECTION_KEYS, WAF_ENGINE } = require('./config');
+const { customRules } = require('./custom-rules');
 const openapi = require('./openapi');
+const { pemBlocks } = require('./pem');
+const { routesCheck } = require('./routes');
 const exceptions = require('./site-exceptions');
 
 const DOMAIN = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/;
@@ -42,8 +45,8 @@ const needName = (kind, name, field, c) => {
 };
 const certificates = (v, field, c) => {
   if (v === '') return '';
-  const found = typeof v === 'string' && v.length < 500000 ? v.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g) : null;
-  try { for (const pem of found || ['none']) new crypto.X509Certificate(pem); return v; } catch (_) { return c.bad(field, 'Paste the certificate from -----BEGIN CERTIFICATE----- to -----END CERTIFICATE-----.'); }
+  const found = typeof v === 'string' && v.length < 500000 ? pemBlocks(v) : [];
+  try { for (const pem of found.length ? found : ['none']) new crypto.X509Certificate(pem); return v; } catch (_) { return c.bad(field, 'Paste the certificate from -----BEGIN CERTIFICATE----- to -----END CERTIFICATE-----.'); }
 };
 
 // ---- Origins --------------------------------------------------------------------
@@ -76,7 +79,15 @@ const serverName = text(253, (s, field, c) => (HOST.test(s) || net.isIP(s) ? s :
 // ---- Rules -----------------------------------------------------------------------
 const MATCH = oneOf('exact', 'prefix', 'regex');
 // What a path may look like depends on `match`, so it is checked after the other fields.
-const rulePath = (o, field, c) => (!o.path ? c.bad(field + '.path', 'Enter a path.') : o.match === 'regex' ? expression(1000)(o.path, field + '.path', c) : path(o.path, field + '.path', c));
+const NEVER = 'Every path begins with /, so this expression would never be found. Put the / in front, for example /admin.';
+const rulePath = (o, field, c) => {
+  if (!o.path) return c.bad(field + '.path', 'Enter a path.');
+  if (o.match !== 'regex') return path(o.path, field + '.path', c);
+  const s = expression(1000)(o.path, field + '.path', c);
+  // The engine looks from the first sign on (requestpath.go, newPathMatcher). Older rules may be written like this.
+  if (s && !re2.possible(s.startsWith('^') ? s : '^' + s, '/')) c.warn(field + '.path', NEVER);
+  return s;
+};
 const pathRule = object({
   path: [text(1000), ''], match: [MATCH, 'prefix'], methods: [methods, () => []], action: [oneOf('block', 'allow_only_ips'), 'block'], ips: [ips(), () => []],
 }, (o, field, c) => {
@@ -86,16 +97,6 @@ const pathRule = object({
 const bypassRule = object({
   path: [text(1000), ''], match: [MATCH, 'prefix'], source_ips: [ips(), () => []], expires_at: [moment, () => null], reason: [text(500), ''],
 }, (o, field, c) => { rulePath(o, field, c); });
-
-const customRule = object({
-  field: [oneOf('uri', 'arg', 'header', 'cookie', 'method', 'ip')], op: [oneOf('equals', 'regex', 'regex_i'), 'equals'], value: [text(1000), ''], name: [partName], description: [text(200)],
-}, (o, field, c) => {
-  if (!o.field) c.bad(field + '.field', 'Choose what the rule looks at.');
-  if (['arg', 'header', 'cookie'].includes(o.field)) needName(o.field, o.name, field + '.name', c);
-  if (!o.value) return void c.bad(field + '.value', 'Enter the text or expression the rule looks for.');
-  if (o.op !== 'equals') expression(1000, o.op === 'regex_i')(o.value, field + '.value', c);
-  else if (o.field === 'ip' && !net.isIP(o.value)) c.bad(field + '.value', 'Enter one IP address. For ranges use the blocked addresses of the site.');
-});
 
 const rateLimitShape = object({
   enabled: [bool, false], rate: [whole(0, 10000), 0], burst: [whole(0, 100000)], key: [oneOf('ip', 'header', 'cookie', 'arg', 'ip+arg', 'auth', 'jwt_sub'), 'ip'], name: [partName, ''],
@@ -151,7 +152,9 @@ const REFERRER = ['', 'no-referrer', 'no-referrer-when-downgrade', 'origin', 'or
 const permissions = (v, field, c) => {
   const s = headerText(4000)(v, field, c);
   for (const part of s ? s.match(/(?:[^,"(]|"[^"]*"|\([^)]*\))+/g) || [s] : []) {
-    if (!/^\s*[a-z][a-z0-9-]*=(\*|self|\((?:\s*(?:\*|self|src|"[^"\s]+")\s*)*\))\s*$/.test(part)) {
+    // Spaces only before a word: allowed on both sides, every space could be read in two
+    // ways, and a text of 160 characters stopped the Console for minutes.
+    if (!/^\s*[a-z][a-z0-9-]*=(\*|self|\((?:\s*(?:\*|self|src|"[^"\s]+"))*\s*\))\s*$/.test(part)) {
       return c.bad(field, 'This part is not written correctly: {part}. Example: geolocation=(self "https://maps.example.com"), camera=()', { part: part.trim().slice(0, 80) });
     }
   }
@@ -203,30 +206,52 @@ const bodyLimit = object({
 // Does an uploaded file contain what its name says?
 const fileType = text(20, (s, field, c) => { const x = s.toLowerCase().replace(/^\*?\./, ''); return /^[a-z0-9]{1,10}$/.test(x) ? x : c.bad(field, 'Enter file types like jpg or pdf: letters and digits, 10 at most.'); });
 const uploadCheck = object({ mode: [oneOf('off', 'monitor', 'block'), 'off'], allow: [list(fileType, 50, { split: true, unique: true })], block_archives: [bool] });
+// ---- Speed, maintenance, servers ----------------------------------------------------
+// The engine takes these as the beginning of a path, not as a pattern.
+const START = 'Write how the path begins, starting with /, without the name of the site and without the signs * ? #.';
+const pathStart = (v, field, c) => { const s = text(512, (x) => (/^\/[^\s?#*]*$/.test(x) ? x : c.bad(field, START)))(v, field, c); return s === '' ? c.bad(field, START) : s; }; // text() lets an empty one pass
+const pathStarts = list(pathStart, 100, { split: true, unique: true });
+const cache = object({
+  enabled: [bool, false], paths: [pathStarts, () => []], max_mb: [whole(1, 65536)], stale_if_error: [whole(0, 31622400)],
+}, (o, field, c) => { if (o.enabled && !o.paths.length) c.bad(field + '.paths', 'Enter at least one path. Without it nothing is kept.'); });
+const maintenance = object({
+  enabled: [bool, false], until: [moment], message: [text(300)], allow_ips: [ips(), () => []],
+}, (o, field, c) => {
+  if (o.until === null) delete o.until;
+  if (o.enabled && o.until && Date.parse(o.until) <= Date.now()) c.bad(field + '.until', 'This time is over, so the site would stay open. Choose a later time, or leave it empty.');
+});
+const botBlock = object({ enabled: [bool, false], block_empty_ua: [bool, false], ai_training: [bool] }, (o, field, c) => {
+  if (o.ai_training && WAF_ENGINE !== 'coraza') c.bad(field + '.ai_training', 'This setting needs the Coraza engine. This installation runs nginx.');
+});
 const sw = (on) => object({ enabled: [bool, on] });
+const originOptions = object({ host_header: [oneOf('site', 'origin')], response_timeout: [whole(0, 3600)], connect_timeout: [whole(1, 60)], tls_verify: [bool], ca_pem: [certificates], server_name: [serverName] });
+const healthCheck = object({ path: [path], interval: [whole(5, 3600)], eject_errors: [bool] });
+const sticky = object({ mode: [oneOf('off', 'cookie'), 'off'] });
 const allOn = () => Object.fromEntries(PROTECTION_KEYS.map((k) => [k, true]));
 
 // name: [check, default]. Without a default a missing field stays away, which the engine
 // reads as "as before".
 const FIELDS = {
   domain: [domain], aliases: [list(alias, 100, { split: true })], origins: [origins],
-  origin_options: [object({ host_header: [oneOf('site', 'origin')], response_timeout: [whole(0, 3600)], connect_timeout: [whole(1, 60)], tls_verify: [bool], ca_pem: [certificates], server_name: [serverName] })],
-  health_check: [object({ path: [path], interval: [whole(5, 3600)] })],
+  origin_options: [originOptions], health_check: [healthCheck], sticky: [sticky], maintenance: [maintenance],
+  routes: [routesCheck({ MATCH, header, healthCheck, method, origin, originOptions, originParts, rulePath, sticky })],
   policy: [oneOf('basic', 'standard', 'strict'), 'standard'], mode: [oneOf('off', 'monitor', 'block'), 'block'],
   tls: [oneOf('automatic', 'custom', 'off'), 'automatic'], tls_min: [oneOf('1.1', '1.2', '1.3'), '1.2'], redirect: [bool, false],
   protection: [object(Object.fromEntries(PROTECTION_KEYS.map((k) => [k, [bool, true]]))), allOn],
   rate_limit: [rateLimit, () => ({ enabled: false, rate: 0, burst: 0, key: 'ip', name: '' })], rate_rules: [rateRules],
   access_rules: [accessRules, () => ({ allow_ips: [], block_ips: [], trusted_ips: [] })], path_rules: [list(pathRule, 200), () => []], bypass_rules: [list(bypassRule, 200), () => []],
-  custom_rules: [list(customRule, 100), () => []], rule_exceptions: [ruleExceptions, () => []],
+  custom_rules: [customRules({ country, expression, method, needName, partName, path }), () => []], rule_exceptions: [ruleExceptions, () => []],
   vpn_block: [object({ enabled: [bool, false], level: [oneOf('standard', 'strict'), 'standard'], extra_cidrs: [ips(), () => []] }), () => ({ enabled: false, level: 'standard', extra_cidrs: [] })],
-  geo_block: [geoBlock, () => ({ mode: 'off', countries: [] })], bot_block: [object({ enabled: [bool, false], block_empty_ua: [bool, false] }), () => ({ enabled: false, block_empty_ua: false })],
+  geo_block: [geoBlock, () => ({ mode: 'off', countries: [] })], bot_block: [botBlock, () => ({ enabled: false, block_empty_ua: false })],
   challenge: [sw(false), () => ({ enabled: false })], dynamic_protection: [sw(false), () => ({ enabled: false })], semantic: [sw(true), () => ({ enabled: true })],
   security_headers: [securityHeaders, () => ({ hsts: HSTS(), csp: '', x_frame_options: '', referrer_policy: '', permissions_policy: '', coop: '', corp: '' })],
   conn_limit: [whole(0, 10000), 0], mtls: [mtls, () => ({ enabled: false, mode: 'require', ca_pem: '' })],
-  api_security: [openapi.apiSecurity({ header, methods, pathRegex: expression(2000) }), openapi.EMPTY],
+  api_security: [openapi.apiSecurity({ header, methods, pathRegex: expression(2000), pathStart, pathStarts }), openapi.EMPTY],
   dlp: [dlp, () => ({ enabled: false, mode: 'monitor', detectors: NO_DETECTORS() })], body_limit: [bodyLimit], crs_allowed_methods: [methods], upload_check: [uploadCheck],
+  websocket: [object({ mode: [oneOf('off', 'monitor', 'block'), 'off'], max_message_kb: [whole(1, 4096)] })],
+  compression: [object({ enabled: [bool, false], html: [bool, false] })], cache: [cache],
 };
 // Settings only the Coraza engine knows.
-const CORAZA_ONLY = ['aliases', 'rate_rules', 'origin_options', 'health_check', 'body_limit', 'crs_allowed_methods', 'upload_check'];
+const CORAZA_ONLY = ['aliases', 'rate_rules', 'origin_options', 'health_check', 'routes', 'body_limit', 'crs_allowed_methods', 'upload_check', 'sticky', 'maintenance', 'websocket', 'compression', 'cache'];
 
-module.exports = { CORAZA_ONLY, DOMAIN, FIELDS };
+module.exports = { CORAZA_ONLY, DOMAIN, FIELDS, HOST };

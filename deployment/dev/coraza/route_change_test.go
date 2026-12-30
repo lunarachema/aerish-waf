@@ -34,7 +34,7 @@ func TestReplacePrefix(t *testing.T) {
 		{"/a", "/", "/xyz", "/xyz/a"},
 		{"/foo/%252e%252e/a", "/foo", "/x", "/x/%252e%252e/a"},
 	} {
-		cr, err := compileRoute(site{Domain: "a.test"}, siteRoute{Path: c[1], ReplacePrefix: &c[2]})
+		cr, err := compileRoute(site{Domain: "a.test"}, siteRoute{Path: c[1], ReplacePrefix: &c[2]}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -113,7 +113,7 @@ func TestRouteRedirect(t *testing.T) {
 		if s.Routes[0].Path == "" {
 			s.Routes[0].Path = "/"
 		}
-		cr, err := compileRoute(s, s.Routes[0])
+		cr, err := compileRoute(s, s.Routes[0], nil)
 		if err != nil {
 			t.Fatalf("%s: %v", c.route, err)
 		}
@@ -139,7 +139,7 @@ func TestRouteRedirect(t *testing.T) {
 		}
 	}
 	// A host nobody can have is not sent back.
-	cr, _ := compileRoute(site{}, siteRoute{Path: "/", Redirect: &routeRedirect{}})
+	cr, _ := compileRoute(site{}, siteRoute{Path: "/", Redirect: &routeRedirect{}}, nil)
 	r := httptest.NewRequest("GET", "/x", nil)
 	for _, host := range []string{"", "a.test@evil.test", "a.test/evil", "a b", "*.test", "a.test\r\nX: y"} {
 		r.Host = host

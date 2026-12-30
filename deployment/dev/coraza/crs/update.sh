@@ -19,7 +19,7 @@ curl -fsSL -o "$tmp/key.asc" https://coreruleset.org/security.asc
 mkdir -m 700 "$tmp/gnupg"
 gpg --homedir "$tmp/gnupg" --batch --quiet --import "$tmp/key.asc"
 gpg --homedir "$tmp/gnupg" --batch --status-fd 1 --verify "$tmp/$name.asc" "$tmp/$name" 2>/dev/null |
-  grep -q "^\[GNUPG:\] VALIDSIG .*$key\$" || { echo "The signature of $name is not valid. Nothing was changed." >&2; exit 1; }
+  grep "^\[GNUPG:\] VALIDSIG .*$key\$" >/dev/null || { echo "The signature of $name is not valid. Nothing was changed." >&2; exit 1; }
 
 tar -xzf "$tmp/$name" -C "$tmp"
 new="$tmp/coreruleset-$version"

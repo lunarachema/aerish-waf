@@ -62,7 +62,7 @@ spec:
       containers:
         - name: console
           image: {{ printf "%s:%s" $c.image.repository (default .Chart.AppVersion $c.image.tag) }}
-          imagePullPolicy: {{ $c.image.pullPolicy }}
+          imagePullPolicy: {{ include "aerish.pullPolicy" $c.image }}
           env:
             - { name: AERISH_VERSION, value: {{ .Chart.AppVersion | quote }} }
             - { name: WAF_ENGINE, value: coraza }
@@ -104,6 +104,9 @@ spec:
             - { name: ACME_EMAIL, value: {{ $c.acme.email | quote }} }
             - { name: ACME_DIRECTORY, value: {{ $c.acme.directory | quote }} }
             - { name: TZ, value: {{ $c.timezone | quote }} }
+            {{- with dig "language" "" $c }}
+            - { name: CONSOLE_LANG, value: {{ . | quote }} }
+            {{- end }}
             {{- with $c.extraEnv }}{{ toYaml . | nindent 12 }}{{ end }}
           ports:
             - { name: http, containerPort: 4000 }

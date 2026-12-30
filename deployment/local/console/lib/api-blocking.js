@@ -3,13 +3,14 @@
 // Who is refused on every site, or on one.
 //   GET  /api/blocklist
 //   POST /api/blocklist { ip | ips: [..] or text, scope: "global"|domain, note, expires_at, confirm }
-//   DELETE /api/blocklist/<ip>?scope=
+//   DELETE /api/blocklist/<ip>?scope=            202 { pending } when a second person has to agree
 //   GET, POST /api/threat/bans { ip, reason, ttl_minutes }   DELETE /api/threat/bans/<ip>
 //   GET, PUT /api/threat/settings { enforce_feeds, enforce_bans, auto_ban }   POST /api/threat/refresh
 //   GET  /api/vpn-feed   POST /api/vpn-feed/refresh
 // ---------------------------------------------------------------------------
 const { URL } = require('url');
 const { can } = require('./accounts');
+const approval = require('./approval');
 const { auditLog } = require('./audit');
 const bans = require('./bans');
 const { block, danger, entries, overlap, unblock } = require('./blocklist');
@@ -22,6 +23,7 @@ const { refreshVpnFeeds, vpnFeedStatus } = require('./feeds');
 const { readJson, safeDecode, sendJson } = require('./http');
 const { normalizeIpOrCidr } = require('./net');
 const { checkSettings, getSettings, saveSettings, settingsDiff } = require('./settings');
+const { runOp } = require('./site-ops');
 const { loadStore } = require('./store');
 const { refreshFeeds, threatState } = require('./threat-feeds');
 
@@ -68,6 +70,9 @@ async function addBlocks(req, res, ctx) {
   const read = linesOf(body).map((input) => ({ input, ip: normalizeIpOrCidr(input) }));
   if (read.length === 1 && !read[0].ip) throw fail(400, NOT_AN_ADDRESS, null, { field: 'ip' });
   const good = [...new Set(read.map((l) => l.ip).filter(Boolean))];
+  // An earlier end lets the address in like a removal does, but there is no change that could wait.
+  const sooner = expires_at && scope !== 'global' && approval.required() && entries().find((e) => e.scope === scope && good.includes(e.ip) && !(Date.parse(e.expires_at) <= Date.parse(expires_at)));
+  if (sooner) throw fail(409, '{ip} is already blocked here for longer, and an earlier end needs a second administrator. Remove the address instead: the removal then waits for approval.', { ip: sooner.ip }, { code: 'approval', field: 'expires_at' });
   const dangers = good.map((ip) => ({ ip, why: danger(ip, scope, clientIp(req)) })).filter((d) => d.why);
   if (dangers.length && body.confirm !== true) {
     const list = dangers.map(({ ip, why }) => { const e = fail(409, why[0], why[1]); return { ip, error: e.message, key: why[0], params: why[1] }; });
@@ -80,6 +85,13 @@ async function addBlocks(req, res, ctx) {
 async function removeBlock(req, res, raw, ctx) {
   const scope = scopeOf(new URL(req.url, 'http://localhost').searchParams.get('scope'));
   const ip = normalizeIpOrCidr(raw) || raw;
+  const site = scope !== 'global' && approval.required() && loadStore().find((s) => s.domain === scope);
+  const mine = (site && site.access_rules && site.access_rules.block_ips) || []; const left = mine.filter((x) => x.toLowerCase() !== ip.toLowerCase());
+  // On one site this is a setting like any other, so this page must not be a way around the approval.
+  if (left.length < mine.length) {
+    const r = await runOp({ type: 'patch', id: site.id, body: { access_rules: { ...site.access_rules, block_ips: left } } }, { req, ctx });
+    return r.pending ? sendJson(res, 202, { ok: true, pending: r.pending }) : sendJson(res, 200, listAnswer({ removed: ip, scope }));
+  }
   const removed = await unblock(scope, [ip], { req, ctx });
   if (!removed.length) throw fail(404, 'This address is not blocked.', null, { code: 'not_found' });
   return sendJson(res, 200, listAnswer({ removed: ip, scope }));

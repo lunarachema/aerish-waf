@@ -17,20 +17,22 @@ const wafPolicySchema = "../../kubernetes/chart/aerish-waf/files/site-settings.s
 
 // notInPolicy: the Ingress decides these, and "id" style fields that are only for the Console.
 var notInPolicy = map[string]bool{
-	"domain": true, "aliases": true, "tls": true, "origins": true, "routes": true, "origin_options": true, "health_check": true,
+	"domain": true, "aliases": true, "tls": true, "origins": true, "routes": true, "origin_options": true, "health_check.path": true, "health_check.interval": true,
 	"wildcard_deep": true,
 }
 
 var schemaChoices = map[string][]string{
-	"policy": {"basic", "standard", "strict"}, "mode": {"off", "monitor", "block"}, "tls_min": {"1.1", "1.2", "1.3"},
+	"websocket.mode": {"off", "monitor", "block"}, "sticky.mode": {"off", "cookie"}, "policy": {"basic", "standard", "strict"}, "mode": {"off", "monitor", "block"}, "tls_min": {"1.1", "1.2", "1.3"},
 	"geo_block.mode": {"off", "block", "allow"}, "geo_block.unknown": {"allow", "block"},
 	"vpn_block.level": {"standard", "strict"}, "upload_check.mode": {"off", "monitor", "block"}, "dlp.mode": {"block", "monitor", "redact"},
-	"mtls.mode": {"optional", "require"}, "rate_rules.action": {"block", "monitor"}, "path_rules.action": {"block", "allow_only_ips"},
-	"api_security.openapi.check": {"off", "monitor", "block"},
+	"mtls.mode": {"optional", "require"}, "rate_rules.action": {"block", "monitor"}, "path_rules.action": {"block", "allow_only_ips"}, "custom_rules.action": {"block", "log", "challenge"},
+	"api_security.openapi.check": {"off", "monitor", "block"}, "api_security.graphql.mode": {"off", "monitor", "block"}, "api_security.graphql.introspection": {"allow", "block"},
+	"api_security.jwt.mode": {"off", "monitor", "block"},
 }
 
 func schemaOf(t reflect.Type, path string) map[string]any {
-	if t == reflect.TypeFor[json.RawMessage]() {
+	textOrList := path == "custom_rules.value" || path == "custom_rules.when.value"
+	if t == reflect.TypeFor[json.RawMessage]() || textOrList {
 		return map[string]any{"x-kubernetes-preserve-unknown-fields": true}
 	}
 	switch t.Kind() {

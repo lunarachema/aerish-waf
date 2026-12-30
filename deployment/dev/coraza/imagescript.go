@@ -6,6 +6,7 @@ import "bytes"
 
 // serverScriptMarkers are long enough (5+ bytes, case-insensitive) that a chance
 // hit inside compressed image data is negligible, so they are matched anywhere.
+// Each has to start with "<", see namesServerScript.
 var serverScriptMarkers = [][]byte{
 	[]byte("<?php"),
 	[]byte("<%@ page"),
@@ -20,8 +21,8 @@ var phpShortEcho = []byte("<?=")
 //
 // The 3-byte PHP short echo tag "<?=" occurs by chance in compressed PNG/JPEG
 // data (about once per 16 MiB of random bytes, so a multi-MB photo hits it
-// roughly 5-20% of the time; a 380 KB PNG was blocked on 2026-11-26). For a part that starts with a known binary image
-// signature it therefore only counts when it is followed by something PHP can
+// roughly 5-20% of the time, and a PNG of 380 KB has been refused for it). For a
+// part that starts with a known binary image signature it therefore only counts when it is followed by something PHP can
 // actually run: a run of text bytes that ends in "?>" or at the end of the
 // file. A polyglot needs exactly that, because PHP prints the binary bytes
 // around the tag and stops parsing at "?>". Parts without a binary image
@@ -36,11 +37,8 @@ const longTextRun = 1 << 10
 
 // hasServerScript checks a piece of a picture; last says that nothing follows.
 func hasServerScript(data []byte, binary, last bool) bool {
-	lower := bytes.ToLower(data)
-	for _, marker := range serverScriptMarkers {
-		if bytes.Contains(lower, marker) {
-			return true
-		}
+	if namesServerScript(data) {
+		return true
 	}
 	if !binary {
 		return bytes.Contains(data, phpShortEcho)
@@ -63,6 +61,24 @@ func hasServerScript(data []byte, binary, last bool) bool {
 		pos = end
 	}
 	return false
+}
+
+// namesServerScript looks for serverScriptMarkers from one "<" to the next. A copy in lower
+// case took most of the time of an upload.
+func namesServerScript(data []byte) bool {
+	for {
+		i := bytes.IndexByte(data, '<')
+		if i < 0 {
+			return false
+		}
+		data = data[i:]
+		for _, marker := range serverScriptMarkers {
+			if len(data) >= len(marker) && data[1]|0x20 == marker[1]|0x20 && bytes.EqualFold(data[:len(marker)], marker) {
+				return true
+			}
+		}
+		data = data[1:]
+	}
 }
 
 // phpShortEchoTail scans the text run after a "<?=" tag. It returns where the

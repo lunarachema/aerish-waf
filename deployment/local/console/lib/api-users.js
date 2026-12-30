@@ -4,6 +4,7 @@
 //   PUT /api/users/:name { role?, disabled?, password?, must_change?, reset_mfa?, unlock? }
 //   DELETE /api/users/:name
 const accounts = require('./accounts');
+const approval = require('./approval');
 const mfa = require('./mfa');
 const limits = require('./login-limits');
 const passwords = require('./passwords');
@@ -33,8 +34,10 @@ async function create(req, res, ctx) {
   accounts.updateUsers((users) => {
     if (accounts.similarName(users, name)) throw fail(409, 'There is already an account named {name}.', { name: accounts.similarName(users, name) }, { code: 'duplicate', field: 'username' });
     users[name] = { role, disabled: false, mfa: { enabled: false, secret: null }, ...hash, ...(must ? { must_change: true } : {}), created_at: accounts.nowIso(), updated_at: accounts.nowIso() };
+    accounts.giveSignIn(users[name], approval.personOf(ctx));
   });
   auditLog(req, 'user.create', { actor: ctx.user, target: name, detail: 'role=' + role });
+  if (role === 'admin') approval.administratorGiven(name, ctx.user);
   return answer(res, 201);
 }
 
@@ -52,14 +55,17 @@ async function update(req, res, ctx, name) {
     passwords.checkNewPassword(b.password, { username: name });
     hash = await passwords.hashPassword(b.password);
   }
+  let administrator = false; // of whom somebody else decided the role or the sign-in just now
   accounts.updateUsers((users) => {
-    const r = users[name];
+    const r = users[name]; const before = r && r.role;
     if (!r) throw fail(404, 'This account does not exist.', null, { code: 'not_found' });
-    if (b.role !== undefined && b.role !== r.role) { done.push('role ' + r.role + ' -> ' + b.role); r.role = b.role; r.role_by = 'admin'; }
+    if (b.role !== undefined && b.role !== r.role) { done.push('role ' + r.role + ' -> ' + b.role); accounts.giveRole(r, b.role); r.role_by = 'admin'; }
     if (b.disabled !== undefined && b.disabled !== !!r.disabled) { r.disabled = b.disabled; done.push(b.disabled ? 'turned off' : 'turned on'); }
     if (hash) { Object.assign(r, hash); delete r.env_bootstrap; done.push('new password'); }
     if (b.must_change !== undefined && !r.source) { if (b.must_change) r.must_change = true; else delete r.must_change; if (b.must_change) done.push('must choose a new password'); }
     if (b.reset_mfa) { mfa.turnOff(r); done.push('second step removed'); }
+    if (hash || (b.reset_mfa && !self)) accounts.giveSignIn(r, approval.personOf(ctx));
+    administrator = r.role === 'admin' && !self && (r.role !== before || !!hash || !!b.reset_mfa);
     accounts.keepAnAdmin(users);
     r.updated_at = accounts.nowIso();
   });
@@ -67,6 +73,7 @@ async function update(req, res, ctx, name) {
   if (hash || b.disabled || b.reset_mfa) sessions.endAll(name, self ? ctx.jti : undefined);
   if (!done.length) return answer(res);
   auditLog(req, 'user.update', { actor: ctx.user, target: name, detail: done.join(', ') });
+  if (administrator) approval.administratorGiven(name, ctx.user);
   return answer(res);
 }
 

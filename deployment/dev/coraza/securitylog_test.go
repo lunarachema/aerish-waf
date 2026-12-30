@@ -261,6 +261,48 @@ func TestSecurityLogRecovers(t *testing.T) {
 	}
 }
 
+// A clock that is wrong for a moment must not cost the whole log. When the date is right, for
+// example after the computer slept for a week, the old files go an hour later.
+func TestRetentionSurvivesAJumpOfTheClock(t *testing.T) {
+	dir := t.TempDir()
+	start := time.Date(2026, 11, 13, 22, 30, 0, 0, time.UTC)
+	files := map[string]bool{}
+	for _, name := range []string{"blocked-2026-10-15.jsonl", "blocked-2026-11-01.jsonl", "detected-2026-11-12.jsonl"} {
+		files[name] = true
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	left := func() (n int) {
+		for name := range files {
+			if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+				n++
+			}
+		}
+		return n
+	}
+	now := start
+	a := testAudit(dir, 1<<20, &now)
+	at := func(when time.Time, want int, what string) {
+		t.Helper()
+		now = when
+		a.tick()
+		a.write(wafEvent{Action: "blocked", Host: "a.test"}) // a new file is a reason to clean up too
+		if n := left(); n != want {
+			t.Errorf("%s: %d old files, want %d", what, n, want)
+		}
+	}
+	at(start, 3, "at the start")
+	for range 2 {
+		at(start.AddDate(0, 0, 60), 3, "60 days ahead")
+		at(start.AddDate(0, 0, 60).Add(59*time.Minute), 3, "60 days ahead for an hour")
+		at(start.Add(time.Minute), 3, "right again")
+	}
+	at(start.Add(2*time.Hour), 2, "the next day, as always")
+	at(start.AddDate(0, 0, 60), 2, "60 days later")
+	at(start.AddDate(0, 0, 60).Add(time.Hour), 0, "60 days later and an hour")
+}
+
 func TestSecurityAuditRetentionCoversDetected(t *testing.T) {
 	dir := t.TempDir()
 	for _, name := range []string{"detected-2026-10-14.jsonl", "detected-2026-10-15.jsonl", "detected-notes.jsonl"} {

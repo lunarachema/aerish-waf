@@ -1,7 +1,7 @@
 // Security events: find one request, understand why it was stopped, and act on it.
 // The address bar always holds the current filter, so a view can be bookmarked or sent.
 import { $, api, ApiError, badge, busy, can, confirmDialog, copyable, debounce, empty, failed, fill, fmtExact, fmtNum, h, icon, kv, notice, openDialog, skeletonRows, t, timeEl, toast, tServer } from './ui.js';
-import { choices, field, input, pagedList, select, showErrors } from './forms.js';
+import { choices, endIn, field, input, pagedList, select, showErrors } from './forms.js';
 import { ACTION, ACTION_TONE, countryName, threatName, threatOptions } from './labels.js';
 import { localTime } from './site/exceptions.js';
 
@@ -26,28 +26,31 @@ const set = (k, v) => { f[k] = v; const el = $('[data-f="' + k + '"]'); if (el) 
 
 // ---- One event ---------------------------------------------------------------
 function exceptionDialog(e, d, after) {
-  const rules = (e.matched || []).length ? e.matched : [{ rule_id: e.rule_id, rule_title: e.rule_title }];
-  const boxes = rules.map((r) => h('label.check', h('input', { type: 'checkbox', checked: true, value: r.rule_id, 'data-var': r.variable || '' }), h('span', tServer(r.rule_title || '') || t('Rule {id}', { id: r.rule_id }), h('span.help', t('Rule {id}', { id: r.rule_id }) + (r.variable ? ' · ' + r.variable : '')))));
+  const title = (id) => tServer((e.matched || []).concat({ rule_id: e.rule_id, rule_title: e.rule_title }).find((m) => Number(m.rule_id) === id)?.rule_title || '');
+  const box = (r, checked) => h('label.check', h('input', { type: 'checkbox', checked, value: r.rule_id, 'data-var': r.param || '' }),
+    h('span', tServer(r.rule_title || '') || title(r.rule_id) || t('Rule {id}', { id: r.rule_id }), h('span.help', t('Rule {id}', { id: r.rule_id }) + ' · ' + (r.param || t('the whole rule on this page')))));
+  const boxes = d.exception.rules.map((r) => box(r, true)); const next = (d.companions || []).map((r) => box(r, r.likely));
+  const others = next.length ? h('fieldset', h('legend', t('Rules that would probably stop it next')), h('p.help', { style: 'margin-bottom:8px' }, t('They look for the same kind of attack at the same place.')), h('div.stack-s', next)) : null;
   const until = select([['', t('For good')], ['7', t('7 days')], ['30', t('30 days')], ['90', t('90 days')]]);
   const reason = input({ maxlength: 300, placeholder: t('For example: search field with quotation marks') });
   let where = 'page';
   const go = h('button.btn.btn-primary', { type: 'button', onclick: () => busy(go, async () => {
-    const chosen = boxes.map((b) => $('input', b)).filter((i) => i.checked);
+    const chosen = boxes.concat(where === 'site' ? [] : next).map((b) => $('input', b)).filter((i) => i.checked);
     if (!chosen.length) { toast(t('Choose at least one rule.'), { danger: true }); return; }
     if (where === 'site' && !await confirmDialog({ title: t('Switch the rule off for the whole site?'), text: t('This attack is no longer recognised anywhere on this site.'), confirm: t('Switch off'), danger: true })) return;
-    const body = { event_id: e.id, reason: reason.value.trim() || undefined, expires_at: until.value ? new Date(Date.now() + until.value * 864e5).toISOString() : undefined,
+    const body = { event_id: e.id, reason: reason.value.trim() || undefined, expires_at: endIn(until.value),
       rules: chosen.map((i) => ({ rule_id: Number(i.value), param: where === 'page' && i.dataset.var ? i.dataset.var : undefined })) };
     if (where !== 'site') Object.assign(body, { path: e.path, path_match: 'exact' });
     try {
       const r = await api('/api/sites/' + encodeURIComponent(d.site.id) + '/exceptions', { method: 'POST', body });
       dlg.close(); after();
-      toast(r.pending ? t('Your change waits for a second administrator. Until then the old settings stay in use.') : t('Requests like this one get through from now on.'));
+      toast(r.pending ? t('Your change waits for a second administrator. Until then the old settings stay in use.') : t('Try it again. If it is stopped once more, another check noticed it: press the button there too.'));
     } catch (x) { showErrors(dlg.el, x); }
   }) }, t('Let it through'));
   const dlg = openDialog({ title: t('Blocked by mistake?'), wide: true, body: h('div.form',
     h('p', t('Only do this when you know the request was harmless. Everything else on {domain} stays protected.', { domain: e.host })),
-    h('fieldset', h('legend', t('Rules that stopped it')), h('div.stack-s', boxes)),
-    choices({ legend: t('Where should they stay quiet?'), value: 'page', onchange: (v) => { where = v; }, options: [
+    h('fieldset', h('legend', t('Rules that stopped it')), h('div.stack-s', boxes)), others,
+    choices({ legend: t('Where should they stay quiet?'), value: 'page', onchange: (v) => { where = v; if (others) others.hidden = v === 'site'; }, options: [
       { value: 'page', title: t('Only this field on this page'), text: t('Recommended') + '. ' + e.path }, { value: 'path', title: t('Everything on this page'), text: e.path }, { value: 'site', title: t('For the whole site'), text: t('This attack is no longer recognised anywhere on this site.') }] }),
     h('div.fields', field({ label: t('How long?'), control: until }), field({ label: t('Reason'), control: reason, optional: true }))),
   actions: [h('button.btn', { type: 'button', onclick: () => dlg.close() }, t('Cancel')), go] });
@@ -55,7 +58,7 @@ function exceptionDialog(e, d, after) {
 async function blockIp(e, after) {
   const until = select([['1', t('1 day')], ['7', t('7 days')], ['30', t('30 days')], ['', t('For good')]], { value: '7' });
   if (!await confirmDialog({ title: t('Block {ip}?', { ip: e.ip }), danger: true, confirm: t('Block'), detail: h('div.stack', h('p', t('This address can no longer reach any of your sites. A company or mobile network can share one address among many people.')), field({ label: t('How long?'), control: until })) })) return;
-  const send = async (confirm) => api('/api/blocklist', { method: 'POST', body: { ip: e.ip, note: threatName(e.threat) + ', ' + e.host, expires_at: until.value ? new Date(Date.now() + until.value * 864e5).toISOString() : undefined, confirm } });
+  const send = async (confirm) => api('/api/blocklist', { method: 'POST', body: { ip: e.ip, note: threatName(e.threat) + ', ' + e.host, expires_at: endIn(until.value), confirm } });
   try {
     try { await send(); } catch (x) { if (!(x instanceof ApiError) || x.body.code !== 'confirm_needed' || !await confirmDialog({ title: t('Are you sure?'), text: x.message, danger: true, confirm: t('Block anyway') })) throw x; await send(true); }
     toast(t('{ip} is blocked.', { ip: e.ip })); after();
@@ -72,9 +75,9 @@ async function openEvent(id) {
       const links = [jump(t('{n} events from this address', { n: some(rel.same_ip_24h) }), rel.same_ip_24h, { ip: e.ip }), jump(t('{n} events by this rule', { n: some(rel.same_rule_24h) }), rel.same_rule_24h, { rule: e.rule_id }), jump(t('{n} events on this page', { n: some(rel.same_path_24h) }), rel.same_path_24h, { q: e.path })].filter(Boolean);
       const act = can('operator') ? h('div.row', { style: 'flex-wrap:wrap' },
         d.can_except && d.site ? h('button.btn', { type: 'button', onclick: () => exceptionDialog(e, d, () => dlg.close()) }, icon('check'), t('This was a mistake')) : null,
-        st.blocked || st.banned ? badge(t('Address is blocked'), 'danger', 'ban') : h('button.btn.btn-danger-quiet', { type: 'button', onclick: () => blockIp(e, load) }, icon('ban'), t('Block this address'))) : null;
+        st.blocked || st.banned ? badge(t('Address is blocked'), 'danger', 'ban') : e.threat === 'app_error' ? null : h('button.btn.btn-danger-quiet', { type: 'button', onclick: () => blockIp(e, load) }, icon('ban'), t('Block this address'))) : null;
       fill(body, h('div.stack',
-        h('div.stack-s', h('div.row', badge(ACTION[e.action] || e.action, ACTION_TONE[e.action] || ''), e.severity && SEVERITY[e.severity] ? h('span.muted.small', t('Severity: {level}', { level: SEVERITY[e.severity] })) : null), h('h3', x.title ? tServer(x.title) : threatName(e.threat)), x.text ? h('p', tServer(x.text.params && x.text.params.country ? { ...x.text, params: { ...x.text.params, country: countryName(x.text.params.country) } } : x.text)) : null, x.warning ? notice(tServer(x.warning), 'warn') : null, x.normal ? h('p.small.muted', tServer(x.normal)) : null, x.advice ? notice(tServer(x.advice)) : null),
+        h('div.stack-s', h('div.row', badge(ACTION[e.action] || e.action, ACTION_TONE[e.action] || ''), e.threat !== 'app_error' && e.severity && SEVERITY[e.severity] ? h('span.muted.small', t('Severity: {level}', { level: SEVERITY[e.severity] })) : null), h('h3', x.title ? tServer(x.title) : threatName(e.threat)), x.text ? h('p', tServer(x.text.params && x.text.params.country ? { ...x.text, params: { ...x.text.params, country: countryName(x.text.params.country) } } : x.text)) : null, (x.also || []).map((s) => h('p', tServer(s))), x.warning ? notice(tServer(x.warning), 'warn') : null, x.normal ? h('p.small.muted', tServer(x.normal)) : null, x.advice ? notice(tServer(x.advice)) : null),
         act,
         kv([[t('Time'), fmtExact(e.ts)], [t('Site'), d.site ? h('a', { href: '/sites/' + encodeURIComponent(d.site.id) }, e.host) : e.host], [t('Request'), h('span.mono.break', e.method + ' ' + e.path)], [t('From'), h('span', h('span.mono', e.ip), e.country ? ' · ' + countryName(e.country) : '')], e.status ? [t('Answer sent'), String(e.status)] : null, e.request_id ? [t('Reference'), copyable(e.request_id, t('Reference'))] : null, e.node ? [t('WAF server'), e.node] : null]),
         (e.matched || []).length ? h('div', h('h3', { style: 'margin-bottom:8px' }, t('What the WAF noticed')), h('div.rule-list', e.matched.map((m) => h('div.rule', h('div.rule-head', { style: 'cursor:default' }, h('div.rule-title', h('b', tServer(m.rule_title || '') || t('Rule {id}', { id: m.rule_id })), h('span', t('Rule {id}', { id: m.rule_id }) + (m.variable ? ' · ' + t('found in {name}', { name: m.variable }) : '')))))))) : null,
@@ -132,7 +135,8 @@ list = pagedList({ body: tbody, more, row,
       if (!r.events.length) fill(box, empty(filtered ? 'search' : 'shield-check', filtered ? t('Nothing found') : t('No event in this period'), filtered ? t('Try a longer period or fewer filters.') : t('Blocked and suspicious requests appear here within a few seconds.'), filtered ? h('button.btn', { type: 'button', onclick: () => { KEYS.forEach((k) => { if (k !== 'range') f[k] = ''; }); f.range = f.range || '24h'; drawFilters(); refresh(); } }, t('Clear the filters')) : null));
       else fill(box, table);
     }
-    queueMicrotask(() => { const c = $('#ev-count'); if (c) c.textContent = facets ? t('{n} of {total} events', { n: fmtNum(shown), total: fmtNum(Math.max(facets.total, shown)) }) + (r.truncated ? ' ' + t('(only the newest were searched)') : '') : ''; });
+    // After the rows of this answer are in the table, so that they are counted.
+    setTimeout(() => { const c = $('#ev-count'); if (c) c.textContent = facets ? t('{n} of {total} events', { n: fmtNum(shown), total: fmtNum(Math.max(facets.total, shown)) }) + (r.truncated ? ' ' + t('(only the newest were searched)') : '') : ''; });
     return { items: r.events, next_cursor: r.next_cursor };
   },
   onerror: (e, first) => { box.removeAttribute('aria-busy'); if (first) fill(box, failed(e, refresh)); else toast(e.message, { danger: true }); } });

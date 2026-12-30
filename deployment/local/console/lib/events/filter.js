@@ -9,7 +9,7 @@ const { findSite, groupName } = require('./sites');
 const { threatKey } = require('./threats');
 const { DAY, HOUR, RANGES, dateStart, rangeOf } = require('./time');
 
-const ACTIONS = ['blocked', 'detected', 'challenged', 'allowed', 'redirect'];
+const ACTIONS = ['blocked', 'detected', 'challenged', 'allowed', 'redirect', 'maintenance'];
 const MAX_SPAN = 366 * DAY;
 const bad = (field, sentence) => { throw fail(400, sentence, null, { field }); };
 
@@ -67,7 +67,7 @@ function matcher(f) {
     return hosts.get(host);
   };
   return (e) => e.ts >= f.from && e.ts < f.to
-    && (!f.action || e.action === f.action) && (!f.threat || f.threat.includes(e.threat)) && (!f.rule || e.rule === f.rule)
+    && (!f.attacks || e.threat !== 'app_error') && (!f.action || e.action === f.action) && (!f.threat || f.threat.includes(e.threat)) && (!f.rule || e.rule === f.rule)
     && (!f.method || e.method === f.method) && (!ipFits || ipFits(e.ip)) && (!f.site || siteFits(e.host))
     && (!q || e.path.toLowerCase().includes(q) || e.ip.includes(q) || e.request_id.toLowerCase().includes(q))
     && (!f.country || countryOf(e) === f.country);

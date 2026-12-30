@@ -6,9 +6,9 @@
 // log but with ClickHouse are measured there (lastMinute() in lib/events/clickhouse.js). Only events of the last minute count, so a
 // Console that starts again never alarms about old ones.
 // ---------------------------------------------------------------------------
-const { ATTACKS, ERROR_PAGE, threatKey } = require('../events/threats');
+const { ATTACKS, ERROR_PAGE, NO_ATTACK, threatKey } = require('../events/threats');
 
-const recorded = (e) => !!e && (e.action === 'blocked' || e.action === 'detected') && e.rule_id !== ERROR_PAGE;
+const recorded = (e) => !!e && (e.action === 'blocked' || e.action === 'detected') && e.rule_id !== ERROR_PAGE && !NO_ATTACK.has(threatKey(e.threat));
 const isAttack = (e) => recorded(e) && ATTACKS.has(threatKey(e.threat));
 // The engine writes a flood from one address as one line with a count.
 const weight = (e) => Math.min(1e6, Math.max(1, Math.floor(Number(e.repeat)) || 1));

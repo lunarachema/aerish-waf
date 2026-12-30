@@ -20,6 +20,10 @@ func (p *originPool) rewrite(pr *httputil.ProxyRequest) {
 		removeUpgrade(h)
 	}
 	h.Del("Http2-Settings")
+	h.Del("Expect") // our server says "100 Continue" itself, the origin would do it a second time or never
+	if q := reqFrom(in.Context()); q == nil || !q.grpc {
+		pr.Out.Trailer = nil // headers after the body, which no rule has seen; HTTP allows to drop them
+	}
 	if in.ProtoMajor >= 2 && pr.Out.Body != nil {
 		pr.Out.Body = in.Body // without the wrapper that ignores Close, see attemptBody.Close
 	}
@@ -86,7 +90,7 @@ func removeForgedHeaders(h http.Header) {
 // saved before origin_options existed keep the old rule: http origins get their own
 // address, https origins the domain of the site.
 func (p *originPool) hostHeader(o *originServer, asked string) string {
-	switch strings.ToLower(p.options.HostHeader) {
+	switch strings.ToLower(strings.TrimSpace(p.options.HostHeader)) {
 	case "site":
 		return visitorHost(asked)
 	case "origin":

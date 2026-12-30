@@ -261,7 +261,7 @@ func (t *translator) splitRoute(plan *hostPlan, i int, ing *networking.Ingress, 
 		r.When, r.written = bothConditions(r.When, rule.when), ""
 		r.first[3] += len(rules) - k
 		if rule.canary {
-			r.Origins, r.OriginOptions, r.GRPC = to.Origins, to.OriginOptions, to.GRPC
+			r.Origins, r.OriginOptions, r.GRPC = to.Origins, to.OriginOptions, to.GRPC // sticky as the main one
 		}
 		plan.routes = append(plan.routes, r)
 	}

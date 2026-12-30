@@ -1,0 +1,413 @@
+[
+ {
+  "id": "b74edf9d-28f4-492e-9228-274a52f693f4",
+  "domain": "a.test",
+  "aliases": [
+   "www.a.test"
+  ],
+  "origins": [
+   {
+    "scheme": "http",
+    "host": "10.0.0.1",
+    "port": "80",
+    "weight": 2,
+    "addr": "10.0.0.1:80"
+   },
+   {
+    "scheme": "http",
+    "host": "10.0.0.2",
+    "port": "80",
+    "is_backup": true,
+    "addr": "10.0.0.2:80"
+   }
+  ],
+  "origin_options": {
+   "host_header": "site",
+   "response_timeout": 60,
+   "connect_timeout": 5
+  },
+  "health_check": {
+   "path": "/healthz",
+   "interval": 10
+  },
+  "policy": "standard",
+  "mode": "monitor",
+  "tls": "off",
+  "tls_min": "1.2",
+  "redirect": false,
+  "protection": {
+   "sqli": true,
+   "xss": true,
+   "rce": true,
+   "fileinclusion": true,
+   "protocol": true,
+   "scanner": true,
+   "injection": true,
+   "ssrf": true,
+   "session": true,
+   "disclosure": true
+  },
+  "rate_limit": {
+   "enabled": true,
+   "rate": 10,
+   "burst": 20,
+   "key": "header",
+   "name": "X-Api-Key"
+  },
+  "rate_rules": [
+   {
+    "id": "r8ce0894c16",
+    "name": "login",
+    "enabled": true,
+    "path": "/login",
+    "path_match": "exact",
+    "methods": [],
+    "key": "cookie",
+    "key_name": "sid",
+    "requests": 5,
+    "period": 60,
+    "action": "monitor"
+   }
+  ],
+  "access_rules": {
+   "allow_ips": [],
+   "block_ips": [
+    "203.0.113.9"
+   ],
+   "trusted_ips": [
+    "198.51.100.7"
+   ]
+  },
+  "path_rules": [
+   {
+    "path": "/admin",
+    "match": "prefix",
+    "methods": [],
+    "action": "allow_only_ips",
+    "ips": [
+     "198.51.100.7"
+    ]
+   }
+  ],
+  "bypass_rules": [
+   {
+    "path": "/hook",
+    "match": "prefix",
+    "source_ips": [],
+    "expires_at": "2099-01-01T00:00:00.000Z",
+    "reason": "x"
+   }
+  ],
+  "custom_rules": [
+   {
+    "field": "header",
+    "op": "equals",
+    "value": "x",
+    "name": "X-Test",
+    "description": "d"
+   }
+  ],
+  "rule_exceptions": [
+   {
+    "rule_id": 942100,
+    "path": "/q",
+    "path_match": "exact",
+    "param": "ARGS:q",
+    "scoped": true,
+    "reason": "r",
+    "owner": "o",
+    "ticket": "t"
+   }
+  ],
+  "vpn_block": {
+   "enabled": true,
+   "level": "standard",
+   "extra_cidrs": [
+    "203.0.113.0/24"
+   ]
+  },
+  "geo_block": {
+   "mode": "block",
+   "countries": [
+    "KP"
+   ],
+   "unknown": "allow"
+  },
+  "bot_block": {
+   "enabled": true,
+   "block_empty_ua": true
+  },
+  "challenge": {
+   "enabled": false
+  },
+  "dynamic_protection": {
+   "enabled": false
+  },
+  "semantic": {
+   "enabled": true
+  },
+  "security_headers": {
+   "hsts": {
+    "enabled": true,
+    "max_age": 15552000,
+    "include_subdomains": false,
+    "preload": false
+   },
+   "csp": "default-src 'self'",
+   "x_frame_options": "DENY",
+   "referrer_policy": "",
+   "permissions_policy": "",
+   "coop": "",
+   "corp": ""
+  },
+  "conn_limit": 50,
+  "mtls": {
+   "enabled": false,
+   "mode": "require",
+   "ca_pem": ""
+  },
+  "api_security": {
+   "enabled": true,
+   "require_auth": {
+    "enabled": false,
+    "header": "Authorization"
+   },
+   "allowed_methods": [],
+   "json_only": false,
+   "openapi": {
+    "enabled": true,
+    "rules": [
+     {
+      "method": "GET",
+      "pathRegex": "^\\/users\\/([^/]+)/?(\\?.*)?$",
+      "params": [
+       {
+        "in": "path",
+        "name": "id",
+        "group": 1,
+        "schema": {
+         "type": "integer"
+        }
+       }
+      ]
+     },
+     {
+      "method": "POST",
+      "pathRegex": "^\\/users\\/([^/]+)/?(\\?.*)?$",
+      "body": {
+       "types": {
+        "application/json": {
+         "$ref": "User"
+        }
+       }
+      }
+     }
+    ],
+    "spec_name": "users.json",
+    "check": "monitor",
+    "only_listed": false,
+    "schemas": {
+     "User": {
+      "type": "object",
+      "properties": {
+       "name": {
+        "type": "string"
+       }
+      }
+     }
+    }
+   }
+  },
+  "dlp": {
+   "enabled": true,
+   "mode": "monitor",
+   "max_kb": 100,
+   "detectors": {
+    "credit_card": true,
+    "nik": false,
+    "email": false,
+    "phone_id": false,
+    "custom": [
+     {
+      "name": "n",
+      "pattern": "abc",
+      "ci": true
+     }
+    ]
+   }
+  },
+  "body_limit": {
+   "max_body_size": "10m"
+  },
+  "crs_allowed_methods": [
+   "GET",
+   "POST"
+  ],
+  "upload_check": {
+   "mode": "monitor",
+   "allow": [
+    "pdf"
+   ],
+   "block_archives": true
+  },
+  "dns_status": "pending",
+  "dns_checked_at": "2026-12-29T17:14:43.581Z",
+  "dns_detected": [],
+  "dns_proxy": null,
+  "created_at": "2026-12-29T17:14:43.509Z",
+  "created_by": "admin",
+  "status": "protected",
+  "error": null,
+  "updated_at": "2026-12-29T17:14:43.509Z",
+  "updated_by": "admin",
+  "cert_subject": null
+ },
+ {
+  "id": "6a257b5b-4762-4b7c-be89-6ffd8f3de956",
+  "domain": "p-moodle.test",
+  "origins": [
+   {
+    "scheme": "http",
+    "host": "10.0.0.1",
+    "port": "80",
+    "addr": "10.0.0.1:80"
+   }
+  ],
+  "origin_options": {
+   "host_header": "site"
+  },
+  "policy": "standard",
+  "mode": "monitor",
+  "tls": "automatic",
+  "tls_min": "1.2",
+  "redirect": false,
+  "protection": {
+   "sqli": true,
+   "xss": true,
+   "rce": true,
+   "fileinclusion": true,
+   "protocol": true,
+   "scanner": true,
+   "injection": true,
+   "ssrf": true,
+   "session": true,
+   "disclosure": true
+  },
+  "rate_limit": {
+   "enabled": false,
+   "rate": 0,
+   "burst": 0,
+   "key": "ip",
+   "name": ""
+  },
+  "rate_rules": [
+   {
+    "id": "moodle-login",
+    "name": "Moodle sign-in",
+    "enabled": true,
+    "path": "/login/index.php",
+    "path_match": "exact",
+    "methods": [
+     "POST"
+    ],
+    "key": "ip",
+    "key_name": "",
+    "requests": 60,
+    "period": 60,
+    "action": "monitor"
+   }
+  ],
+  "access_rules": {
+   "allow_ips": [],
+   "block_ips": [],
+   "trusted_ips": []
+  },
+  "path_rules": [],
+  "bypass_rules": [],
+  "custom_rules": [],
+  "rule_exceptions": [],
+  "vpn_block": {
+   "enabled": false,
+   "level": "standard",
+   "extra_cidrs": []
+  },
+  "geo_block": {
+   "mode": "off",
+   "countries": []
+  },
+  "bot_block": {
+   "enabled": false,
+   "block_empty_ua": false
+  },
+  "challenge": {
+   "enabled": false
+  },
+  "dynamic_protection": {
+   "enabled": false
+  },
+  "semantic": {
+   "enabled": true
+  },
+  "security_headers": {
+   "hsts": {
+    "enabled": false,
+    "max_age": 15552000,
+    "include_subdomains": false,
+    "preload": false
+   },
+   "csp": "",
+   "x_frame_options": "",
+   "referrer_policy": "",
+   "permissions_policy": "",
+   "coop": "",
+   "corp": ""
+  },
+  "conn_limit": 0,
+  "mtls": {
+   "enabled": false,
+   "mode": "require",
+   "ca_pem": ""
+  },
+  "api_security": {
+   "enabled": false,
+   "require_auth": {
+    "enabled": false,
+    "header": "Authorization"
+   },
+   "allowed_methods": [],
+   "json_only": false,
+   "openapi": {
+    "enabled": false,
+    "rules": [],
+    "spec_name": "",
+    "check": "off",
+    "only_listed": false
+   }
+  },
+  "dlp": {
+   "enabled": false,
+   "mode": "monitor",
+   "detectors": {
+    "credit_card": false,
+    "nik": false,
+    "email": false,
+    "phone_id": false,
+    "custom": []
+   }
+  },
+  "body_limit": {
+   "max_body_size": "250m"
+  },
+  "dns_status": "pending",
+  "dns_checked_at": "2026-12-29T17:14:44.213Z",
+  "dns_detected": [],
+  "dns_proxy": null,
+  "created_at": "2026-12-29T17:14:44.072Z",
+  "created_by": "admin",
+  "status": "protected",
+  "error": null,
+  "updated_at": "2026-12-29T17:14:44.123Z",
+  "updated_by": "admin",
+  "cert_subject": null
+ }
+]

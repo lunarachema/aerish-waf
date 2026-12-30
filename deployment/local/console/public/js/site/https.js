@@ -1,6 +1,6 @@
 // Topic "HTTPS and certificate": the certificate visitors see and how strict the
 // connection is. A pasted key only travels with the next save; it is never shown again.
-import { api, badge, busy, fmtDate, h, icon, kv, notice, sides, t, toast, toggle, tServer, tx, titled } from '../ui.js';
+import { api, badge, busy, confirmDialog, fmtDate, h, icon, kv, notice, sides, t, toast, toggle, tServer, tx, titled } from '../ui.js';
 import { choices, field, filePick, select, setting, textarea } from '../forms.js';
 
 const card = (title, text, ...body) => h('section.card', h('div.card-head', titled('h2', title, text)), h('div.card-body', body));
@@ -21,6 +21,13 @@ function progress(a) {
   const next = a.next_attempt ? ' ' + t('Next attempt: {date}.', { date: fmtDate(a.next_attempt) }) : '';
   const TEXT = { waiting_dns: t('The certificate is requested as soon as the domain points to this WAF.'), requesting: t('The certificate is being requested. This takes a minute or two.'), failed: (a.hint ? tServer(a.hint) : a.error ? tServer(a.error) : t('The last request did not succeed.')) + next };
   return TEXT[a.state] ? notice(TEXT[a.state], a.state === 'failed' ? 'danger' : a.state === 'waiting_dns' ? 'warn' : '') : null;
+}
+
+// An uploaded certificate on a site that is set to automatic: who looks after it from now on?
+function uploadedStays(c) {
+  const r = c.renewal || {};
+  if (c.source !== 'custom' || !['ok', 'manual'].includes(r.state)) return null;
+  return r.auto ? notice(t('You uploaded this certificate. It stays in use until {date}, then an automatic one takes its place.', { date: fmtDate(r.next_attempt) })) : r.reason ? notice(tServer(r.reason), 'warn') : null;
 }
 
 // A PEM can be pasted, chosen as a file or dropped on the field.
@@ -52,11 +59,12 @@ export default {
     const has = c.source && c.source !== 'none';
     const fine = c.source === 'acme' && !c.error && c.covers_domain !== false && !(c.days_left < 30);
     const request = readonly || fine || site.tls !== 'automatic' ? null : h('button.btn', { type: 'button', onclick: () => busy(request, async () => {
+      if (c.source === 'custom' && !await confirmDialog({ title: t('Replace the certificate you uploaded?'), text: t('As soon as the automatic certificate is there, it takes the place of yours. Your files stay on this server for 30 more days, in the folder removed-certs.'), confirm: t('Request a certificate now') })) return;
       try { await api('/api/sites/' + encodeURIComponent(site.id) + '/issue-cert', { method: 'POST' }); toast(t('The certificate has been requested. This takes a minute or two.')); await ctx.reload(); } catch (e) { toast(e.message, { danger: true }); }
     }) }, icon('refresh'), t('Request a certificate now'));
     const now = card(t('Certificate in use'), null, h('div.stack', h('div', certState(c)), c.error ? notice(tServer(c.error), 'danger') : null,
       has ? kv([[t('From'), t(SOURCE[c.source] || SOURCE.custom)], [t('Issued by'), c.issuer], [t('Valid for'), (c.names || []).join(', ')], [t('Valid until'), c.not_after ? fmtDate(c.not_after) : '']]) : null,
-      progress(c.acme), request ? h('div', request) : null));
+      progress(c.acme), site.tls === 'automatic' && d.tls === 'automatic' ? uploadedStays(c) : null, request ? h('div', request) : null));
     const own = h('div.form', { style: 'margin-top:18px' },
       has && c.source === 'custom' ? h('p.muted', t('Your certificate is stored. Fill in both fields only to replace it.')) : null,
       pemField({ label: t('Certificate'), name: 'cert_pem', value: d.cert_pem, placeholder: '-----BEGIN CERTIFICATE-----', help: t('Your certificate first, followed by the intermediate certificates of the issuer.'), oninput: (v) => { if (v) d.cert_pem = v; else delete d.cert_pem; changed(); } }),
@@ -70,6 +78,7 @@ export default {
         { value: 'custom', title: t('Your own certificate'), text: t('For certificates you bought or that your organisation issued.') },
         { value: 'off', title: t('No HTTPS'), text: t('Only for tests or when something in front of the WAF takes care of HTTPS.') }] }),
       d.tls === 'custom' && !readonly ? own : null,
+      d.tls === 'automatic' && site.tls === 'custom' && c.source === 'custom' ? h('p.muted', { style: 'margin-top:18px' }, t('The certificate you uploaded stays in use at first. After saving you see here when an automatic one takes its place.')) : null,
       d.tls === 'off' ? null : h('div', { style: 'margin-top:18px' }, setting({ title: t('Move visitors to HTTPS'), help: t('Whoever opens http:// is sent to https:// automatically.'), control: toggle(d.redirect, t('Move visitors to HTTPS'), (v) => { d.redirect = v; changed(); }, readonly) }),
         field({ label: t('Oldest TLS version'), name: 'tls_min', control: select([['1.2', t('TLS 1.2 (recommended)')], ['1.3', t('TLS 1.3 only')]].concat(['1.0', '1.1'].includes(site.tls_min) ? [[site.tls_min, t('TLS {v} (unsafe)', { v: site.tls_min })]] : []), { value: d.tls_min || '1.2', disabled: readonly, onchange: (e) => { d.tls_min = e.target.value; changed(); } }) })))], [
       site.tls === 'off' ? null : now,

@@ -35,8 +35,7 @@ func TestRuleException920230StrictStillHitsPL3ByteRange(t *testing.T) {
 	if err != nil {
 		t.Fatalf("build tuned WAF: %v", err)
 	}
-	allowed := serveCoraza(tunedWAF, okOrigin(), httptest.NewRecorder(),
-		httptest.NewRequest(http.MethodGet, "https://example.test"+rule920230Probe, nil), "allowed")
+	allowed := serveSite(tunedWAF, tunedSite, httptest.NewRequest(http.MethodGet, "https://example.test"+rule920230Probe, nil))
 	if !allowed.Blocked {
 		t.Fatalf("strict probe unexpectedly passed; PL3 920272 should still block residual %% encoding")
 	}
@@ -121,16 +120,22 @@ func runCRSProbe(t *testing.T, s site, p crsProbe) detectResult {
 	if p.contentType != "" {
 		req.Header.Set("Content-Type", p.contentType)
 	}
-	return serveCoraza(waf, okOrigin(), httptest.NewRecorder(), req, "crs-test")
+	return serveSite(waf, s, req)
+}
+
+// serveSite sends one request through the rules with the exceptions of s.
+func serveSite(waf coraza.WAF, s site, r *http.Request) detectResult {
+	in := &inspection{waf: waf, r: r, exceptions: compileExceptions(s, ignoreReport).forRequest(r)}
+	return in.serve(okOrigin(), httptest.NewRecorder())
 }
 
 func TestCRSAllowedMethodsDefaultAllowsRESTVerbs(t *testing.T) {
-	// basic = production policy (PL1), standard = staging (PL2), strict = PL3.
+	// basic = PL1, standard = PL2, strict = PL3.
 	for _, policy := range []string{"basic", "standard", "strict"} {
 		s := site{Policy: policy}
 		for _, p := range []crsProbe{
 			{http.MethodPut, "/v2/admin/master-kelas/4", "application/json", `{"nama":"VII A","wali_kelas":"Siti Aminah, S.Pd."}`},
-			{http.MethodPatch, "/v2/admin/mesin-kartu/12/toggle-active", "application/json", `{"is_active":false}`},
+			{http.MethodPatch, "/v2/admin/perangkat/12/toggle-active", "application/json", `{"is_active":false}`},
 			{http.MethodPut, "/v2/admin/user/166", "application/json", `{"name":"Rizky Ramadhan","email":"rizky.ramadhan@example.com"}`},
 			{http.MethodDelete, "/v2/admin/master-kelas/4", "", ""},
 			{http.MethodGet, "/v2/admin/master-kelas", "", ""},
@@ -204,7 +209,7 @@ func TestRule932236AllowsIdArgName(t *testing.T) {
 			}
 		}
 	}
-	// CORS preflight to the same URL (seen blocked on staging as OPTIONS /v2/admin/user).
+	// CORS preflight to the same URL (OPTIONS /v2/admin/user was refused once).
 	if res := runCRSProbe(t, site{Policy: "standard"}, crsProbe{method: http.MethodOptions, target: "/v2/admin/user?id=166"}); res.Blocked {
 		t.Errorf("OPTIONS preflight blocked: %#v", res)
 	}
@@ -239,7 +244,7 @@ func TestRule932236AllowsNextAuthSignoutCallbackURL(t *testing.T) {
 		{http.MethodPost, "/api/auth/signout", form, "csrfToken=4f1d2c9b7e6a8d3f0c5b1a2e9d8c7b6a&callbackUrl=%2Fsignin&json=true"},
 		{http.MethodPost, "/api/auth/callback/credentials", form, "username=siti.aminah&password=Kelas7A%212026&csrfToken=4f1d2c9b7e6a8d3f0c5b1a2e9d8c7b6a&callbackUrl=https%3A%2F%2F" + crsTestHost + nextAuthIdleCallback + "&json=true"},
 	} {
-		// basic = production (PL1, 932236 not active), standard = staging (PL2).
+		// basic = PL1 (932236 not active), standard = PL2.
 		// strict (PL3) is NOT covered: 932190 "wildcard bypass" also matches the
 		// `/...?` shape of any callbackUrl there.
 		for _, policy := range []string{"basic", "standard"} {
@@ -274,7 +279,7 @@ func TestRule932236CallbackURLExclusionIsPathScoped(t *testing.T) {
 	}
 }
 
-// The public staging attack suite (tests/waf/*.sh) sends its SQLi probes in `?id=`.
+// The attack suite (tests/waf/*.sh) sends its SQLi probes in `?id=`.
 // Before the `!ARGS_NAMES:id` exclusion they were all stopped by 932236 on the arg
 // NAME; they must still be blocked, now by the SQLi rules on the arg VALUE.
 func TestRule932236ExclusionKeepsAttackSuiteIdProbesBlocked(t *testing.T) {
@@ -299,13 +304,13 @@ func TestRule932236ExclusionKeepsAttackSuiteIdProbesBlocked(t *testing.T) {
 // ---- 932236 separator-only variant (crs932236.go) ----------------------------
 
 // Real school data that stock 932236 blocks at PL2 because the value STARTS with a
-// Unix command word (ip, id, ls, top, ping, ...). Reported on staging 2026-11-14:
-// PUT /v2/admin/master-pelajaran/45 with kode_pelajaran "IPS".
+// Unix command word (ip, id, ls, top, ping, ...), such as a
+// PUT with kode_pelajaran "IPS".
 func TestRule932236VariantAllowsSchoolData(t *testing.T) {
 	body := `{"id":45,"nama_pelajaran":"Ilmu Pengetahuan Sosial","kode_pelajaran":"IPS","jenis":"","kategori":"","kkm":70,"urutan":0,"deskripsi":"","aktif":true}`
 	for _, policy := range []string{"standard", "strict"} {
 		if res := runCRSProbe(t, site{Policy: policy}, crsProbe{http.MethodPut, "/v2/admin/master-pelajaran/45", "application/json", body}); res.Blocked {
-			t.Errorf("%s: staging IPS body blocked by %s (%#v)", policy, res.RuleID, res)
+			t.Errorf("%s: IPS body blocked by %s (%#v)", policy, res.RuleID, res)
 		}
 	}
 	for _, v := range []string{"IPA", "IPS", "IPA 1", "X IPA 2", "XI IPS 3", "Idris Saputra", "Ida Ayu Putri", "Idul Adha",
@@ -330,7 +335,7 @@ func TestRule932236VariantStillBlocksShellContext(t *testing.T) {
 			t.Errorf("JSON kode_pelajaran %q passed: %#v", v, res)
 		}
 	}
-	// basic (PL1, production) keeps CRS semantics: the PL2 variant does not run.
+	// basic (PL1) keeps CRS semantics: the PL2 variant does not run.
 	res := runCRSProbe(t, site{Policy: "basic"}, crsProbe{method: http.MethodGet, target: "/v2/admin/user?q=;id;"})
 	if res.RuleID == crs932236VariantID {
 		t.Errorf("PL2 variant ran on basic policy: %#v", res)
@@ -369,14 +374,12 @@ func TestCRSWordVariantDerivation(t *testing.T) {
 
 // Regression: the first deploy used a compile-time SecRuleUpdateTargetById 932236,
 // which failed the WHOLE site compile (edge drops the host) once 932236 was removed by
-// a rule exception or the RCE protection toggle.
+// the RCE protection toggle.
 func TestRule932236RemovalPathsStillCompile(t *testing.T) {
 	off := false
 	for name, s := range map[string]site{
-		"rule_exceptions 932236":        {Policy: "standard", RuleExceptions: []ruleException{{RuleID: 932236}}},
-		"rule_exceptions 932236 strict": {Policy: "strict", RuleExceptions: []ruleException{{RuleID: 932236}}},
-		"rule_exceptions 932235+931130": {Policy: "standard", RuleExceptions: []ruleException{{RuleID: 932235}, {RuleID: 931130}}},
-		"protection.rce off":            {Policy: "standard", Protection: protectionCfg{RCE: &off}},
+		"protection.rce off":        {Policy: "standard", Protection: protectionCfg{RCE: &off}},
+		"protection.rce off strict": {Policy: "strict", Protection: protectionCfg{RCE: &off}},
 	} {
 		s.Domain, s.Mode = crsTestHost, "block"
 		if _, err := buildSiteWAF(s, "standard", ""); err != nil {
@@ -434,8 +437,8 @@ func TestAuthExclusionsConfOnStockCRS(t *testing.T) {
 }
 
 // Command words embedded in ordinary Indonesian words, after a newline / `;` / `=`
-// in multi-line free text (quiz and material descriptions). Reported on staging
-// 2026-11-14: PUT /v2/admin/online-quiz/122 with "Evaluasi singkat ...".
+// in multi-line free text (quiz and material descriptions), such as
+// "Evaluasi singkat ...".
 func TestRule932236VariantAllowsEmbeddedWords(t *testing.T) {
 	for _, v := range []string{
 		"Evaluasi singkat untuk Pertemuan 08 - Pendalaman Latihan Akhir Semester.",
@@ -450,7 +453,7 @@ func TestRule932236VariantAllowsEmbeddedWords(t *testing.T) {
 			t.Errorf("deskripsi %q blocked by %s", v, res.RuleID)
 		}
 	}
-	// PL1 (production basic): stock 932235 scored "\nEvaluasi" as critical; the variant must not.
+	// PL1 (basic): stock 932235 scored "\nEvaluasi" as critical; the variant must not.
 	b, _ := json.Marshal(map[string]any{"deskripsi": "Tujuan:\nEvaluasi hasil belajar\nIPA terpadu"})
 	if res := runCRSProbe(t, site{Policy: "basic"}, crsProbe{http.MethodPut, "/v2/admin/online-quiz/122", "application/json", string(b)}); res.Blocked || res.Detected {
 		t.Errorf("basic: multi-line deskripsi flagged by %s (%#v)", res.RuleID, res)
@@ -466,8 +469,7 @@ func TestRule932236VariantAllowsEmbeddedWords(t *testing.T) {
 
 // ---- CRS 931130: off-domain URLs in JSON bodies -------------------------------
 
-// Reported on staging 2026-11-14: PUT /v2/admin/online-course/1 (thumbnail_url, signed
-// asset URL) and PUT /v2/admin/online-course/material/19 (youtube_url).
+// A signed asset URL in thumbnail_url, an address of YouTube in youtube_url.
 func TestRule931130AllowsJSONURLFields(t *testing.T) {
 	for target, body := range map[string]string{
 		"/v2/admin/online-course/1":           `{"title":"Matematika Kelas VII","thumbnail_url":"https://cdn.example.com/2026%2F03%2F13%2Fsampul-matematika.jpg?Expires=1794672000&OSSAccessKeyId=LTAI5tAbCdEfGh&Signature=AbCd%2BEf0123Gh%3D","is_published":true}`,
@@ -499,7 +501,6 @@ func TestRule931130StillCoversNonJSONAndPL1RFI(t *testing.T) {
 	// A site that removes 931130 still compiles (runtime ctl, not a compile-time ref).
 	off := false
 	for name, s := range map[string]site{
-		"rule_exceptions 931130":       {Policy: "standard", RuleExceptions: []ruleException{{RuleID: 931130}}},
 		"protection.fileinclusion off": {Policy: "standard", Protection: protectionCfg{FileInclusion: &off}},
 	} {
 		s.Domain, s.Mode = crsTestHost, "block"
@@ -516,9 +517,8 @@ func signedAssetURL(name string) string {
 		"?Expires=3554458618&OSSAccessKeyId=LTAI5tAbCdEfGh&Signature=AbCdEf0123GhIjKl4567MnOpQrs%3D"
 }
 
-// Reported on staging 2026-11-14 10:31Z: PUT /v2/admin/online-course/material/60
-// (932200, uploaded "User Guide(Outline Optimized Version)" PDF) and /130, /131
-// (941130, w3.org .../xhtml/... PDF link).
+// 932200 took an uploaded PDF named "User Guide(Outline Optimized Version)" for an attack,
+// 941130 a link to a PDF at w3.org with .../xhtml/... in its path.
 func TestJSONURLFieldsAllowUploadedFileNames(t *testing.T) {
 	urls := []string{
 		"https://cdn.example.com/2026%2F04%2F27%2F02%20User%20Guide%28Outline%20Optimized%20Version%29-pdf.pdf?Expires=3554458618&OSSAccessKeyId=LTAI5tAbCdEfGh&Signature=AbCdEf0123GhIjKl4567MnOpQrs%3D",
@@ -559,12 +559,6 @@ func TestJSONURLFieldsStillInspected(t *testing.T) {
 		}
 	}
 	// Sites removing these rules still compile (update is emitted before removals).
-	for _, id := range []int{920230, 932200, 941130, 942430} {
-		s := site{Domain: crsTestHost, Mode: "block", Policy: "standard", RuleExceptions: []ruleException{{RuleID: id}}}
-		if _, err := buildSiteWAF(s, "standard", ""); err != nil {
-			t.Errorf("rule_exceptions %d: compile failed: %v", id, err)
-		}
-	}
 	off := false
 	if _, err := buildSiteWAF(site{Domain: crsTestHost, Mode: "block", Policy: "standard", Protection: protectionCfg{XSS: &off, RCE: &off}}, "standard", ""); err != nil {
 		t.Errorf("xss+rce protection off: compile failed: %v", err)

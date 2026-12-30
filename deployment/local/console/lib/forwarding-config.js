@@ -5,9 +5,11 @@ const crypto = require('crypto');
 const net = require('net');
 const path = require('path');
 const tls = require('tls');
+const { refusal } = require('./cloud-addresses');
 const { STORE, SYSLOG_APP, SYSLOG_ENABLED, SYSLOG_FACILITY, SYSLOG_HOST, SYSLOG_PORT, SYSLOG_PROTO } = require('./config');
 const { fail } = require('./fail');
 const { jsonStore } = require('./json-store');
+const { pemBlocks } = require('./pem');
 
 const PROTOCOLS = ['udp', 'tcp', 'tls']; const FORMATS = ['rfc5424', 'cef', 'json']; const KINDS = ['blocked', 'detected', 'audit'];
 const NO_TLS = { verify: true, servername: '', ca: '', cert: '', key: '' };
@@ -34,8 +36,9 @@ function hostName(v, field) {
   return h;
 }
 const whole = (min, max) => (v, field) => { if (!Number.isInteger(v) || v < min || v > max) throw fail(400, 'Enter a whole number from {min} to {max}.', { min, max }, { field }); return v; };
+const collector = (v, field) => { const h = hostName(v, field); if (refusal(h)) throw fail(400, 'This address belongs to this server or to its cloud provider and cannot be used here.', null, { field }); return h; };
 const CHECKS = {
-  enabled: onOff, host: hostName, port: whole(1, 65535), facility: whole(0, 23),
+  enabled: onOff, host: collector, port: whole(1, 65535), facility: whole(0, 23),
   protocol: choice(PROTOCOLS, 'Choose UDP, TCP or TLS.'), format: choice(FORMATS, 'Choose RFC 5424, CEF or JSON.'), framing: choice(['newline', 'octet'], 'Choose newline or octet.'),
   kinds: (v, field) => { if (!Array.isArray(v) || !v.length || v.some((k) => !KINDS.includes(k))) throw fail(400, 'Choose at least one kind of entry: blocked, detected or audit.', null, { field }); return KINDS.filter((k) => v.includes(k)); },
   app_name: (v, field) => { if (!/^[\x21-\x7e]{1,48}$/.test(String(v))) throw fail(400, 'Use 1 to 48 letters, digits and signs, without spaces.', null, { field }); return String(v); },
@@ -43,7 +46,8 @@ const CHECKS = {
 function pem(v, field) {
   if (typeof v !== 'string' || v.length > 200000) throw fail(400, 'Paste the text from -----BEGIN to -----END.', null, { field });
   if (!v.trim()) return '';
-  try { if (field === 'tls.key') crypto.createPrivateKey(v); else for (const part of v.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g)) new crypto.X509Certificate(part); } catch (_) {
+  const parts = field === 'tls.key' ? [] : pemBlocks(v);
+  try { if (field === 'tls.key') crypto.createPrivateKey(v); else for (const part of parts.length ? parts : ['none']) new crypto.X509Certificate(part); } catch (_) {
     throw fail(400, 'Paste the text from -----BEGIN to -----END.', null, { field });
   }
   return v.trim() + '\n';

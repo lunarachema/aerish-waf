@@ -15,6 +15,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"regexp"
@@ -128,17 +129,45 @@ func compileContracts(cfg apiOpenAPICfg, report reportFunc) *apiContracts {
 	return c
 }
 
-// compare returns what does not fit: refused, or observed when the site only watches.
+// compare runs the checks that cost more or may have to read the body: the token first, then
+// what the body holds. The first thing that is only observed is the one that is recorded.
 func (a *apiRules) compare(r *http.Request, grpc bool) (refused, observed *refusal) {
-	if a == nil || a.contracts == nil || grpc || isPreflight(r) || strings.HasPrefix(r.URL.Path, acmeChallengePrefix) {
+	if a == nil || isPreflight(r) || strings.HasPrefix(r.URL.Path, acmeChallengePrefix) {
 		return nil, nil
 	}
-	no := a.contracts.mismatch(r)
+	if refused, observed = a.jwt.check(r); refused != nil || grpc {
+		return refused, observed
+	}
+	refused, more := a.contracts.check(r)
+	if observed == nil {
+		observed = more
+	}
+	if refused != nil {
+		return refused, nil
+	}
+	refused, more = a.graphql.check(r)
+	if observed == nil {
+		observed = more
+	}
+	return refused, observed
+}
+
+// check returns what does not fit: refused, or observed when the site only watches.
+func (c *apiContracts) check(r *http.Request) (refused, observed *refusal) {
+	if c == nil {
+		return nil, nil
+	}
+	no := c.mismatch(r)
 	if no == nil {
 		return nil, nil
 	}
+	if no.unread != nil {
+		busy := errNoHeavyTurn // also for a visitor who left, and reads no answer
+		_ = errors.As(no.unread, &busy)
+		return &refusal{status: http.StatusServiceUnavailable, threat: overloadThreat, busy: busy}, nil
+	}
 	refused = refuse("api_security", "against the API description: "+no.String())
-	if a.contracts.monitor {
+	if c.monitor {
 		return nil, refused
 	}
 	return refused, nil
@@ -382,6 +411,9 @@ func (page *apiPage) checkBody(r *http.Request, method string, onlyListed bool) 
 		most = 1 // enough to see whether anything was sent
 	}
 	text, whole := readBody(r, most)
+	if busy := bodyRefusal(r); busy != nil {
+		return &mismatch{at: &place{label: "body"}, problem: "was not read", unread: busy}
+	}
 	switch {
 	case len(text) == 0:
 		if whole && body.required {
@@ -402,13 +434,16 @@ func (page *apiPage) checkBody(r *http.Request, method string, onlyListed bool) 
 	}
 	text = bytes.TrimPrefix(text, utf8BOM)
 	var no *mismatch
-	inTurn(len(text), func() {
+	err := inTurn(r, turn{heavy: heavy(len(text), 0)}, func() {
 		if !utf8.Valid(text) || !json.Valid(text) {
 			no = bodyProblem("is not valid JSON")
 			return
 		}
 		no = newSchemaRun(text, onlyListed).matches(schema, "body")
 	})
+	if err != nil {
+		return &mismatch{at: &place{label: "body"}, problem: "was not checked", unread: err}
+	}
 	return no
 }
 
@@ -425,7 +460,7 @@ func (b *apiBody) schemaFor(media string) (*apiSchema, bool) {
 // readBody reads up to most bytes, and one more that shows that there is more. All of it is
 // put back for the inspection and the origin. whole: the body ended properly.
 func readBody(r *http.Request, most int) (text []byte, whole bool) {
-	text, err := io.ReadAll(io.LimitReader(r.Body, int64(most)+1))
+	text, err := io.ReadAll(io.LimitReader(countedBody(r), int64(most)+1))
 	rest := io.Reader(r.Body)
 	if err != nil {
 		rest = failedReader{err}

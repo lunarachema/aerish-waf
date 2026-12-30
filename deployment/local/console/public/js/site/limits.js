@@ -48,6 +48,15 @@ function rateForm(r, isNew) {
   };
 }
 
+// Also without "refuse known bad bots": these crawlers are not bad, only unwanted by some.
+export function aiTrainingSetting({ draft: d, changed, readonly }) {
+  const bot = d.bot_block = d.bot_block || {};
+  return setting({ title: t('Refuse crawlers for AI training'), help: t('Programs that collect pages to train AI models and say so, such as GPTBot, ClaudeBot and CCBot. Search engines and assistants that open a page for a person are not refused. Programs that hide their name are not found this way.'),
+    control: toggle(!!bot.ai_training, t('Refuse crawlers for AI training'), (v) => { if (v) bot.ai_training = true; else delete bot.ai_training; changed(); }, readonly) });
+}
+export const aiTrainingRisks = (a, b) => (b.bot_block && b.bot_block.ai_training && !(a.bot_block && a.bot_block.ai_training)
+  ? [t('Crawlers for AI training are refused from now on. AI services may know less about this site later.')] : []);
+
 export default {
   id: 'limits', icon: 'gauge', title: tx('Limits and bots'),
   fields: ['rate_limit', 'rate_rules', 'conn_limit', 'body_limit', 'bot_block', 'challenge'],
@@ -55,9 +64,10 @@ export default {
     const out = [];
     if (b.challenge && b.challenge.enabled && !(a.challenge && a.challenge.enabled)) out.push(t('Every visitor sees a short check first. Programs that call this site, such as mobile apps and partners, cannot pass it.'));
     if (b.rate_limit && b.rate_limit.enabled && b.rate_limit.key === 'ip' && b.rate_limit.rate < 5 && !(a.rate_limit && a.rate_limit.enabled && a.rate_limit.rate <= b.rate_limit.rate)) out.push(t('{n} requests per second is very little: one ordinary page often needs 20 or more.', { n: b.rate_limit.rate }));
-    return out;
+    return out.concat(aiTrainingRisks(a, b));
   },
-  render({ draft: d, changed, redraw, readonly }) {
+  render(ctx) {
+    const { draft: d, changed, redraw, readonly } = ctx;
     const { rate_limit: rl, bot_block: bot, challenge: ch } = d;
     const num = (obj, k, attrs) => { const el = number({ value: obj[k] || '', disabled: readonly, ...attrs, oninput: () => { obj[k] = Number(el.value) || 0; changed(); } }); return el; };
     const keySel = select(keyOptions(rl.key), { value: rl.key || 'ip', disabled: readonly, onchange: () => { rl.key = keySel.value; if (!NEEDS_NAME.includes(rl.key)) rl.name = ''; changed(); redraw(); } });
@@ -76,6 +86,7 @@ export default {
           field({ label: t('Largest upload (MB)'), name: 'body_limit.max_body_size', optional: true, control: size, help: t('Larger uploads are refused. Leave empty for the standard ({n} MB).', { n: fmtNum(50) }) })))], [
       card(t('Bots'), null,
         setting({ title: t('Refuse known bad bots'), help: t('Attack tools and scanners that identify themselves. Search engines are not affected.'), control: toggle(bot.enabled, t('Refuse known bad bots'), (v) => { bot.enabled = v; changed(); redraw(); }, readonly), body: bot.enabled ? h('label.check', h('input', { type: 'checkbox', checked: !!bot.block_empty_ua, disabled: readonly, onchange: (e) => { bot.block_empty_ua = e.target.checked; changed(); } }), h('span', t('Also refuse programs that do not say who they are'), h('span.help', t('Some home-made scripts and monitoring tools are among them.')))) : null }),
+        h('div', { 'data-field': 'bot_block.ai_training' }, aiTrainingSetting(ctx)),
         setting({ title: t('Check the browser first'), help: t('Every new visitor waits about a second while the browser solves a small puzzle. Turn it on during an attack by many computers; most of the time it is not needed.'), control: toggle(ch.enabled, t('Check the browser first'), (v) => { ch.enabled = v; changed(); }, readonly) }))]));
   },
 };

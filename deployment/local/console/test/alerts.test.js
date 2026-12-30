@@ -100,6 +100,31 @@ test('conssites29: a partial change keeps the rest, and stored secrets are never
   const wa = await a.get('/api/alerts/whatsapp/status'); assert.equal(wa.status, 502); assert.ok(DICT.id[wa.body.error], 'translated: ' + wa.body.error);
   await c.stop();
 });
+test('no message and no sign-in goes to the settings service of a cloud, and the page does not show what an inner service says', async () => {
+  const inner = http.createServer((req, res) => { req.resume(); res.writeHead(404); res.end('AccessKeyId: AKIA-RAHASIA'); }); await new Promise((ok) => inner.listen(0, '127.0.0.1', ok)); const at = 'http://127.0.0.1:' + inner.address().port + '/x';
+  const c = await startConsole({ env: { ALLOW_PRIVATE_ORIGINS: 'true' } }); const a = await c.login();
+  try {
+    const wrong = 'This address belongs to this server or to its cloud provider and cannot be used here.'; assert.ok(DICT.id[wrong]);
+    for (const host of ['169.254.169.254', '[fd00:ec2::254]', '100.100.100.200', '2852039166', '[::ffff:169.254.169.254]']) for (const [to, body, field] of [
+      ['/api/alerts/config', { channels: { webhook: { url: 'http://' + host + '/latest' } } }, 'channels.webhook.url'], ['/api/alerts/config', { channels: { slack: { webhook_url: 'http://' + host + '/' } } }, 'channels.slack.webhook_url'],
+      ['/api/sso/config', { oidc: { issuer: 'http://' + host + '/' } }, 'oidc.issuer'], ['/api/sso/config', { ldap: { url: 'ldap://' + host.replace('2852039166', '169.254.0.1') } }, 'ldap.url'],
+    ]) { const r = await a.put(to, body); assert.deepEqual([r.status, r.body.field, r.body.error], [400, field, wrong], host + ' ' + r.text); }
+    for (const [to, body, field] of [['/api/alerts/config', { channels: { smtp: { host: '169.254.169.254' } } }, 'channels.smtp.host'], ['/api/forwarding', { host: 'fe80::1' }, 'host']]) { const r = await a.put(to, body); assert.deepEqual([r.status, r.body.field, r.body.error], [400, field, wrong], r.text); }
+    for (const [channel, config] of [['webhook', { url: at }], ['slack', { webhook_url: at }], ['teams', { webhook_url: at }], ['discord', { webhook_url: at }]]) {
+      assert.equal((await a.put('/api/alerts/config', { channels: { [channel]: { enabled: true, ...config } } })).status, 200, 'a private service is fine');
+      const r = await a.post('/api/alerts/test', { channel }); assert.equal(r.status, 502); assert.doesNotMatch(r.text, /AKIA/, channel); assert.match(r.body.result.error, /^The service answered HTTP 404\. The log/);
+    }
+    assert.match(c.output, /slack answered: AccessKeyId: AKIA-RAHASIA/);
+  } finally { await c.stop(); inner.close(); }
+  // A name may lead there only when it is asked for: every connection looks at the address it gets.
+  const dns = require('node:dns'); const real = dns.lookup; const { sendMail } = require('../lib/alerts/smtp'); const { send } = require('../lib/alerts/channels');
+  dns.lookup = (host, options, done) => setImmediate(done, null, [{ address: '10.0.0.5', family: 4 }, { address: '169.254.169.254', family: 4 }]);
+  try {
+    const message = { subject: 'x', text: 'x', html: '', payload: {} };
+    assert.match((await send('webhook', { url: 'http://awan.test/', headers: {} }, message)).error, /never asked/);
+    assert.match((await sendMail({ host: 'awan.test', port: 25, secure: 'none', from: 'a@a.test', to: ['b@a.test'] }, message, { timeout: 2000 })).error, /never asked/);
+  } finally { dns.lookup = real; }
+});
 test('WhatsApp: every reason of the Console and of the bridge has a translation', async () => {
   const says = 'WhatsApp no longer accepts this version of the bridge. Update Aerish WAF.'; let answer = [502, JSON.stringify({ ok: false, error: says })];
   const bridge = http.createServer((req, res) => { req.resume(); res.writeHead(answer[0]); res.end(answer[1]); });

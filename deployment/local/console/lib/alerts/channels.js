@@ -12,6 +12,8 @@ const http = require('http');
 const https = require('https');
 const tls = require('tls');
 const { URL } = require('url');
+const { ipMatcher } = require('../client-address');
+const { lookup, refusal } = require('../cloud-addresses');
 const { secretsOf } = require('./config');
 const { sendMail } = require('./smtp');
 
@@ -22,15 +24,20 @@ const TELEGRAM = String(process.env.TELEGRAM_API_URL || 'https://api.telegram.or
 const WA_URL = String(process.env.WA_BRIDGE_URL || '').replace(/\/+$/, '');
 const WA_TOKEN = String(process.env.WA_BRIDGE_TOKEN || '');
 
+// Services of the own network answer a Console as they answer nobody outside, and what they say
+// may be worth keeping: the page shows only the status, the log of the Console the rest.
+const inside = ipMatcher(['10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '::1', 'fc00::/7']);
+
 // One HTTP request with a limit on the total time. Never rejects.
 function request(method, url, { headers = {}, body, ca, verify = true, limit = 64 * 1024, timeout = TIMEOUT } = {}) {
   return new Promise((resolve) => {
     let u;
     try { u = new URL(url); } catch (_) { resolve({ status: 0, error: 'Enter a complete web address that starts with https://.', permanent: true }); return; }
+    if (refusal(u.hostname)) { resolve({ status: 0, error: refusal(u.hostname).message, permanent: true }); return; }
     const secure = u.protocol === 'https:';
     const data = body === undefined ? null : Buffer.from(body);
     const options = {
-      method, agent: false, headers: { 'User-Agent': 'aerish-waf-console', ...headers, ...(data ? { 'Content-Length': data.length } : {}) },
+      method, agent: false, lookup, headers: { 'User-Agent': 'aerish-waf-console', ...headers, ...(data ? { 'Content-Length': data.length } : {}) },
       ...(secure ? { rejectUnauthorized: verify, ...(ca ? { ca: [...tls.rootCertificates, ca] } : {}) } : {}),
     };
     let req;
@@ -38,9 +45,9 @@ function request(method, url, { headers = {}, body, ca, verify = true, limit = 6
     const done = (r) => { clearTimeout(timer); resolve(r); };
     try {
       req = (secure ? https : http).request(u, options, (res) => {
-        const chunks = []; let size = 0;
+        const chunks = []; let size = 0; const own = inside(res.socket.remoteAddress);
         res.on('data', (c) => { size += c.length; if (size <= limit) chunks.push(c); else res.destroy(); });
-        res.on('close', () => done({ status: res.statusCode, text: Buffer.concat(chunks).toString('utf8'), retryAfter: Number(res.headers['retry-after']) || 0 }));
+        res.on('close', () => done({ status: res.statusCode, own, text: Buffer.concat(chunks).toString('utf8'), retryAfter: Number(res.headers['retry-after']) || 0 }));
         res.on('error', () => {});
       });
     } catch (e) { done({ status: 0, error: e.message, permanent: true }); return; }
@@ -53,9 +60,12 @@ function request(method, url, { headers = {}, body, ca, verify = true, limit = 6
 function verdict(r, extra) {
   if (r.status >= 200 && r.status < 300) return { ok: true, detail: 'Accepted (HTTP ' + r.status + ').' };
   if (!r.status) return { ok: false, permanent: !!r.permanent, error: 'The service cannot be reached: ' + r.error };
-  const reason = String((extra && extra(r)) || r.text || '').replace(/\s+/g, ' ').trim().slice(0, 200);
   const passing = r.status === 408 || r.status === 429 || r.status >= 500;
-  return { ok: false, permanent: !passing, retryAfter: r.retryAfter, error: 'The service answered HTTP ' + r.status + (reason ? ': ' + reason : '') };
+  return { ok: false, permanent: !passing, retryAfter: r.retryAfter, ...answered(r, extra && extra(r)) };
+}
+function answered(r, reason) {
+  const said = String(reason || r.text || '').replace(/\s+/g, ' ').trim().slice(0, 200); const status = 'The service answered HTTP ' + r.status;
+  return r.own && said && !reason ? { error: status + '. The log of the Console has its words.', said } : { error: status + (said ? ': ' + said : '') };
 }
 const postJson = (url, value, options = {}) => request('POST', url, { ...options, body: JSON.stringify(value), headers: { 'Content-Type': 'application/json; charset=utf-8', ...(options.headers || {}) } });
 const cut = (s, max) => (s.length > max ? s.slice(0, max - 3) + '...' : s);
@@ -85,7 +95,7 @@ const SENDERS = {
   teams: async (c, m) => {
     const r = await postJson(c.webhook_url, teamsCard(m));
     // The older connectors report failures with status 200 and a sentence.
-    if (r.status === 200 && /failed|error/i.test(r.text)) return { ok: false, permanent: false, error: 'The service answered HTTP 200: ' + cut(r.text, 200) };
+    if (r.status === 200 && /failed|error/i.test(r.text)) return { ok: false, permanent: false, ...answered(r) };
     return verdict(r);
   },
   telegram: async (c, m) => verdict(
@@ -124,6 +134,8 @@ async function send(name, channel, message, options = {}) {
   const secrets = secretsOf(name, channel);
   const clean = (s) => secrets.reduce((t, v) => t.split(v).join('***'), String(s));
   if (r.error) r.error = clean(r.error);
+  if (r.said) console.warn('[aerish-console] alerts: ' + name + ' answered: ' + clean(r.said).replace(/[^\x20-\x7e]/g, ' '));
+  delete r.said;
   for (const x of r.recipients || []) if (x.error) x.error = clean(x.error);
   return r;
 }

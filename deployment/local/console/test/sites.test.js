@@ -3,6 +3,8 @@ const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const { after, before, test } = require('node:test');
+process.env.WAF_ENGINE = 'coraza'; // before the first file of lib is read here
+const { PROTECTION_KEYS } = require('../lib/config');
 const { startConsole } = require('./helper');
 const { selfSigned, startDns, until } = require('./stubs');
 
@@ -55,7 +57,7 @@ test('a site with its own certificate is edited and rolled back without the priv
   const q = selfSigned('punya.test', 60);
   assert.equal((await admin.patch('/api/sites/' + s.id, { cert_pem: q.cert, key_pem: q.key })).status, 200);
   assert.equal(fp(certOf('punya.test')), fp(q.cert));
-  assert.doesNotMatch(fs.readFileSync(c.file('sites.json'), 'utf8') + fs.readFileSync(c.file('site-revisions.json'), 'utf8') + fs.readFileSync(c.file('audit.log'), 'utf8'), /PRIVATE KEY/);
+  assert.doesNotMatch(fs.readFileSync(c.file('sites.json'), 'utf8') + fs.readdirSync(c.file('revisions')).map((f) => fs.readFileSync(c.file('revisions') + '/' + f, 'utf8')).join('') + fs.readFileSync(c.file('audit.log'), 'utf8'), /PRIVATE KEY/);
 });
 
 // conssites22, consui5: a failed rename deleted the certificate and the private key.
@@ -139,6 +141,12 @@ test('history shows every setting and rolls all of them back', async () => {
   assert.equal(back.status, 200, back.text);
   for (const k of Object.keys(changes)) assert.deepEqual(back.body.site[k], s[k], k);
   assert.equal((await admin.get('/api/sites/' + id + '/revisions/1')).body.first, true);
+  // The word in the file is for programs; people get a sentence in their language.
+  const { DICT } = require('../lib/i18n');
+  const all = (await admin.get('/api/sites/' + id + '/revisions')).body.revisions; assert.deepEqual([all[0].note, all[0].note_text], ['rollback to v1', { key: 'Back to version {n}', params: { n: '1' } }]);
+  assert.deepEqual([all[1].note_text.key, all.at(-1).note_text.key], ['Settings changed', 'Site added']); for (const r of all) assert.ok(DICT.id[r.note_text.key], r.note);
+  const words = ['site-ops', 'api-certificates', 'change-sites', 'restore'].flatMap((f) => [...fs.readFileSync(require('node:path').join(__dirname, '../lib', f + '.js'), 'utf8').matchAll(/\bnote: '(\w[\w ]*)'(?! \+)/g)].map((m) => m[1]));
+  const { noteText } = require('../lib/revisions'); assert.ok(words.length > 5); for (const w of words) assert.ok(noteText(w).key !== w && DICT.id[noteText(w).key], w);
   assert.equal((await admin.post('/api/sites/' + id + '/rollback', { version: 999 })).status, 404);
 });
 
@@ -159,6 +167,10 @@ test('exceptions are scoped, kept apart by place, renewed instead of doubled, an
     [{ rules: [{ rule_id: 942440 }], path: '/a?b' }, 'path'], [{ rules: [{ rule_id: 942440 }], path: '/a', expires_at: '2001-01-01' }, 'expires_at'], [{ rules: [{ rule_id: 942440, param: 'x"' }] }, 'param']]) {
     const r = await admin.post(url, body); assert.equal(r.status, 400, JSON.stringify(body)); assert.equal(r.body.field, field);
   }
+  // Every method that the settings of the site take, for example those of file shares.
+  const dav = await admin.post(url, { rules: [{ rule_id: 920440 }], path: '/dav/', path_match: 'prefix', method: 'propfind' }); assert.equal(dav.status, 200, dav.text);
+  assert.equal(stored(s.id).rule_exceptions[2].method, 'PROPFIND'); assert.equal((await admin.post(url, { rules: [{ rule_id: 920440 }], path: '/dav/', method: 'GET,PUT' })).body.field, 'method');
+  assert.equal((await admin.del(url + '/' + dav.body.site.rule_exceptions[2].key)).status, 200);
   // What the API shows can be sent back, and a normal save keeps both.
   const put = await admin.put('/api/sites/' + s.id, (await admin.get('/api/sites/' + s.id)).body.site);
   assert.equal(put.status, 200, put.text); assert.equal(put.body.site.rule_exceptions.length, 2);
@@ -169,7 +181,7 @@ test('exceptions are scoped, kept apart by place, renewed instead of doubled, an
 
 test('presets, bulk changes and copying a policy', async () => {
   const list = (await admin.get('/api/sites/presets')).body.presets;
-  assert.deepEqual(list.map((p) => p.id), ['generic', 'wordpress', 'laravel', 'spa_api', 'moodle', 'payment']);
+  assert.deepEqual(list.map((p) => p.id), ['generic', 'wordpress', 'laravel', 'nextjs', 'nextcloud', 'spa_api', 'moodle', 'payment']);
   for (const p of list) assert.equal((await admin.post('/api/sites', base('p-' + p.id.replace('_', '-') + '.test', { preset: p.id }))).status, 201, p.id);
   assert.equal((await admin.post('/api/sites', base('x.test', { preset: 'nope' }))).body.field, 'preset');
   const wp = c.read('sites.json').find((s) => s.domain === 'p-wordpress.test'); const plain = await make('salin.test', { mode: 'block' });
@@ -190,12 +202,17 @@ test('presets, bulk changes and copying a policy', async () => {
 test('every attack type the page offers can be switched off, and the engine knows it', async () => {
   const read = (f) => fs.readFileSync(require('node:path').join(__dirname, f), 'utf8');
   const page = read('../public/js/site/fields.js'); const keys = [...page.slice(page.indexOf('CATEGORIES = {'), page.indexOf('RATE_KEYS')).matchAll(/^ {2}(\w+): \[/gm)].map((m) => m[1]);
-  assert.ok(keys.length >= 9, keys.join());
+  assert.deepEqual([...keys].sort(), [...PROTECTION_KEYS].sort(), 'a switch that is missing on the page cannot be seen there when it is off');
   const engine = [...read('../../../dev/coraza/protection.go').matchAll(/`json:"(\w+)"`/g)].map((m) => m[1]);
   assert.deepEqual(keys.filter((k) => !engine.includes(k)), []);
   const s = await make('jenis.test');
   assert.equal((await admin.patch('/api/sites/' + s.id, { protection: Object.fromEntries(keys.map((k) => [k, false])) })).status, 200);
   assert.ok(keys.every((k) => stored(s.id).protection[k] === false));
+  // console-10: four of them were left out of the state of the site, so it looked fully protected.
+  for (const k of PROTECTION_KEYS) {
+    const now = (await admin.patch('/api/sites/' + s.id, { protection: Object.fromEntries(PROTECTION_KEYS.map((x) => [x, x !== k])) })).body.site;
+    assert.deepEqual(now.protection_off, [k]); assert.deepEqual(now.summary.notes.find((n) => n.code === 'protection_reduced').params.categories, [k]);
+  }
 });
 
 test('what was stopped by mistake can be chosen by name; every number behind it is accepted', async () => {
@@ -207,7 +224,6 @@ test('what was stopped by mistake can be chosen by name; every number behind it 
 });
 
 test('standards: what is missing, what is safe to switch on, and that it really counts afterwards', async () => {
-  process.env.WAF_ENGINE = 'coraza';
   const { DICT } = require('../lib/i18n'); const { SENTENCES, stepsOf } = require('../lib/standards');
   assert.deepEqual([...new Set(SENTENCES.filter((x) => !DICT.id[x]))], []);
   const s = await make('standar.test', { mode: 'monitor', policy: 'basic', protection: { injection: false }, tls_min: '1.1' });
@@ -264,6 +280,8 @@ test('second-person approval: weakening waits, another administrator decides, ou
   await admin.post('/api/users', { username: 'budi', password: 'Kebun-Melati-2026', role: 'admin' });
   await admin.post('/api/users', { username: 'oki', password: 'Kebun-Kenanga-2026', role: 'operator' });
   const budi = await c.login('budi', 'Kebun-Melati-2026'); const oki = await c.login('oki', 'Kebun-Kenanga-2026');
+  // While both passwords come from the same administrator, he could be both of them.
+  for (const [who, current] of [[budi, 'Kebun-Melati-2026'], [oki, 'Kebun-Kenanga-2026']]) assert.equal((await who.post('/api/account/password', { current, new: 'Sawah-Hijau-2026' })).status, 200);
   const s = await make('setuju.test', { mode: 'block' }); const url = '/api/sites/' + s.id;
   assert.equal((await admin.put('/api/settings', { approval: { required: true } })).status, 200);
   assert.equal((await oki.patch(url, { policy: 'strict' })).status, 200, 'strengthening does not wait');

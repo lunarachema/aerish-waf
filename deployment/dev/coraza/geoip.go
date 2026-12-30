@@ -417,7 +417,7 @@ type geoBlockCfg struct {
 }
 
 func (g geoBlockCfg) active() bool {
-	return strings.EqualFold(g.Mode, "block") || strings.EqualFold(g.Mode, "allow")
+	return saysWord(g.Mode, "block") || saysWord(g.Mode, "allow")
 }
 
 // refusal says why the country rule refuses ip, "" = it does not. Without country data
@@ -428,9 +428,9 @@ func (c *countryData) refusal(g geoBlockCfg, ip net.IP) string {
 		return ""
 	}
 	country := c.country(ip)
-	allowMode := strings.EqualFold(g.Mode, "allow")
+	allowMode := saysWord(g.Mode, "allow")
 	if country == "" {
-		if strings.EqualFold(g.Unknown, "block") || allowMode && !strings.EqualFold(g.Unknown, "allow") {
+		if saysWord(g.Unknown, "block") || allowMode && !saysWord(g.Unknown, "allow") {
 			return "the country of the address is unknown"
 		}
 		return ""

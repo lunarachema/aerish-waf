@@ -1,0 +1,218 @@
+# Messages that honest visitors send through a WebSocket, one in each line. \n, \t, \0 and \x1e
+# stand for the characters. TestHonestMessages counts how many are refused, also when the same
+# text comes in a field of a form.
+
+# --- Chat, Indonesian
+halo kak, mau tanya stok jaket ukuran L masih ada?
+Selamat pagi pak, pesanan saya no 88213 sudah dikirim belum ya?
+oke siap, ditunggu ya :)
+wkwkwk bener banget 😂😂
+Maaf baru balas, tadi lagi di jalan. Jadi meetingnya jam 2 atau jam 3?
+harga nego gak? 150rb boleh?
+transfer ke BCA ya, nanti saya kirim bukti
+Assalamualaikum, apakah masih buka?
+Pak RT, lampu jalan depan gang 4 mati lagi. Tolong dicek
+bisa COD di stasiun? sore jam 5-an
+tolong pilih salah satu dari menu: nasi goreng, mie rebus, atau soto
+Kata dia "nggak usah", tapi ya sudah aku bawa aja
+diskon 20% + gratis ongkir s/d 31 Desember!!!
+kalau x > 10 berarti dapat bonus, kalau < 10 tidak
+saldo = 50.000, kurang 12.500 lagi ya
+Alamat: Jl. Merdeka No. 10, RT 03/RW 05, Kel. Sukamaju; patokan: depan masjid
+ini linknya https://www.tokoku.example/produk/jaket-hujan?warna=biru&ukuran=L
+file-nya ada di D:\Kerja\Laporan\2026\rekap.xlsx
+Bu, anak saya izin hari ini karena sakit (demam & batuk).
+gimana kalo kita ketemu di cafe & ngobrol 1-2 jam?
+Jum'at besok libur gak sih?
+Al-Qur'an dan ma'af, ditulis pakai apostrof atau tidak?
+hapus dari grup dong yang spam itu
+update dong infonya, set jam 7 pas ya
+order by whatsapp aja kak, lebih cepat
+1 = satu bungkus, 2 = dua bungkus dan seterusnya
+insert foto ke dokumen itu caranya gimana?
+Password wifi: kopi-enak123 (huruf kecil semua)
+ganti password gimana ya? saya lupa password email saya
+Selesai!! 100% beres; tinggal laporan -- nanti malam saya kirim
+harga/pcs 5rb, min. 10 pcs => 50rb
+"Bersama kita bisa" -- kata pak lurah
+mau yang mana? A) merah B) biru C) dua-duanya
+script pidato untuk acara 17an ada yang punya?
+drop aja barangnya di pos satpam, nanti saya ambil
+/start
+/menu 2
+!help
+@budi tolong cek ya
+#promo #lebaran #mudik
+nilai ujian: matematika 85, fisika 78, kimia 90 (rata-rata 84,3)
+kode promonya HEMAT50 -- masukkan di kolom "kupon"
+sudah saya cek && aman, lanjut deploy
+Nama: Siti Ma'rifah; Umur: 27; Kota: Yogya
+
+# --- Chat, English
+hey, are you around?
+Can't make it today, I'll be there tomorrow at 9.
+That's great & thanks a lot!
+it's 5 o'clock or 6 o'clock, I don't remember
+Please select one from the list and tell me where you want it delivered
+Union members and their families select from the menu tonight
+I'd like to order 2 pizzas; one without onions -- extra cheese on the other
+Could you drop the table off at the office? The old one is broken
+let me know if x < 5 or y > 10, then we'll update the set
+see <https://docs.example.org/guide#setup> for the details
+The meeting is at 10:30 (UTC+7), room #4. Agenda: 1) budget; 2) hiring
+lol "that's what she said"
+$100 or best offer, cash only
+10% off if you buy 3+ items!
+O'Brien and D'Angelo are coming too
+Is it true that 1=1? haha, math is easy
+my email is jane.doe@example.org, call me at +62 812-3456-7890
+I can't log in, it says "invalid user or password"
+How do I exec a program at startup on Windows?
+cat pictures or it didn't happen
+who is going to the party? ping me
+just echo what he said
+Delete my account please, where is the button?
+What's the status of ticket #4521? It's been open since May.
+rock & roll | jazz | blues -- pick your favourite
+Price: 19.99 EUR/month (billed yearly)
+¯\_(ツ)_/¯
+brb
+C:\Users\jane\Desktop\notes.txt is the file you need
+He said: 'no way!' and left; I couldn't believe it
+Do you have it in blue, or only black?
+We need to alter the schedule and create a new group for the table tennis team
+Having fun? Where did everyone go from the exhibition?
+
+# --- Code that people paste to each other
+SELECT name, email FROM customers WHERE city = 'Bandung' ORDER BY name
+try: SELECT count(*) FROM orders WHERE created_at > now() - interval '1 day';
+console.log("test")
+const total = items.reduce((a, b) => a + b.price, 0);
+if (a < b && c > d) { return true; }
+for (let i = 0; i < 10; i++) { sum += i; }
+<div class="card"><p>Hello</p></div>
+<script src="/js/app.js"></script>
+<a href="https://example.org" target="_blank">klik di sini</a>
+npm install express && npm start
+sudo apt update && sudo apt install nginx
+curl -s https://api.example.org/v1/status | jq .
+git commit -m "fix: it's working now" && git push
+docker run -p 8080:80 -v $(pwd):/app nginx
+print(f"Halo {nama}")
+import os\nprint(os.getcwd())
+def add(a, b):\n    return a + b\n
+pake `ls -la` terus `cat config.yml`
+error: Cannot read properties of undefined (reading 'map')
+Traceback (most recent call last):\n  File "app.py", line 3, in <module>\nKeyError: 'id'
+document.getElementById("menu").addEventListener("click", toggle)
+{{ user.name }} itu cara nulis variabel di Vue
+<?php echo "Halo"; ?>
+margin: 0 auto; padding: 10px;
+SET timezone = 'Asia/Jakarta';
+regexnya ^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$
+chmod 755 deploy.sh; ./deploy.sh
+export PATH=$PATH:/usr/local/go/bin
+x = x or 1
+rm -rf node_modules && npm i
+
+# --- JSON of applications and dashboards
+{"type":"ping"}
+{"type":"pong","ts":1767052800123}
+{"op":"subscribe","channel":"prices","symbols":["BTC-USD","ETH-USD"]}
+{"id":17,"method":"get_states"}
+{"type":"auth","access_token":"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6Ikpob24ifQ.dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"}
+{"id":1,"type":"call_service","domain":"light","service":"turn_on","service_data":{"entity_id":"light.ruang_tamu","brightness":180,"rgb_color":[255,180,107]}}
+{"id":3,"type":"subscribe_events","event_type":"state_changed"}
+{"action":"query","dashboard":"penjualan","range":{"from":"now-6h","to":"now"},"panels":[{"id":2,"expr":"sum(rate(http_requests_total{job=\"api\"}[5m])) by (status)"}]}
+{"subscribe":{"channel":"stream/telegraf/cpu","filter":{"host":"server-01"}}}
+{"cmd":"move","x":120.5,"y":-33.25,"angle":1.5708,"player":"p_81f2"}
+{"type":"cursor","position":{"line":120,"ch":14},"selection":null,"user":{"id":"u1","name":"Siti Nur'aini","color":"#ff8800"}}
+{"type":"insert","index":42,"text":"\n"}
+{"ops":[{"retain":12},{"insert":"Halo "},{"attributes":{"bold":true},"insert":"dunia"},{"delete":3}]}
+{"widget":"kpi","filters":[{"field":"tanggal","op":">=","value":"2026-01-01"},{"field":"status","op":"in","value":["lunas","dp"]}],"group_by":"cabang","sort":"-total"}
+{"jsonrpc":"2.0","id":4,"method":"textDocument/didChange","params":{"textDocument":{"uri":"file:///home/dev/proyek/main.go","version":7},"contentChanges":[{"range":{"start":{"line":3,"character":0},"end":{"line":3,"character":0}},"text":"import \"fmt\"\n"}]}}
+{"jsonrpc":"2.0","method":"eth_subscribe","params":["newHeads"],"id":1}
+{"event":"message","data":{"room":"umum","text":"Rapat jam 10, jangan telat ya!","mentions":["@andi","@rina"]}}
+{"event":"typing","room":"umum"}
+{"type":"presence","status":"online","device":"Mozilla/5.0 (Linux; Android 14; SM-A546E) AppleWebKit/537.36"}
+{"type":"offer","sdp":"v=0\r\no=- 4611731400430051336 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=rtcp:9 IN IP4 0.0.0.0\r\na=ice-ufrag:4ZcD\r\na=ice-pwd:2/1muCWoOi3uLifh0NuRHlMF\r\n"}
+{"type":"candidate","candidate":"candidate:842163049 1 udp 1677729535 203.0.113.7 46154 typ srflx raddr 10.0.0.5 rport 46154 generation 0","sdpMid":"0","sdpMLineIndex":0}
+{"type":"stats","cpu":0.42,"mem":{"used":812345344,"total":2147483648},"disk":"/dev/sda1","uptime":"12 days, 3:04"}
+{"type":"log","level":"error","msg":"connect ECONNREFUSED 127.0.0.1:5432","stack":"Error: connect ECONNREFUSED\n    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1595:16)"}
+{"url":"https://shop.example.org/checkout?step=2&ref=home","title":"Checkout - Toko","referrer":"https://www.google.com/"}
+{"type":"order","items":[{"sku":"KP-250","qty":2,"note":"gula dipisah, jangan terlalu manis"}],"total":56000,"pay":"QRIS"}
+{"sensor":"suhu-gudang","value":27.4,"unit":"°C","at":"2026-12-30T08:15:00+07:00"}
+{"type":"file","name":"laporan akhir (rev 3).docx","size":48213,"mime":"application/vnd.openxmlformats-officedocument.wordprocessingml.document"}
+{"type":"image","data":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="}
+{"search":"select options","page":1,"per_page":20}
+{"message":"Union Station or Grand Central? I'd select the first; it's closer","to":"u_992"}
+{"html":"<p>Halo <strong>semua</strong>, selamat datang!</p>","format":"richtext"}
+{"code":"def salam(nama):\n    print(f'Halo {nama}')\n","lang":"python"}
+{"sql":"SELECT cabang, SUM(total) FROM penjualan WHERE tahun = 2026 GROUP BY cabang","source":"warehouse"}
+[1,2,3]
+"ping"
+42
+null
+true
+[]
+{}
+
+# --- Socket.IO and Engine.IO
+2
+2probe
+3
+5
+40
+40/admin,
+40/admin,{"token":"9f86d081884c7d659a2feaa0c55ad015"}
+41
+42["join","room-12"]
+42["chat message","Selamat malam semuanya, ada yang online?"]
+42["chat message","it's ok, don't worry"]
+42/admin,7["kick",{"user":"u_81","reason":"spam & iklan"}]
+421["ack-me",{"n":1}]
+430[{"ok":true}]
+42["typing",true]
+42["draw",{"x0":0.1523,"y0":0.88,"x1":0.1531,"y1":0.8812,"color":"black"}]
+42["code",{"text":"if (a < b) { swap(a, b); }","lang":"js"}]
+42["new message",{"username":"rina","message":"Besok jadi? Kalau jadi, bawa payung & jas hujan ya"}]
+451-["upload",{"_placeholder":true,"num":0}]
+42["location",{"lat":-6.914744,"lng":107.60981,"acc":12}]
+
+# --- SignalR
+{"protocol":"json","version":1}\x1e
+{"type":6}\x1e
+{"arguments":["andi","Halo semua, apa kabar?"],"invocationId":"0","target":"SendMessage","type":1}\x1e
+{"type":6}\x1e{"arguments":["andi","I'm late, sorry!"],"target":"SendMessage","type":1}\x1e
+{"arguments":[{"orderId":812,"status":"Shipped","note":"Left at the door; ring twice"}],"target":"UpdateOrder","type":1}\x1e
+
+# --- STOMP
+CONNECT\naccept-version:1.2,1.1,1.0\nheart-beat:10000,10000\nlogin:guest\npasscode:gu3st'--1\n\n\0
+SUBSCRIBE\nid:sub-0\ndestination:/topic/greetings\n\n\0
+SEND\ndestination:/app/hello\ncontent-length:34\n\n{"name":"Rina","text":"Apa kabar"}\0
+SEND\ndestination:/queue/orders\ncontent-type:text/plain\n\nTwo coffees & a muffin, please. It's for O'Neil.\0
+UNSUBSCRIBE\nid:sub-0\n\n\0
+DISCONNECT\nreceipt:77\n\n\0
+\n
+
+# --- graphql-ws, Phoenix, ActionCable, SockJS and others
+{"type":"connection_init","payload":{"authorization":"Bearer 2YotnFZFEjr1zCsicMWpAA"}}
+{"id":"5f1c","type":"subscribe","payload":{"query":"subscription OnComment($repo: String!) { commentAdded(repo: $repo) { id content } }","variables":{"repo":"tim/aplikasi"},"operationName":"OnComment"}}
+{"id":"6","type":"subscribe","payload":{"query":"query { orders(first: 10, filter: {status: OPEN}) { edges { node { id total } } } }"}}
+{"id":"5f1c","type":"complete"}
+["1","1","room:lobby","phx_join",{}]
+[null,"4","phoenix","heartbeat",{}]
+["1","7","room:lobby","new_msg",{"body":"Siapa yang piket hari ini?"}]
+["4","9","lv:phx-F2x9","event",{"type":"form","event":"validate","value":"_csrf_token=PzEkDgQ7&user%5Bname%5D=Rina+Wati&user%5Bemail%5D=rina%40example.org&_target=user%5Bemail%5D"}]
+["4","12","lv:phx-F2x9","event",{"type":"click","event":"delete","value":{"id":"31"}}]
+{"command":"subscribe","identifier":"{\"channel\":\"ChatChannel\",\"room\":\"Best Room\"}"}
+{"command":"message","identifier":"{\"channel\":\"ChatChannel\",\"room\":\"Best Room\"}","data":"{\"action\":\"speak\",\"body\":\"It's nice here, isn't it?\"}"}
+["{\"type\":\"chat\",\"text\":\"Sudah makan belum? Aku bawa nasi & ayam\"}"]
+["SUBSCRIBE\nid:sub-0\ndestination:/user/queue/notif\n\n\u0000"]
+{"event":"pusher:subscribe","data":{"auth":"278d425bdf160c739803:afaed3695da2ffd16931f457e338e6c9f2921fa133ce7dac49f529792be6304c","channel":"private-chat"}}
+{"event":"client-typing","channel":"private-chat","data":{"user":"rina"}}
+{"topic":"realtime:public:todos","event":"phx_join","payload":{"config":{"postgres_changes":[{"event":"*","schema":"public","table":"todos","filter":"user_id=eq.31"}]}},"ref":"1"}
+{"type":"room.message","content":{"msgtype":"m.text","body":"**tebal** dan _miring_, lihat [ini](https://example.org/a_b)","format":"org.custom.html","formatted_body":"<strong>tebal</strong> dan <em>miring</em>"}}
+PRIVMSG #umum :selamat sore semuanya, ada yang punya info lowongan?
+NICK rina_w
+JOIN #golang

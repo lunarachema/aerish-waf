@@ -13,6 +13,7 @@ const { ipMatcher } = require('./client-address');
 const { CONSOLE_TRUSTED_PROXIES, GLOBAL_BLOCKLIST_FILE, STORE } = require('./config');
 const { reloadEngines } = require('./engine-client');
 const { jsonStore, withLock } = require('./json-store');
+const { serversOf } = require('./routes');
 const { loadGlobalBlocklist, loadStore, saveGlobalBlocklist } = require('./store');
 
 const meta = jsonStore(path.join(path.dirname(STORE), 'blocklist-meta.json'), {}, { check: (v) => !!v && typeof v === 'object' && !Array.isArray(v) });
@@ -44,7 +45,7 @@ function danger(range, scope, ownIp) {
   if (ownIp && covers(range, ownIp)) return ['{ip} includes your own address {own}. You could no longer open these sites from here.', { ip: range, own: ownIp }];
   const proxy = String(CONSOLE_TRUSTED_PROXIES || '').split(/[\s,]+/).find((p) => net.isIP(p.split('/')[0]) && overlap(range, p));
   if (proxy) return ['{ip} includes your own proxy {proxy}. Nobody who comes through it could open the sites any more.', { ip: range, proxy }];
-  const origin = sites.flatMap((s) => s.origins || []).map((o) => String(o.host)).find((h) => net.isIP(h) && covers(range, h));
+  const origin = sites.flatMap((s) => (s.origins || []).concat(serversOf(s.routes))).map((o) => String(o.host)).find((h) => net.isIP(h) && covers(range, h));
   if (origin) return ['{ip} includes your own server {server}. If it calls the sites itself, that stops working.', { ip: range, server: origin }];
   const allowed = sites.find((s) => ['allow_ips', 'trusted_ips'].some((k) => ((s.access_rules && s.access_rules[k]) || []).some((a) => overlap(range, a))));
   if (allowed) return ['{ip} includes addresses that {domain} allows. Blocking is stronger, so they would be refused.', { ip: range, domain: allowed.domain }];

@@ -9,7 +9,7 @@
 // The licence never stops traffic, protection, sign-in, export or removal of anything.
 // Expired, missing or exceeded means: a notice, and after 30 days no new sites.
 // Without a public key (AERISH_LICENSE_PUBKEY, or license.pub in the image) licensing is
-// off and nothing about it is shown. tools/license/ creates keys and licences.
+// off and nothing about it is shown.
 // ---------------------------------------------------------------------------
 const crypto = require('crypto');
 const fs = require('fs');

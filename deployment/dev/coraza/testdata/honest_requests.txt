@@ -245,3 +245,28 @@ POST /tugas json {"isi":"Ubah nilai pada berkas config.json, lalu jalankan ulang
 POST /tugas form {"jawaban":"import React from 'react'"}
 POST /tugas json {"jawaban":"{1,2,3}","rumus":"{4,5,6}"}
 POST /siswa/12 form {"_method":"DELETE","_token":"kJ8s9dfKJHs87dfkjhKJHsdf98"}
+
+## XML with names that HTML also has, calendars and address books
+POST /xmlrpc.php type:text/xml <?xml version="1.0"?><methodCall><methodName>wp.getPosts</methodName><params><param><value><int>1</int></value></param><param><value><string>siti</string></value></param></params></methodCall>
+POST /xmlrpc.php type:text/xml <?xml version="1.0" encoding="iso-8859-1"?>\n<methodCall>\n<methodName>siswa.cari</methodName>\n<params>\n <param>\n  <value>\n   <string>Siti Aminah</string>\n  </value>\n </param>\n</params>\n</methodCall>\n
+POST /impor/berita type:application/xml <?xml version="1.0" encoding="UTF-8"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>Berita sekolah</title><link>https://example.com/</link><atom:link href="https://example.com/rss" rel="self"></atom:link><item><title>Libur panjang</title><link>https://example.com/libur</link></item></channel></rss>
+PUT /kalender/siti/1.ics type:text/calendar;charset=utf-8 BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:-//Contoh//Kalender 1.0//ID\nBEGIN:VEVENT\nUID:8f14e45f-ceea-467a-9a36-dedd4bea2543\nDTSTART;TZID=Asia/Jakarta:20270104T080000\nRRULE:FREQ=WEEKLY;COUNT=10;BYDAY=MO\nSUMMARY:Rapat wali murid\nATTENDEE;CN=Budi;PARTSTAT=NEEDS-ACTION;RSVP=TRUE:mailto:budi@example.com\nEND:VEVENT\nEND:VCALENDAR\n
+PUT /kontak/siti/2.vcf type:text/vcard BEGIN:VCARD\nVERSION:3.0\nFN:Siti Aminah\\, S.Pd.\nTEL;TYPE=CELL,VOICE:+62 812-3456-7890\nEND:VCARD\n
+
+## Refused until December 2026
+GET / header {"User-Agent":"node"}
+GET /api/cuaca header {"User-Agent":"python-requests/2.32.3"}
+POST /undangan json {"email":"budi.dockery@example.com","catatan":"image dari hub.docker.com/_/nginx"}
+POST /catatan form {"isi":"Kami perlu 6 apel; dikupas & cut, lalu date & time dicatat"}
+POST /menu json {"isi":"<ul><li>6 apples; peeled &amp; cut</li><li>tea; date &amp; time</li></ul>"}
+POST /tabel json {"isi":"Kolom:\nNama & ID\nVer & Set\nRp 5.000 | net 1 kg"}
+POST /impor type:text/csv name;mail;note\nAnn;ann@example.org;"likes tea, not coffee"\nPat;pat@example.org;-\n
+POST /catatan type:text/plain - [ ] Buy milk; eggs & bread\n- [x] Order & pay the books -- done\n\n| Day | What |\n|---|---|\n| Mon | Gym |\n
+POST /catatan json {"isi":"<figure data-trix-attachment=\"{&quot;contentType&quot;:&quot;image/png&quot;,&quot;filename&quot;:&quot;denah.png&quot;}\" class=\"attachment\"><img src=\"/denah.png\" width=\"600\"></figure>"}
+GET /masuk/google query {"code":"4/0AeaYSHB3WqjCqyLEN4GRzs1clJ4","scope":"email profile https://www.googleapis.com/auth/userinfo.profile openid","prompt":"none"}
+POST /statistik json {"halaman":"/blog/[slug]","dari":"/[lang]/toko/[id]"}
+POST /statistik type:application/json {"batch":[{"event":"$pageview","properties":{"$pathname":"/","$current_url":"https://example.com/"}}]}
+POST /dokumen/simpan type:application/json {"sessionId":4711,"documentId":12,"steps":[]}
+POST /?wc-ajax=update_order_review form {"security":"05f1486c22","post_data":"order_session_start_time=2026-12-29+08%3A14%3A02&billing_last_name=O%27Brien&billing_company=Smith+%26+Sons+%28Ltd.%29&billing_address_1=12+St.+John%27s+Rd%3B+Flat+3&billing_address_2=c%2Fo+Murphy+--+2nd+floor"}
+POST /unggah multipart {"base64":"aGFsbyBkdW5pYQ==","file":"@foto.png"}
+GET / cookie {"session":"{\"nama\":\"Nur'aini\",\"masuk\":\"2026-12-29T08:14:02Z\",\"email\":\"nur@example.org\"}"}

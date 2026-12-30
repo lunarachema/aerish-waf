@@ -30,20 +30,20 @@ func TestBuildRouterSharesIdenticalWAFAndSkipsOffSites(t *testing.T) {
 	if rt.count != 4 || rt.wafCount != 2 || rt.offCount != 1 {
 		t.Fatalf("router counts = sites:%d wafs:%d off:%d, want 4/2/1", rt.count, rt.wafCount, rt.offCount)
 	}
-	if rt.byHost["off.test"].waf != nil {
+	if rt.byHost["off.test"].waf() != nil {
 		t.Fatal("off site compiled a WAF; want nil pass-through engine")
 	}
-	if rt.byHost["one.test"].waf != rt.byHost["two.test"].waf {
+	if rt.byHost["one.test"].waf() != rt.byHost["two.test"].waf() {
 		t.Fatal("identical site policies did not share one compiled WAF")
 	}
-	if rt.byHost["one.test"].waf == rt.byHost["strict.test"].waf {
+	if rt.byHost["one.test"].waf() == rt.byHost["strict.test"].waf() {
 		t.Fatal("different site policies unexpectedly shared a compiled WAF")
 	}
 }
 
 func TestEngineOverridePreventsOffSiteBypass(t *testing.T) {
 	rt := buildRouter([]site{cacheTestSite("forced.test", "standard", "off")}, "standard", "DetectionOnly")
-	if rt.count != 1 || rt.offCount != 0 || rt.wafCount != 1 || rt.byHost["forced.test"].waf == nil {
+	if rt.count != 1 || rt.offCount != 0 || rt.wafCount != 1 || rt.byHost["forced.test"].waf() == nil {
 		t.Fatalf("override router counts = sites:%d wafs:%d off:%d", rt.count, rt.wafCount, rt.offCount)
 	}
 }
@@ -56,8 +56,8 @@ func TestClosedWAFStillProtectsOtherSites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	(&siteHandler{waf: waf}).close()
-	(&siteHandler{waf: waf}).close()
+	closeRules(waf)
+	closeRules(waf)
 	later, err := buildSiteWAF(first, "standard", "")
 	if err != nil {
 		t.Fatal(err)

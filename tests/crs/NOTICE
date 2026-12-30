@@ -1,0 +1,12 @@
+cases.jsonl.gz is made from the regression tests of the OWASP CRS project, version 4.25.0
+(https://github.com/coreruleset/coreruleset, folder tests/regression/tests).
+
+Copyright (c) 2006-2020 Trustwave and contributors.
+Copyright (c) 2021-2026 CRS project.
+
+Licence: Apache License, Version 2.0. The full text is in
+deployment/dev/coraza/crs/rules/LICENSE.
+
+Changed: tests/crs/convert turned the YAML files into one line of JSON for each request, with
+the bytes as go-ftw would send them. The descriptions and the names of the authors were left
+out. The expected results were not changed.

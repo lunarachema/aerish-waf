@@ -33,7 +33,8 @@ type mismatch struct {
 	field   string // a missing field of at
 	problem string
 	wanted  string
-	kind    bool // already the type is wrong, so another form was probably meant
+	kind    bool  // already the type is wrong, so another form was probably meant
+	unread  error // nothing was compared, because the engine has too much to do or the visitor left
 }
 
 func (m *mismatch) String() string {

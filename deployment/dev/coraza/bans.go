@@ -2,7 +2,8 @@ package main
 
 // Temporary bans: an address that runs into the attack inspection again and again is
 // refused on every site for a while. Off unless the owner switched it on (auto_ban in
-// engine-settings.json). The bans live in this process; a restart forgets them.
+// engine-settings.json). The bans live in this process, and a restart forgets them, unless
+// the engines have a Redis to share them (bans_shared.go).
 
 import (
 	"net"
@@ -22,6 +23,7 @@ type offender struct {
 	since       time.Time
 	until       time.Time // zero = not banned
 	reason      string
+	shared      bool // all engines know the ban
 }
 
 func (o *offender) banned(now time.Time) bool { return o.until.After(now) }
@@ -34,6 +36,7 @@ type banList struct {
 	offenders map[string]*offender // by addressKey
 	settings  *engineSettings      // that exempt was built from
 	exempt    *cidrSet
+	shared    *sharedBans // nil = only this process
 }
 
 func newBanList(trusted trustedProxies) *banList {
@@ -86,8 +89,12 @@ func (b *banList) attack(s *engineSettings, ip net.IP, threat string) {
 	if limit < 1 {
 		limit = 10
 	}
+	duration := minutesOr(s.AutoBan.BanMinutes, 60)
 	if o.blocks >= limit {
-		o.since, o.until, o.reason = now, now.Add(minutesOr(s.AutoBan.BanMinutes, 60)), threat
+		o.since, o.until, o.reason, o.shared = now, now.Add(duration), threat, false
+	}
+	if b.shared != nil {
+		b.shared.count(key, attackCount{attacks: 1, limit: limit, window: window, duration: duration, ip: o.ip, reason: threat})
 	}
 }
 
@@ -148,14 +155,19 @@ func (b *banList) list(s *engineSettings) []banInfo {
 	return out
 }
 
-// lift ends a ban and forgets the attacks before it.
+// lift ends a ban, on all engines that share theirs, and forgets the attacks before it.
 func (b *banList) lift(ip net.IP) bool {
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	key := addressKey(ip)
 	o := b.offenders[key]
 	delete(b.offenders, key)
-	return o != nil && o.banned(b.now())
+	known := o != nil && o.banned(b.now())
+	shared := b.shared
+	b.mu.Unlock()
+	if shared != nil {
+		known = shared.lift(key) || known
+	}
+	return known
 }
 
 // handleBans answers GET /bans and DELETE /bans/<ip> on the control port.

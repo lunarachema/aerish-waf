@@ -1,24 +1,19 @@
-// Aerish WAF - Coraza data plane: parity with the nginx path's SecLang customizations.
+// The Aerish rules: files with SecLang that every site gets on top of OWASP CRS, in this order.
 //
-// The nginx+ModSecurity WAF loads three Aerish-authored SecLang files on top of OWASP
-// CRS. To make the Coraza engine reach DECISION PARITY (so a shadow diff against nginx
-// has no divergences), each per-site Coraza WAF includes the same three, in the same
-// order the nginx rules-chain loads them:
+//  1. aerish-managed-rules.conf     blocks requests for .git, .env, backups and known exploit paths
+//  2. aerish-semantic-include.conf  asks libinjection for SQL injection and XSS
+//  3. aerish-auth-exclusions.conf   keeps session cookies, tokens and passwords out of rules that take
+//     them for attacks. It comes last, because it changes rules that have to be there already.
 //
-//  1. aerish-managed-rules.conf     (zzx-*) - block .git/.env/exploit-path exposure
-//  2. aerish-semantic-include.conf  (zzy-*) - libinjection SQLi/XSS high-confidence layer
-//  3. aerish-auth-exclusions.conf   (zzz1-*) - credential/session FP exclusions
-//     (must load LAST: SecRuleUpdateTargetByTag
-//     edits rules that must already be registered)
+// Without the last file honest visitors with the session cookies of common frameworks are refused.
 //
-// Without the exclusions Coraza would OVER-BLOCK real framework session cookies (the exact
-// NextAuth __Secure-next-auth.session-token / 942440 false positive nginx already fixed);
-// without the managed rules Coraza would MISS the .git/.env blocks nginx makes.
+// A fourth file, aerish-vpatch.conf, has the virtual patches. It is read again when it changes and may
+// be missing (vpatch.go).
 //
-// Files are read ONCE from AERISH_RULES_DIR (default /etc/aerish/rules, bind-mounted from
-// deployment/local/waf). Without them many attacks pass that the Console promises to stop,
-// and nothing would show it. So the engine does not start when one of them is missing
-// (checkAerishRules), unless AERISH_RULES_OPTIONAL=true.
+// The three files are read once from AERISH_RULES_DIR (default /etc/aerish/rules), where
+// deployment/local/waf is mounted or copied to. Without them many attacks pass that the Console
+// promises to stop, and nothing would show it. So the engine does not start when one of them is
+// missing (checkAerishRules), unless AERISH_RULES_OPTIONAL=true.
 package main
 
 import (
@@ -34,7 +29,8 @@ var (
 	aerishRulesOnce  sync.Once
 	aerishManaged    string // aerish-managed-rules.conf
 	aerishSemantic   string // aerish-semantic-include.conf
-	aerishExclusions string // aerish-auth-exclusions.conf
+	aerishExclusions string // aerish-auth-exclusions.conf without the lines in aerishSecrets
+	aerishSecrets    []secretGroup
 )
 
 // checkAerishRules returns an error when a rule file cannot be read or is empty.
@@ -69,7 +65,13 @@ func loadAerishRules() {
 	aerishSemantic = strings.NewReplacer(`"@detectSQLi"`, `"@detectSQLiText"`, `"@detectXSS"`, `"@detectXSSContent"`,
 		`t:base64Decode,`, `t:base64DecodeText,`).
 		Replace(read("aerish-semantic-include.conf"))
-	aerishExclusions = read("aerish-auth-exclusions.conf")
+	aerishExclusions, aerishSecrets = takeSecretNames(read("aerish-auth-exclusions.conf"))
+}
+
+// aerishSecretNames returns the names of secrets from the exclusions and from secretFields.
+func aerishSecretNames() []secretGroup {
+	aerishRulesOnce.Do(loadAerishRules)
+	return aerishSecrets
 }
 
 // aerishRuleLines returns the (managed, semantic, exclusions) SecLang blocks to splice

@@ -34,8 +34,95 @@
         "enabled": {
           "type": "boolean"
         },
+        "graphql": {
+          "properties": {
+            "introspection": {
+              "enum": [
+                "allow",
+                "block"
+              ],
+              "type": "string"
+            },
+            "max_aliases": {
+              "type": "integer"
+            },
+            "max_batch": {
+              "type": "integer"
+            },
+            "max_depth": {
+              "type": "integer"
+            },
+            "max_root_fields": {
+              "type": "integer"
+            },
+            "mode": {
+              "enum": [
+                "off",
+                "monitor",
+                "block"
+              ],
+              "type": "string"
+            },
+            "paths": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object"
+        },
         "json_only": {
           "type": "boolean"
+        },
+        "jwt": {
+          "properties": {
+            "algorithms": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "audience": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "cookie": {
+              "type": "string"
+            },
+            "exempt_paths": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "header": {
+              "type": "string"
+            },
+            "issuer": {
+              "type": "string"
+            },
+            "jwks": {
+              "type": "string"
+            },
+            "jwks_url": {
+              "type": "string"
+            },
+            "leeway": {
+              "type": "integer"
+            },
+            "mode": {
+              "enum": [
+                "off",
+                "monitor",
+                "block"
+              ],
+              "type": "string"
+            }
+          },
+          "type": "object"
         },
         "openapi": {
           "properties": {
@@ -146,6 +233,9 @@
     },
     "bot_block": {
       "properties": {
+        "ai_training": {
+          "type": "boolean"
+        },
         "block_empty_ua": {
           "type": "boolean"
         },
@@ -181,9 +271,40 @@
       },
       "type": "array"
     },
+    "cache": {
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "max_mb": {
+          "type": "integer"
+        },
+        "paths": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "stale_if_error": {
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
     "challenge": {
       "properties": {
         "enabled": {
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "compression": {
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "html": {
           "type": "boolean"
         }
       },
@@ -201,8 +322,19 @@
     "custom_rules": {
       "items": {
         "properties": {
+          "action": {
+            "enum": [
+              "block",
+              "log",
+              "challenge"
+            ],
+            "type": "string"
+          },
           "description": {
             "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
           },
           "field": {
             "type": "string"
@@ -214,7 +346,27 @@
             "type": "string"
           },
           "value": {
-            "type": "string"
+            "x-kubernetes-preserve-unknown-fields": true
+          },
+          "when": {
+            "items": {
+              "properties": {
+                "field": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "op": {
+                  "type": "string"
+                },
+                "value": {
+                  "x-kubernetes-preserve-unknown-fields": true
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
           }
         },
         "type": "object"
@@ -303,6 +455,34 @@
             "allow",
             "block"
           ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "health_check": {
+      "properties": {
+        "eject_errors": {
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "maintenance": {
+      "properties": {
+        "allow_ips": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "message": {
+          "type": "string"
+        },
+        "until": {
           "type": "string"
         }
       },
@@ -567,6 +747,18 @@
       },
       "type": "object"
     },
+    "sticky": {
+      "properties": {
+        "mode": {
+          "enum": [
+            "off",
+            "cookie"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "tls_min": {
       "enum": [
         "1.1",
@@ -612,6 +804,22 @@
           "enum": [
             "standard",
             "strict"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "websocket": {
+      "properties": {
+        "max_message_kb": {
+          "type": "integer"
+        },
+        "mode": {
+          "enum": [
+            "off",
+            "monitor",
+            "block"
           ],
           "type": "string"
         }

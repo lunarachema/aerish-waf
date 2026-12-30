@@ -31,8 +31,7 @@ function load() {
   process.on('exit', () => { if (timer) save(); });
   return table;
 }
-// Throws when the disk is full: a session that cannot be stored must not start, and one
-// that cannot be removed must not look removed.
+// Throws when the disk is full: a session that cannot be removed must not look removed.
 function save() {
   clearTimeout(timer); timer = null;
   writeJson(FILE, Object.fromEntries(load()), { secret: true });
@@ -56,7 +55,9 @@ function create({ user, via, ip, ua }) {
   for (const [jti] of mine.slice(0, Math.max(0, mine.length - PER_USER + 1))) table.delete(jti);
   const now = Date.now(); const jti = crypto.randomUUID();
   table.set(jti, { user, via, ip, ua: String(ua || '').slice(0, 300), created_at: iso(now), last_seen_at: iso(now), expires_at: iso(now + SESSION_TTL_MS) });
-  save();
+  // One that cannot be stored ends with the next restart. Without it nobody could sign in and
+  // see that the disk is full.
+  try { save(); } catch (e) { console.error('[aerish-console] The new session is only in memory: ' + e.message); saveLater(); }
   return { jti, expires: now + SESSION_TTL_MS };
 }
 // The session, or null when it has ended. active: the person did something.

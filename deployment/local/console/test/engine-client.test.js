@@ -65,3 +65,15 @@ test('bans are listed and lifted', async () => {
   assert.equal(await client.liftEngineBan('2001:db8::1'), 1); assert.equal(calls[1].url, '/bans/2001%3Adb8%3A%3A1');
   answer = () => [404, 'no']; assert.deepEqual(await client.engineBans(), []); assert.equal(await client.liftEngineBan('9.9.9.9'), 0);
 });
+test('emptying the cache asks every engine, and counts those that did not do it', async () => {
+  // Two addresses for one name; nothing listens on the second.
+  const dns = require('node:dns').promises; const { lookup } = dns; const file = require.resolve('../lib/engine-client'); const own = require.cache[file];
+  dns.lookup = async () => [{ address: '127.0.0.1' }, { address: '127.0.0.2' }]; const { WAF_CONTROL_URL: url } = process.env; process.env.WAF_CONTROL_URL = url.replace('127.0.0.1', 'waf.test'); delete require.cache[file];
+  try {
+    const many = require('../lib/engine-client'); const bodies = [];
+    calls = []; answer = (req) => { bodies.push(req.url); return [200, { purged: 7 }]; };
+    assert.deepEqual(await many.purgeCache('a.test'), { purged: 7, engines: 2, failed: 1 }); assert.deepEqual(bodies, ['/cache/purge']); assert.match(calls[0].key, /^[0-9a-f]{48}$/);
+    dns.lookup = async () => [{ address: '127.0.0.1' }]; answer = () => [404, { error: 'there is no such site' }]; assert.deepEqual(await many.purgeCache('a.test'), { purged: 0, engines: 1, failed: 0 });
+    answer = () => [404, '404 page not found']; assert.equal((await many.purgeCache('a.test')).failed, 1, 'an engine from before the cache'); answer = () => [200, 'nonsense']; assert.equal((await many.purgeCache('a.test')).failed, 1);
+  } finally { dns.lookup = lookup; process.env.WAF_CONTROL_URL = url; require.cache[file] = own; }
+});

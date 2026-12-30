@@ -50,6 +50,7 @@ func (h *histogram) add(d time.Duration, bounds *[9]int64) {
 type trafficCount struct {
 	requests, blocked, detected, challenged, allowed, redirect int64
 
+	maintenance       int64    // answered with the maintenance page; in no class, since it is no error
 	class             [6]int64 // by first digit of the status; 1 = WebSocket, 0 = none
 	bytesIn, bytesOut int64
 	latency           histogram
@@ -68,10 +69,14 @@ func (c *trafficCount) add(o *outcome) {
 		c.challenged++
 	case "redirect":
 		c.redirect++
+	case "maintenance":
+		c.maintenance++
 	default:
 		c.allowed++
 	}
-	if class := o.status / 100; class >= 1 && class <= 5 {
+	if o.action == "maintenance" {
+		// Alarms about errors have to stay quiet while the owner works.
+	} else if class := o.status / 100; class >= 1 && class <= 5 {
 		c.class[class]++
 	} else {
 		c.class[0]++
@@ -159,6 +164,13 @@ func (t *trafficStats) add(domain string, o *outcome) {
 	}
 }
 
+// message counts what was found in a message of a WebSocket. Only the connection is a request.
+func (t *trafficStats) message(threat string) {
+	t.sharedMu.Lock()
+	defer t.sharedMu.Unlock()
+	t.countThreat(threatAction{threat, "detected"})
+}
+
 // countThreat keeps the number of metric labels bounded: threat names come from the
 // engine and from rule tags, and nobody guarantees how many a rule file invents.
 func (t *trafficStats) countThreat(key threatAction) {
@@ -186,6 +198,7 @@ type minuteStats struct {
 	Blocked    int64     `json:"blocked"`
 	Detected   int64     `json:"detected"`
 	Challenged int64     `json:"challenged"`
+	Maintained int64     `json:"maintenance"` // in none of the four below
 	S2xx       int64     `json:"s2xx"`
 	S3xx       int64     `json:"s3xx"`
 	S4xx       int64     `json:"s4xx"`
@@ -224,7 +237,7 @@ func (m *minuteCount) line(node, domain string) minuteStats {
 	c := &m.count
 	return minuteStats{
 		Time: time.Unix(m.minute*60, 0).UTC().Format(time.RFC3339), Node: node, Host: domain,
-		Requests: c.requests, Blocked: c.blocked, Detected: c.detected, Challenged: c.challenged,
+		Requests: c.requests, Blocked: c.blocked, Detected: c.detected, Challenged: c.challenged, Maintained: c.maintenance,
 		S2xx: c.class[2], S3xx: c.class[3], S4xx: c.class[4], S5xx: c.class[5],
 		BytesIn: c.bytesIn, BytesOut: c.bytesOut,
 		LatMsSum: roundMs(c.latency.sum), LatMsMax: roundMs(c.latencyMax), UpMsSum: roundMs(c.origin),

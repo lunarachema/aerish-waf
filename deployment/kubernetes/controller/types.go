@@ -124,6 +124,7 @@ type engineRoute struct {
 	Auth            *engineAuth      `json:"auth,omitempty"`
 	Backends        []engineBackend  `json:"backends,omitempty"` // in place of origins
 	GRPC            bool             `json:"grpc,omitempty"`
+	Sticky          *engineSticky    `json:"sticky,omitempty"` // nil = as the host (WafPolicy)
 
 	from     client.Object
 	distance int    // how much wider the name in the object is than the host (Gateway API)
@@ -132,6 +133,11 @@ type engineRoute struct {
 	seq      int    // the older one goes first
 
 	written string // type and path as in the Ingress, for its canary (canary.go)
+}
+
+// engineSticky keeps a visitor with one pod, by a cookie.
+type engineSticky struct {
+	Mode string `json:"mode"` // off | cookie
 }
 
 type engineCondition struct {

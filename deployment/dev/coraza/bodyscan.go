@@ -1,11 +1,12 @@
 package main
 
 // Which reader fits a body, and the readers for forms, JSON, XML and plain text.
-// Multipart bodies are in bodyscan_multipart.go.
+// Multipart bodies are in bodyscan_multipart.go, calendars in bodyscan_lines.go.
 
 import (
 	"bufio"
 	"bytes"
+	"encoding/xml"
 	"errors"
 	"io"
 	"mime"
@@ -27,6 +28,11 @@ const (
 	problemGRPCSize    = "grpc-size"
 	problemGRPCPacked  = "grpc-compression"
 	problemGRPCShape   = "grpc-message"
+	problemPage        = "page-that-is-no-text" // see unreadPageRule
+
+	// These have their rules in aerish-vpatch.conf.
+	problemFileNames = "php-files"
+	problemLongName  = "php-name"
 )
 
 // problemArg is the variable that carries the problem to its rule.
@@ -60,6 +66,7 @@ const (
 	bodyJSON
 	bodyXML
 	bodyText
+	bodyLines
 	bodyMultipart
 )
 
@@ -74,7 +81,9 @@ func mediaType(contentType string) (string, map[string]string) {
 }
 
 // kindOfBody decides by the announced type, and by the first bytes when that says little:
-// Next.js sends JSON as text/plain, and some clients send no type at all.
+// Next.js sends JSON as text/plain, and some clients send no type at all. A picture, sound or
+// video is only believed when it is no text: some applications read a body without looking
+// at its type, and an attack must not get past the rules as image/png.
 func kindOfBody(media string, start []byte) bodyKind {
 	switch {
 	case media == "application/x-www-form-urlencoded":
@@ -86,23 +95,29 @@ func kindOfBody(media string, start []byte) bodyKind {
 	case media == "application/xml" || media == "text/xml" || strings.HasSuffix(media, "+xml") && !strings.HasPrefix(media, "image/"):
 		return bodyXML
 	}
-	for _, prefix := range []string{"image/", "audio/", "video/", "font/"} {
-		if strings.HasPrefix(media, prefix) {
-			return bodyFile
-		}
-	}
 	start = bytes.TrimLeft(bytes.TrimPrefix(start, utf8BOM), " \t\r\n")
 	switch {
 	case bytes.IndexByte(start, 0) >= 0 || !utf8.Valid(start[:max(0, len(start)-utf8.UTFMax)]):
 		return bodyFile
 	case bytes.HasPrefix(start, []byte("{")), bytes.HasPrefix(start, []byte("[")):
 		return bodyJSON
-	case bytes.HasPrefix(start, []byte("<?xml")):
+	case bytes.HasPrefix(start, []byte("<?xml")) || strings.HasSuffix(media, "+xml"):
 		return bodyXML
 	case media == "" && formLike.Match(start):
 		return bodyForm
+	case isLines(media, start):
+		return bodyLines
 	}
 	return bodyText
+}
+
+// isWebDAV: the bodies of these methods are XML.
+func isWebDAV(method string) bool {
+	switch method {
+	case "PROPFIND", "PROPPATCH", "MKCOL", "MKCALENDAR", "REPORT", "SEARCH", "LOCK", "ACL":
+		return true
+	}
+	return false
 }
 
 var formLike = regexp.MustCompile(`^[^\s=&]{1,100}=\S*$`)
@@ -118,24 +133,32 @@ func scannerFor(r *http.Request, g *bodyGuard) bodyScanner {
 	}
 	media, params := mediaType(r.Header.Get("Content-Type"))
 	if strings.HasPrefix(media, "multipart/") {
-		return newMultipartScanner(visitorSide{g}, params["boundary"])
+		s := newMultipartScanner(visitorSide{g}, params["boundary"])
+		s.related = media == "multipart/related" && s.src.uploads == nil
+		return s
 	}
 	in := bufio.NewReaderSize(visitorSide{g}, valueWindow)
 	start, _ := in.Peek(512)
-	switch kindOfBody(media, start) {
+	kind := kindOfBody(media, start)
+	if kind == bodyText && isWebDAV(r.Method) && bytes.HasPrefix(bytes.TrimLeft(start, " \t\r\n"), []byte("<")) {
+		kind = bodyXML // browsers call it text/plain
+	}
+	switch kind {
 	case bodyForm:
 		return &formScanner{in: in, own: media == ""}
 	case bodyJSON:
 		return newJSONScanner(in)
 	case bodyXML:
-		if strings.HasSuffix(media, "xml") {
-			return &xmlScanner{in: in}
+		if strings.HasSuffix(media, "xml") || isWebDAV(r.Method) {
+			return &xmlScanner{in: in, drawing: strings.HasPrefix(media, "image/")}
 		}
 		text := newTextScanner(in, "body")
 		text.xml, text.value.noFiles = true, true
 		return text
 	case bodyText:
 		return newTextScanner(in, "body")
+	case bodyLines:
+		return &lineScanner{in: in}
 	}
 	if onGRPCRoute(r) {
 		g.fields.notes = nil // each message is a document of its own, and may break off
@@ -148,6 +171,22 @@ func scannerFor(r *http.Request, g *bodyGuard) bodyScanner {
 	}
 	return passScanner{}
 }
+
+// unreadPage: a page or a drawing that is no UTF-8 is not read, but a browser runs the script in
+// it also when it is UTF-16 or when a picture stands in front of it.
+func (g *bodyGuard) unreadPage(r *http.Request) bool {
+	if g != nil {
+		if _, file := g.scan.(passScanner); !file {
+			return false
+		}
+	}
+	media, _ := mediaType(r.Header.Get("Content-Type"))
+	return media == "text/html" || media == "image/svg+xml"
+}
+
+// unreadPageRule gives the points of CRS 920420, which knows neither of these types.
+const unreadPageRule = `SecRule ARGS_POST:` + problemArg + ` "@streq ` + problemPage + `" "id:10000039,phase:2,pass,log,t:none,severity:'CRITICAL',tag:'attack-protocol',tag:'paranoia-level/1',` +
+	`msg:'Aerish: page or drawing that cannot be read',setvar:'tx.inbound_anomaly_score_pl1=+%{tx.critical_anomaly_score}'"`
 
 type prefixedBody struct {
 	io.Reader
@@ -168,6 +207,7 @@ type formScanner struct {
 	own     bool // Coraza will not read it, or was asked already
 	inValue bool
 	name    []byte
+	long    int // length of a name that is checked as a value; 0 = this is no such name
 	value   longValue
 	json    *fileValue // the whole body, when it is JSON with the type of a form; read apart
 	raw     []byte
@@ -208,8 +248,20 @@ func (s *formScanner) next(b *fieldBatch) (int, error) {
 		case s.inValue:
 			s.value.text = append(s.value.text, c)
 			s.value.hand(b, decodeForm)
+			if s.long == 0 {
+				continue
+			}
+			if s.long++; c == '=' {
+				s.long = 0
+			} else if s.long > longestPHPName {
+				b.problem(problemLongName)
+				s.long = 0
+			}
 		default:
 			if s.name = append(s.name, c); len(s.name) == valueWindow {
+				if !textForm.Match(s.name[:textFormStart]) {
+					s.long = len(s.name)
+				}
 				s.begin() // no field has such a long name: check it as a value
 				s.value.text = append(s.value.text, s.name...)
 				s.name = s.name[:0]
@@ -246,8 +298,17 @@ func (s *formScanner) finish(b *fieldBatch) {
 		}
 		s.value.finish(b, decodeForm)
 	}
-	s.name, s.inValue = s.name[:0], false
+	s.name, s.inValue, s.long = s.name[:0], false, 0
 }
+
+// longestPHPName: a name of this length in a form fills the memory of PHP (CVE-2026-109618).
+const longestPHPName = 1 << 20
+
+// textForm is the beginning of a body that is no form at all, although its type says so: the
+// default of curl -d and of jQuery. JSON, XML, CSV or a text, or a picture in Base64.
+var textForm = regexp.MustCompile(`["'<\s]|%(?:2[027]|3[cC]|0[aA]|7[bB])|^\W?(?:data:|iVBORw0K|/9j/|R0lGOD|UklGR|JVBERi|UEsDB)`)
+
+const textFormStart = 4 << 10
 
 func decodeForm(b []byte) string { return decodePercent(string(b), true) }
 
@@ -282,6 +343,11 @@ func (s *textScanner) next(b *fieldBatch) (int, error) {
 
 // ---- XML ---------------------------------------------------------------------------------
 
+// Coraza reads XML with the list of HTML tags that need no end tag, and then calls a document
+// broken that has one of these names and closes it: <param> of XML-RPC, <link> of RSS, <meta>,
+// <input>, <base>. XML knows no such tags. Coraza takes the list from here for each document.
+func init() { xml.HTMLAutoClose = nil }
+
 const nativeXMLGuardArg = "__aerish_native_xml_guard"
 
 var xmlEntityDeclaration = regexp.MustCompile(`(?i)<!\s*(?:doctype|entity)\b`)
@@ -304,12 +370,32 @@ func withoutEntities(doc []byte) []byte {
 	})
 }
 
+// xmlCharset is the declaration of a character set in which ASCII characters stay what they are.
+var xmlCharset = regexp.MustCompile(`(?i)^(\s*<\?xml\s[^>]*?)\sencoding\s*=\s*["'](?:us-ascii|iso-8859-\d{1,2}|windows-125\d)["']`)
+
+// asUTF8: Coraza reads no other character set and calls such a document unreadable. xmlrpc_encode_request
+// of PHP writes iso-8859-1 when nobody chooses.
+func asUTF8(doc []byte) []byte {
+	if m := xmlCharset.FindSubmatchIndex(doc); m != nil {
+		return []byte(bytesAsRunes(string(doc[:m[3]]) + string(doc[m[1]:])))
+	}
+	return doc
+}
+
+// svgDoctype stands in many drawings and declares nothing by itself.
+var svgDoctype = regexp.MustCompile(`(?i)<!DOCTYPE\s+svg\s+PUBLIC\s+"-//W3C//DTD SVG[^"<>]*"\s+"https?://www\.w3\.org/[^"<>\s]*"\s*>`)
+
+// svgNames is how Adobe Illustrator begins a drawing: with short names for addresses. They stand for
+// plain text here, so they fetch nothing and do not grow.
+var svgNames = regexp.MustCompile(`(?i)<!DOCTYPE\s+svg\s+(?:PUBLIC\s+"[^"<>]*"\s+"https?://www\.w3\.org/[^"<>\s]*"\s*)?\[(?:\s*<!ENTITY\s+[\w.-]+\s+"[^"&%<>]*"\s*>)+\s*\]\s*>`)
+
 // xmlScanner leaves documents of up to 1 MiB to Coraza. Declarations of entities are
 // searched here and told to rule 10041.
 type xmlScanner struct {
-	in   *bufio.Reader
-	text []byte
-	rest *textScanner
+	in      *bufio.Reader
+	drawing bool // image/svg+xml
+	text    []byte
+	rest    *textScanner
 }
 
 func (s *xmlScanner) next(b *fieldBatch) (int, error) {
@@ -320,6 +406,18 @@ func (s *xmlScanner) next(b *fieldBatch) (int, error) {
 	s.text = append(s.text, chunk...)
 	_, _ = s.in.Discard(len(chunk))
 	if err != nil {
+		if s.text = asUTF8(s.text); s.drawing {
+			s.text = svgDoctype.ReplaceAll(s.text, nil)
+			// What such a name or &nbsp; stands for is not looked up, so the points of unreadPageRule
+			// are due: at basic these drawings pass as they did.
+			plain := svgNames.ReplaceAll(s.text, nil)
+			if !xmlEntityDeclaration.Match(bytes.ReplaceAll(plain, []byte{0}, nil)) {
+				if plain = withoutEntities(plain); len(plain) < len(s.text) {
+					s.text = plain
+					b.problem(problemPage)
+				}
+			}
+		}
 		if xmlEntityDeclaration.Match(bytes.ReplaceAll(s.text, []byte{0}, nil)) {
 			b.args = append(b.args, field{nativeXMLGuardArg, "external-entity"})
 			s.text = withoutEntities(s.text)
@@ -536,11 +634,18 @@ func (s *jsonScanner) up(b *fieldBatch) {
 		s.deeper--
 		return
 	}
-	if len(s.levels) > 1 {
-		if !s.levels[len(s.levels)-1].list {
+	if n := len(s.levels); n > 1 {
+		top := &s.levels[n-1]
+		if !top.list {
 			b.notes.close(b)
 		}
-		s.levels = s.levels[:len(s.levels)-1]
+		// The names in front of a value are checked together with it, with more behind them:
+		// {"<name>":["a"]} is json.<name>.0, and {"<name>":{}} has no value at all.
+		// __proto__ and prototype change every object of JavaScript, also with {} in them.
+		if own := top.name[len(s.levels[n-2].name):]; !isWord(own) || strings.Contains(own, "/") || own == ".__proto__" || own == ".prototype" {
+			b.add(top.name, top.kind, "")
+		}
+		s.levels = s.levels[:n-1]
 	}
 }
 

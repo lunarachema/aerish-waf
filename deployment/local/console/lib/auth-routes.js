@@ -30,6 +30,7 @@ const SSO_COOKIE = 'aerish_sso';
 const DEVICE_COOKIE = 'aerish_device';
 const MFA_STEP_MS = 5 * 60 * 1000;
 const SSO_STEP_MS = 10 * 60 * 1000;
+const NO_ACCESS = 'Your account has no access here. Ask an administrator.';
 const DEVICE_MS = 180 * 24 * 60 * 60 * 1000;
 
 function showLogin(req, res, status, opts = {}) {
@@ -57,10 +58,16 @@ function locked(req, res, ms, opts) {
   return showLogin(req, res, 429, { ...opts, error: 'Too many failed attempts. Try again in {minutes} minutes.', params: { minutes: Math.max(1, Math.ceil(ms / 60000)) } });
 }
 
+// What is only noted beside a sign-in must not stop it: with a full disk somebody has to be
+// able to sign in and see what is wrong.
+function note(user, fn) {
+  try { accounts.updateUser(user, fn); } catch (e) { console.error('[aerish-console] The sign-in could not be noted in the account: ' + e.message); }
+}
+
 function finish(req, res, { user, via, next, method }) {
   const u = accounts.getUser(user);
   if (!u || u.disabled) return showLogin(req, res, 403, { next, error: 'This account is disabled. Ask an administrator.' });
-  accounts.updateUser(user, (r) => { r.last_login_at = accounts.nowIso(); r.last_login_ip = clientIp(req); });
+  note(user, (r) => { r.last_login_at = accounts.nowIso(); r.last_login_ip = clientIp(req); });
   auth.startSession(req, res, user, via);
   const known = deviceOf(req, user) || crypto.randomUUID();
   auth.addCookies(res, auth.cookie(req, MFA_COOKIE, '', 0), auth.cookie(req, SSO_COOKIE, '', 0),
@@ -81,7 +88,11 @@ function firstStepDone(req, res, { user, via, next, totp }) {
 function checkCode(req, res, { user, via, next, totp }) {
   const attempt = attemptOf(req, user);
   if (!attempt.ok) { failure(req, user, 'locked', 'second step'); return locked(req, res, attempt.wait, { user, next }); }
-  const r = accounts.updateUser(user, (u) => mfa.useCode(u, totp)) || { ok: false };
+  let r = { ok: false };
+  try { accounts.updateUser(user, (u) => { r = mfa.useCode(u, totp); }); } catch (e) {
+    if (r.method === 'recovery') throw e; // it would work again after a restart
+    console.error('[aerish-console] The use of a code could not be saved: ' + e.message);
+  }
   if (r.ok) { attempt.success(); return finish(req, res, { user, via, next, method: r.method }); }
   const wait = attempt.failed();
   failure(req, user, 'mfa_fail', r.reason === 'used' ? 'code was used before' : null);
@@ -99,7 +110,7 @@ async function checkPassword(req, name, password) {
   if (right) {
     if (passwords.needsRehash(local)) {
       const fresh = await passwords.hashPassword(password);
-      accounts.updateUser(name, (r) => { if (r.pass_hash === local.pass_hash) Object.assign(r, fresh); });
+      note(name, (r) => { if (r.pass_hash === local.pass_hash) Object.assign(r, fresh); });
     }
     return { user: name, via: 'password' };
   }
@@ -159,6 +170,7 @@ async function finishSso(req, res, query) {
   if (!r.ok) {
     console.warn('[aerish-console] office sign-in refused: ' + r.problem);
     auditLog(req, 'auth.login', { actor: 'unknown name', result: 'fail', detail: 'via=oidc ' + r.problem, anonymous: true });
+    if (r.outside) return showLogin(req, res, 403, { error: NO_ACCESS });
     return showLogin(req, res, 401, { error: 'The office sign-in was refused. Ask your administrator to check the settings.' });
   }
   const acc = external(req, { ...r, via: 'oidc' });

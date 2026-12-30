@@ -1,6 +1,6 @@
 package main
 
-// The owner's address lists, the bad-bot check and custom rules ("virtual patches").
+// The owner's address lists and the bad-bot check. Custom rules are in customrules.go.
 //
 // allow_ips means "only these addresses may open the site". It does not switch off any
 // other protection for them.
@@ -28,14 +28,7 @@ type accessRules struct {
 type botBlockCfg struct {
 	Enabled      bool `json:"enabled"`
 	BlockEmptyUA bool `json:"block_empty_ua"`
-}
-
-type customRule struct {
-	Field       string `json:"field"` // uri | method | ip | arg | header | cookie
-	Op          string `json:"op"`    // equals | regex | regex_i
-	Value       string `json:"value"`
-	Name        string `json:"name"` // of the arg, header or cookie
-	Description string `json:"description"`
+	AITraining   bool `json:"ai_training"` // refuse crawlers that collect training data (aicrawlers.go); needs no enabled
 }
 
 // refusal is why a layer does not let a request pass; nil = it may continue.
@@ -44,7 +37,8 @@ type refusal struct {
 	threat     string
 	ruleID     string
 	reason     string
-	retryAfter int // seconds, for 429
+	retryAfter int        // seconds, for 429
+	busy       *busyError // not the request is the problem, but the load (overload.go)
 }
 
 func refuse(threat, reason string) *refusal {
@@ -61,7 +55,7 @@ type compiledPolicy struct {
 	trust  *cidrSet
 	limits bool // allow_ips has entries: everybody else is refused
 	bot    botBlockCfg
-	custom []compiledCustomRule
+	custom *customRules // nil = none (customrules.go)
 }
 
 func parseNets(list []string) []*net.IPNet { return parseNetsWith(list, "", ignoreReport) }
@@ -125,16 +119,36 @@ func compilePolicyWith(s site, report reportFunc) *compiledPolicy {
 
 func (p *compiledPolicy) trusts(ip net.IP) bool { return p.trust.contains(ip) }
 
-func (p *compiledPolicy) check(r *http.Request, ip net.IP) *refusal {
+func (p *compiledPolicy) checkAddress(ip net.IP) *refusal {
 	if p.block.contains(ip) {
 		return refuse("ip_block", "on the site's block list")
 	}
-	trusted := p.trusts(ip)
-	if p.limits && !trusted && !p.allow.contains(ip) {
+	if p.limits && !p.trusts(ip) && !p.allow.contains(ip) {
 		return refuse("ip_block", "not in the site's allow list")
 	}
-	if p.bot.Enabled && !trusted {
-		agent := strings.Join(r.Header.Values("User-Agent"), " ")
+	return nil
+}
+
+func (p *compiledPolicy) check(r *http.Request, ip net.IP) *refusal {
+	if no := p.checkAddress(ip); no != nil {
+		return no
+	}
+	if (p.bot.Enabled || p.bot.AITraining) && !p.trusts(ip) {
+		if no := p.checkAgent(r); no != nil {
+			return no
+		}
+	}
+	return p.custom.check(r, ip)
+}
+
+func (p *compiledPolicy) checkAgent(r *http.Request) *refusal {
+	agent := strings.Join(r.Header.Values("User-Agent"), " ")
+	if p.bot.AITraining {
+		if no := aiCrawlerRefusal(r, agent); no != nil {
+			return no
+		}
+	}
+	if p.bot.Enabled {
 		if p.bot.BlockEmptyUA && strings.TrimSpace(agent) == "" {
 			return refuse("bot", "no user agent")
 		}
@@ -142,133 +156,7 @@ func (p *compiledPolicy) check(r *http.Request, ip net.IP) *refusal {
 			return refuse("bot", "user agent of the tool "+strings.ToLower(tool))
 		}
 	}
-	// Certificate validation must work whatever the rules say.
-	if len(p.custom) > 0 && !strings.HasPrefix(r.URL.Path, acmeChallengePrefix) {
-		for i := range p.custom {
-			if p.custom[i].matches(r, ip) {
-				return refuse("custom_rule", p.custom[i].String())
-			}
-		}
-	}
 	return nil
-}
-
-// ---- Custom rules ----------------------------------------------------------------
-
-type compiledCustomRule struct {
-	field, op, value, name, desc string
-	re                           *regexp.Regexp
-}
-
-func (cr *compiledCustomRule) String() string {
-	s := cr.field
-	if cr.name != "" {
-		s += " " + cr.name
-	}
-	s += " " + cr.op + " " + cr.value
-	if cr.desc != "" {
-		s += " (" + cr.desc + ")"
-	}
-	return s
-}
-
-// compileCustomRules leaves out rules that cannot work and reports them.
-func compileCustomRules(rules []customRule, report reportFunc) []compiledCustomRule {
-	var out []compiledCustomRule
-	for i, r := range rules {
-		cr := compiledCustomRule{
-			field: strings.ToLower(strings.TrimSpace(r.Field)), op: strings.ToLower(strings.TrimSpace(r.Op)),
-			value: r.Value, name: strings.TrimSpace(r.Name), desc: r.Description,
-		}
-		switch cr.field {
-		case "uri", "method", "ip":
-			cr.name = ""
-		case "arg", "header", "cookie":
-			if cr.name == "" {
-				report.at("custom_rules", i, "name")("The name is missing. This rule does nothing.")
-				continue
-			}
-		default:
-			report.at("custom_rules", i, "field")("Unknown field: " + r.Field + ". This rule does nothing.")
-			continue
-		}
-		expr := cr.value
-		switch cr.op {
-		case "equals":
-			out = append(out, cr)
-			continue
-		case "regex_i":
-			expr = "(?i)" + expr
-		case "regex":
-		default:
-			report.at("custom_rules", i, "op")("Unknown comparison: " + r.Op + ". This rule does nothing.")
-			continue
-		}
-		var err error
-		if cr.re, err = regexp.Compile(expr); err != nil {
-			report.at("custom_rules", i, "value")("The expression does not work: " + err.Error() + ". This rule does nothing.")
-			continue
-		}
-		out = append(out, cr)
-	}
-	return out
-}
-
-func (cr *compiledCustomRule) matches(r *http.Request, ip net.IP) bool {
-	for _, value := range cr.readings(r, ip) {
-		if cr.re != nil && cr.re.MatchString(value) || cr.re == nil && value == cr.value {
-			return true
-		}
-	}
-	return false
-}
-
-// readings lists every value an application may see. Something that is missing counts as
-// one empty value, so "header X-Token equals (nothing)" can find requests without it.
-func (cr *compiledCustomRule) readings(r *http.Request, ip net.IP) []string {
-	var out []string
-	switch cr.field {
-	case "uri":
-		return uriReadings(r)
-	case "method":
-		return methodReadings(r)
-	case "ip":
-		if ip == nil {
-			return []string{""}
-		}
-		return []string{ip.String()}
-	case "arg":
-		out = withDecoded(queryValues(r.URL.RawQuery, func(name string) bool { return name == cr.name }))
-	case "header":
-		out = r.Header.Values(cr.name)
-		if strings.EqualFold(cr.name, "Host") {
-			out = []string{r.Host} // net/http takes it out of the headers
-		}
-	case "cookie":
-		out = withDecoded(cookieValues(r, func(name string) bool { return name == cr.name }))
-	}
-	if len(out) == 0 {
-		return []string{""}
-	}
-	return out
-}
-
-// uriReadings: path and query as sent, decoded, and with the path as an origin may
-// resolve it.
-func uriReadings(r *http.Request) []string {
-	query := ""
-	if r.URL.RawQuery != "" {
-		query = "?" + r.URL.RawQuery
-	}
-	decoded := decodeFully(query)
-	out := []string{r.URL.RequestURI()}
-	for _, path := range pathReadings(r) {
-		out = append(out, path+query)
-		if decoded != query {
-			out = append(out, path+decoded)
-		}
-	}
-	return out
 }
 
 // queryValues returns the values of the matching names in a query string or form body.

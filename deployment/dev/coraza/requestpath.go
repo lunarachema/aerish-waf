@@ -9,13 +9,15 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 )
 
 // rewriteHeaders replace the request path in IIS URL Rewrite, Symfony and Zend.
 var rewriteHeaders = []string{"X-Original-Url", "X-Rewrite-Url"}
 
-// overrideHeaders replace the method of a POST in Laravel, Rails, Spring and others.
+// overrideHeaders replace the method of a POST in Laravel, Rails, Spring and others, and that of
+// every request in WordPress. PHP reads X_HTTP_Method_Override as the same header.
 var overrideHeaders = []string{"X-Http-Method-Override", "X-Http-Method", "X-Method-Override"}
 
 // maxPathDecodes bounds the work for "%2525...". No known origin decodes more often.
@@ -38,7 +40,11 @@ func pathReadings(r *http.Request) []string {
 	}
 	add(resolvePath(plain))
 	for _, h := range rewriteHeaders {
-		for _, v := range r.Header[h] {
+		values := r.Header[h]
+		if len(values) > 8 { // an origin takes the first or the last one
+			values = append(append([]string{}, values[:4]...), values[len(values)-4:]...)
+		}
+		for _, v := range values {
 			p, _, _ := strings.Cut(v, "?")
 			if u, err := url.Parse(v); err == nil && u.Path != "" {
 				p = u.Path
@@ -87,6 +93,27 @@ func resolvePath(p string) string {
 	return p
 }
 
+// withoutScript adds what a PHP application makes of a path that names its start file:
+// "/index.php/admin" is "/admin", and "/admin/index.php" is "/admin/". Only for rules that
+// close something, because other rules may name the file on purpose.
+func withoutScript(paths []string) []string {
+	const script = "/index.php"
+	for _, p := range paths {
+		at := strings.Index(strings.ToLower(p), script)
+		if at < 0 || len(strings.ToLower(p)) != len(p) { // the second: letters of another length
+			continue
+		}
+		rest := p[at+len(script):]
+		if rest == "" {
+			rest = "/"
+		}
+		if p = resolvePath(p[:at] + rest); rest[0] == '/' && !slices.Contains(paths, p) {
+			paths = append(paths, p)
+		}
+	}
+	return paths
+}
+
 // unambiguousPath returns the decoded path when no known origin can read it as another
 // page. Doubled slashes are allowed: merging them does not leave the folder.
 func unambiguousPath(r *http.Request) (string, bool) {
@@ -113,11 +140,11 @@ func unambiguousPath(r *http.Request) (string, bool) {
 // methodReadings lists the methods an origin may act on, in upper case.
 func methodReadings(r *http.Request) []string {
 	out := []string{strings.ToUpper(r.Method)}
-	if out[0] != http.MethodPost {
-		return out
-	}
-	for _, h := range overrideHeaders {
-		for _, v := range r.Header[h] {
+	for name, values := range r.Header {
+		if name[0] != 'X' && name[0] != 'x' || len(name) > len("X-Http-Method-Override") || !slices.Contains(overrideHeaders, http.CanonicalHeaderKey(strings.ReplaceAll(name, "_", "-"))) {
+			continue
+		}
+		for _, v := range values {
 			if m := strings.ToUpper(strings.TrimSpace(v)); m != "" {
 				out = append(out, m)
 			}
@@ -208,6 +235,19 @@ func newPathMatcher(kind, path string, wide bool) (pathMatcher, string) {
 		return m, "Unknown kind of match: " + m.kind
 	}
 	return m, ""
+}
+
+// inSmallLetters returns the matcher for paths in small letters.
+func (m *pathMatcher) inSmallLetters() pathMatcher {
+	out := *m
+	if m.kind == "regex" {
+		if re, err := regexp.Compile("(?i)" + m.re.String()); err == nil { // it could be too large with it
+			out.re = re
+		}
+	} else {
+		out.literal = strings.ToLower(m.literal)
+	}
+	return out
 }
 
 func (m *pathMatcher) matches(path string) bool {

@@ -13,6 +13,8 @@ const EVENTS = {
   engine_rejected: [tx('The WAF refused settings'), tx('The previous settings stay in use.')], attack_spike: [tx('Many attacks at once'), tx('Far more suspicious requests than usual.')], block_threshold: [tx('Many blocked requests'), tx('A scanner at work, or a rule that stops honest visitors.')],
   cert_expiring: [tx('A certificate expires soon'), tx('In time to replace it.')], cert_failed: [tx('A certificate could not be renewed'), tx('The old one still works until it expires.')], login_failures: [tx('Many failed sign-ins to this Console'), tx('Somebody may be guessing passwords.')],
   disk_full: [tx('The disk is nearly full'), tx('Logs can no longer be written when it is full.')], backup_failed: [tx('The automatic backup failed'), ''], license_expiring: [tx('The licence expires soon'), tx('Protection continues in any case.')], change_pending: [tx('A change waits for approval'), tx('Only used when changes need a second administrator.')],
+  approval_off: [tx('Somebody switched the approval off'), tx('From then on one person alone can lower the protection of a site.')],
+  admin_given: [tx('Somebody gave an administrator a new sign-in'), tx('Only used when changes need a second administrator: that person could approve their own changes.')],
 };
 const LIMIT = { attack_spike: ['attack_spike_per_min', tx('Suspicious requests per minute'), tx('per minute')], block_threshold: ['block_rate_per_min', tx('Blocked requests per minute'), tx('per minute')], cert_expiring: ['cert_expiry_days', tx('Days before'), tx('days before')], login_failures: ['failed_logins', tx('Failed sign-ins within 10 minutes'), tx('in 10 minutes')], disk_full: ['disk_percent', tx('Percent of the disk in use'), tx('% used')] };
 

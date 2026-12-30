@@ -11,6 +11,7 @@ import (
 	"mime/multipart"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 )
@@ -64,7 +65,7 @@ func compileRateRules(s site, shared sharedRateStore, report reportFunc) *compil
 		}
 		cr := compiledRateRule{
 			id: r.ID, path: m, methods: methodSet(r.Methods), key: newRateKey(r.Key, r.KeyName), limit: r.Requests,
-			period: time.Duration(r.Period) * time.Second, monitor: strings.EqualFold(r.Action, "monitor"),
+			period: time.Duration(r.Period) * time.Second, monitor: saysWord(r.Action, "monitor"),
 		}
 		if cr.id == "" {
 			cr.id = itoa(i + 1)
@@ -81,16 +82,33 @@ func compileRateRules(s site, shared sharedRateStore, report reportFunc) *compil
 	return c
 }
 
-// check counts the request in every rule it falls under. observed is what a rule in
-// monitor mode would have refused.
-func (c *compiledRateRules) check(r *http.Request, ip net.IP) (refused, observed *refusal) {
+// matching returns the rules that a request falls under.
+func (c *compiledRateRules) matching(r *http.Request) (matching []*compiledRateRule) {
 	if c == nil || strings.HasPrefix(r.URL.Path, acmeChallengePrefix) {
-		return nil, nil
+		return nil
 	}
 	paths, methods := pathReadings(r), methodReadings(r)
 	for i := range c.rules {
-		cr := &c.rules[i]
-		if !cr.path.matchesAny(paths) || !cr.covers(methods) || c.count(cr, r, ip) {
+		if cr := &c.rules[i]; cr.path.matchesAny(paths) && cr.covers(methods) {
+			matching = append(matching, cr)
+		}
+	}
+	return matching
+}
+
+// needBody reports whether a rule counts by a field that may be in the body.
+func (c *compiledRateRules) needBody(matching []*compiledRateRule, r *http.Request) bool {
+	return r.Body != nil && r.Body != http.NoBody &&
+		slices.ContainsFunc(matching, func(cr *compiledRateRule) bool { return cr.key.kind == "arg" || cr.key.kind == "ip+arg" })
+}
+
+// refusedBy turns the answers of the counters into those of the rules. ends says where the
+// counters of each rule end; they start at from.
+func refusedBy(matching []*compiledRateRule, ends []int, allowed []bool, from int) (refused, observed *refusal) {
+	for i, cr := range matching {
+		full := slices.Contains(allowed[from:ends[i]], false)
+		from = ends[i]
+		if !full {
 			continue
 		}
 		no := &refusal{
@@ -118,25 +136,19 @@ func (cr *compiledRateRule) covers(methods []string) bool {
 	return false
 }
 
-func (c *compiledRateRules) count(cr *compiledRateRule, r *http.Request, ip net.IP) bool {
+func (c *compiledRateRules) counts(cr *compiledRateRule, r *http.Request, ip net.IP) []rateCount {
 	keys, chosen := cr.key.of(r, ip)
-	allowed := true
+	counts := make([]rateCount, 0, len(keys)+1)
+	add := func(key string, limit int) {
+		counts = append(counts, rateCount{namespace: cr.namespace, key: key, limit: limit, period: cr.period, local: c.local, localKey: cr.namespace + "|" + key})
+	}
 	for _, key := range keys {
-		allowed = c.take(cr, key, cr.limit) && allowed
+		add(key, cr.limit)
 	}
 	if chosen {
-		allowed = c.take(cr, "all:"+addressKey(ip), cr.limit*addressShare) && allowed
+		add("all:"+addressKey(ip), cr.limit*addressShare)
 	}
-	return allowed
-}
-
-func (c *compiledRateRules) take(cr *compiledRateRule, key string, limit int) bool {
-	if c.shared != nil {
-		if allowed, err := c.shared.AllowWindow(cr.namespace, key, limit, cr.period); err == nil {
-			return allowed
-		}
-	}
-	return c.local.takeInWindow(cr.namespace+"|"+key, limit, cr.period, time.Now())
+	return counts
 }
 
 // ---- Fields of a form or JSON body ---------------------------------------------------
@@ -173,7 +185,7 @@ func peekBody(r *http.Request) []byte {
 	if p, ok := r.Body.(*peekedBody); ok {
 		return p.start
 	}
-	start, err := io.ReadAll(io.LimitReader(r.Body, maxFieldBody))
+	start, err := io.ReadAll(io.LimitReader(countedBody(r), maxFieldBody))
 	rest := io.Reader(r.Body)
 	if err != nil {
 		rest = failedReader{err} // whoever reads the body next must see it

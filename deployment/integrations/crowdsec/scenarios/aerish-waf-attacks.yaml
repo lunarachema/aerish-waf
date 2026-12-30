@@ -1,0 +1,19 @@
+# To /etc/crowdsec/scenarios/. Six attacks that the WAF refused, faster than one per minute drains them.
+# Only what a visitor sent counts. Bans, lists, limits and countries are left out: a visitor who is banned
+# already would otherwise never get out again.
+type: leaky
+name: aerish/waf-attacks
+description: "Several attacks from one address, refused by Aerish WAF"
+filter: "evt.Meta.log_type == 'aerish_waf' && evt.Meta.waf_action == 'blocked' && evt.Meta.waf_threat in ['sql_injection', 'xss', 'rce', 'lfi', 'rfi', 'php', 'java', 'nodejs', 'injection', 'ssrf', 'session_fixation', 'semantic']"
+groupby: evt.Meta.source_ip
+capacity: 5
+leakspeed: 1m
+blackhole: 5m
+labels:
+  service: http
+  confidence: 3
+  spoofable: 0
+  classification: [attack.T1190]
+  behavior: "http:exploit"
+  label: "Attacks on web applications"
+  remediation: true

@@ -33,6 +33,8 @@ const (
 	// less. Together about 130,000 hashes, a second on a cheap phone.
 	puzzles    = 4
 	puzzleBits = 15
+
+	mostUsedTickets = 100000
 )
 
 type challengeCfg struct {
@@ -45,8 +47,9 @@ type browserCheck struct {
 	now      func() time.Time
 	robots   *robotCheck
 
-	mu   sync.Mutex
-	used map[string]time.Time // solved tickets until they expire
+	mu    sync.Mutex
+	used  map[string]time.Time // solved tickets until they expire
+	swept time.Time            // when the expired ones were last looked for
 }
 
 func newBrowserCheck(settings *settingsStore) *browserCheck {
@@ -164,26 +167,27 @@ func (b *browserCheck) solved(q *reqInfo, ticket string, nonces []int64) bool {
 	return b.useOnce(ticket)
 }
 
-// useOnce refuses a ticket that was used before, so one solution is worth one cookie.
+// useOnce refuses a ticket that was used before, so one solution is worth one cookie. In a
+// flood that fills the memory for them it lets a ticket pass a second time: that gives the
+// same address its cookie again, while a refusal would shut every honest visitor out.
 func (b *browserCheck) useOnce(ticket string) bool {
-	const most = 100000
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	now := b.now()
 	if _, again := b.used[ticket]; again {
 		return false
 	}
-	if len(b.used) >= most {
+	if len(b.used) >= mostUsedTickets && now.Sub(b.swept) >= time.Second { // it takes a while, and everybody waits
+		b.swept = now
 		for t, until := range b.used {
 			if !until.After(now) {
 				delete(b.used, t)
 			}
 		}
-		if len(b.used) >= most {
-			return false
-		}
 	}
-	b.used[ticket] = now.Add(ticketTime)
+	if len(b.used) < mostUsedTickets {
+		b.used[ticket] = now.Add(ticketTime)
+	}
 	return true
 }
 

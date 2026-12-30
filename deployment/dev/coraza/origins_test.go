@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -241,5 +242,66 @@ func TestEventStreamIsNotHeldBack(t *testing.T) {
 			t.Fatalf("event did not arrive while the stream is open: %q %v", line, err)
 		}
 		next <- struct{}{}
+	}
+}
+
+// tlsOrigin counts connections and handshakes of an origin that closes idle ones after keep.
+func tlsOrigin(t *testing.T, keep time.Duration) (o origin, opened, resumed *atomic.Int32) {
+	t.Helper()
+	opened, resumed = new(atomic.Int32), new(atomic.Int32)
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.TLS.DidResume {
+			resumed.Add(1)
+		}
+		answer("ok")(w, r)
+	}))
+	srv.Config.IdleTimeout = keep
+	srv.Config.ConnState = func(_ net.Conn, s http.ConnState) {
+		if s == http.StateNew {
+			opened.Add(1)
+		}
+	}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	return originEntry(srv.URL), opened, resumed
+}
+
+// Plain questions to an https origin share a connection for longer than others do. A
+// connection that the origin closes meanwhile costs nobody an error, and what has a body
+// never waits on it.
+func TestPatientConnectionsToTLSOrigins(t *testing.T) {
+	verify := false
+	calm, opened, resumed := tlsOrigin(t, time.Minute)
+	hasty, _, _ := tlsOrigin(t, 40*time.Millisecond)
+	options := originOptions{TLSVerify: &verify}
+	lab := startOriginLab(t, site{Domain: "a.test", Origins: []origin{calm}, OriginOptions: options}, site{Domain: "b.test", Origins: []origin{hasty}, OriginOptions: options})
+	lab.e.siteFor("a.test").proxy.(*siteProxy).pool.transport.IdleConnTimeout = 10 * time.Millisecond
+	for range 3 {
+		if s := lab.get("a.test", "/"); s != 200 {
+			t.Fatal(s)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if n := opened.Load(); n != 1 {
+		t.Errorf("%d connections for three questions, want 1", n)
+	}
+	for range 3 {
+		if s, _, _ := lab.do("POST", "a.test", "/", strings.NewReader("a=1")); s != 200 {
+			t.Fatal(s)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if n := opened.Load(); n != 4 {
+		t.Errorf("%d connections after three uploads, want 4: each its own", n)
+	}
+	if resumed.Load() == 0 {
+		t.Error("no TLS session was used again")
+	}
+	// The moment at which the origin closes, again and again.
+	for i := range 40 {
+		if s := lab.get("b.test", "/"); s != 200 {
+			t.Fatalf("question %d on a closing connection: %d", i, s)
+		}
+		time.Sleep(time.Duration(35+i%10) * time.Millisecond)
 	}
 }

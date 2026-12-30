@@ -7,9 +7,9 @@
 //
 // Exceptions: ALLOWED_PRIVATE_ORIGINS and the older ORIGIN_HOST_ALLOWLIST list names,
 // *.names, addresses or ranges. ALLOW_PRIVATE_ORIGINS=true allows every address, but not
-// the WAF's own services and not 127.0.0.1: the WAF runs in a container, so there it would
-// ask itself. Checked is the address a name leads to now; the DNS could change
-// later, so this is no complete protection against a hostile name server.
+// the WAF's own services, not 127.0.0.1 (the WAF runs in a container, so there it would ask
+// itself) and not those of a cloud: both products ship with true. Checked is the address a name
+// leads to now. When it leads to one of a cloud later, the engine refuses it (cloudaddresses.go).
 // ---------------------------------------------------------------------------
 const dns = require('dns').promises;
 const net = require('net');
@@ -17,12 +17,12 @@ const os = require('os');
 const { URL } = require('url');
 const { AERISH_CLI, ALLOW_PRIVATE_ORIGINS, AERISH_CP_UPSTREAM, ORIGIN_DNS_TIMEOUT_MS, ORIGIN_HOST_ALLOWLIST, PORT, WAF_SERVICE } = require('./config');
 const { ipMatcher } = require('./client-address');
+const { CLOUD, isCloud } = require('./cloud-addresses');
 const { normalizeIpOrCidr } = require('./net');
 const { withTimeout } = require('./run');
 
 const forbidden = ipMatcher([
-  '0.0.0.0/8', '127.0.0.0/8', '169.254.0.0/16', '192.0.0.0/24', '224.0.0.0/4', '240.0.0.0/4', '100.100.100.200',
-  '::', '::1', 'fe80::/10', 'ff00::/8', 'fd00:ec2::254',
+  ...CLOUD, '0.0.0.0/8', '127.0.0.0/8', '224.0.0.0/4', '240.0.0.0/4', '::', '::1', 'ff00::/8',
 ]);
 const itself = ipMatcher(['0.0.0.0/8', '127.0.0.0/8', '::', '::1']);
 const LISTED = ORIGIN_HOST_ALLOWLIST.concat(String(process.env.ALLOWED_PRIVATE_ORIGINS || '').toLowerCase().split(/[\s,]+/).filter(Boolean));
@@ -56,7 +56,7 @@ async function checkOriginAddress({ host, port }) {
   const addresses = await addressesOf(name);
   if (listedName(name)) return { ok: true, addresses };
   if (await isOwn(name, addresses, Number(port))) return refuse('own', 'This address belongs to the WAF itself. Enter the address of your application.');
-  const local = name === 'localhost' || name.endsWith('.localhost') ? name : addresses.find((a) => (ALLOW_PRIVATE_ORIGINS ? itself : forbidden)(a) && !listedAddress(a));
+  const local = name === 'localhost' || name.endsWith('.localhost') ? name : addresses.find((a) => (ALLOW_PRIVATE_ORIGINS ? itself(a) || isCloud(a) : forbidden(a)) && !listedAddress(a));
   if (local) {
     const address = local === name ? host : host + ' (' + local + ')';
     // The installer gives the containers this name for the server they run on.
@@ -70,4 +70,4 @@ async function checkOriginAddress({ host, port }) {
   return { ok: true, addresses };
 }
 
-module.exports = { checkOriginAddress };
+module.exports = { checkOriginAddress, forbidden };

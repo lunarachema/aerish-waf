@@ -2,8 +2,6 @@ package main
 
 import (
 	"sort"
-
-	"github.com/corazawaf/coraza/v3/experimental"
 )
 
 // originHealth lists the state of every origin for the control port.
@@ -28,9 +26,9 @@ func (sh *siteHandler) close() {
 	for _, p := range sitePools(sh.proxy) {
 		p.close()
 	}
+	sh.cache.release()
+	sh.detachKeys()
 	// Coraza keeps compiled patterns in one place for all WAFs until each WAF that used them
 	// is closed. A WAF holds on to its own, so a site that shares this one is not affected.
-	if c, ok := sh.waf.(experimental.WAFCloser); ok {
-		_ = c.Close()
-	}
+	closeRules(sh.waf())
 }

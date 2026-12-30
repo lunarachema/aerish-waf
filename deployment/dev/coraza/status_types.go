@@ -15,6 +15,8 @@ type statusReport struct {
 	SecurityLog sinkStatus     `json:"security_log"`
 	ClickHouse  sinkStatus     `json:"clickhouse"`
 	GeoIP       geoStatus      `json:"geoip"`
+	// SharedLimits is about RATE_LIMIT_REDIS_URL; missing without it.
+	SharedLimits *sharedLimitsStatus `json:"shared_limits,omitempty"`
 }
 
 type configStatus struct {
@@ -23,6 +25,18 @@ type configStatus struct {
 	Sites      int         `json:"sites"`     // sites being served
 	LastError  string      `json:"last_error"`
 	SiteErrors []siteError `json:"site_errors"`
+	// Warnings are about settings of these sites that do nothing as they are written, the first
+	// 200 of WarningsTotal.
+	Warnings      []verdictWarning `json:"warnings"`
+	WarningsTotal int              `json:"warnings_total"`
+	// EngineOverride is the mode that ENGINE_OVERRIDE forces on every site, whatever its own says:
+	// On, DetectionOnly or Off. EngineOverrideUnknown is a word there that is none of them.
+	EngineOverride        string `json:"engine_override,omitempty"`
+	EngineOverrideUnknown string `json:"engine_override_unknown,omitempty"`
+	// VirtualPatches is about aerish-vpatch.conf (vpatch.go).
+	VirtualPatches patchStatus `json:"virtual_patches"`
+	// LastGoodError: LAST_GOOD_FILE could not be read or written, so a restart may lose a site.
+	LastGoodError string `json:"last_good_error,omitempty"`
 	// Ingress is about the sites of the ingress controller; missing without one.
 	Ingress *ingressStatus `json:"ingress,omitempty"`
 }
@@ -56,6 +70,10 @@ type originHealth struct {
 	Backup    bool   `json:"backup"`
 	Since     string `json:"since"`      // RFC 3339, when the state last changed
 	LastError string `json:"last_error"` // why it is down; empty while healthy
+	// Cause is the kind of it: unreachable, silent, errors or check (origin_health.go).
+	Cause string `json:"cause,omitempty"`
+
+	outs [downCauses]int64
 }
 
 // sinkStatus is the state of one place events are written to.

@@ -53,22 +53,50 @@ function firstEntry() {
   return null;
 }
 
+// The entries after number seq when they continue the chain from there, or null.
+function continuing(seq, hash) {
+  let list = [];
+  for (const f of files().reverse()) {
+    const all = linesOf(fs.readFileSync(f, 'utf8')).map(parse).filter((e) => e && e.hash);
+    list = all.filter((e) => !(e.seq <= seq)).concat(list);
+    if (all.length && all[0].seq <= seq) break;
+  }
+  for (const e of list) {
+    if (e.seq !== seq + 1 || e.prev !== hash || hashOf(e) !== e.hash) return null;
+    seq = e.seq; hash = e.hash;
+  }
+  return list;
+}
+
 // ---- Writing ----------------------------------------------------------------
 let head = null; // the anchor: { first_seq, first_prev, seq, hash, mac }
 let month = '';
 function start() {
+  cutHalfLine();
   const saved = readJson(ANCHOR, null);
   const last = lastEntry(); const first = firstEntry();
   const found = { first_seq: first ? first.seq : 1, first_prev: first ? first.prev : 'GENESIS', seq: last ? Number(last.seq) || 0 : 0, hash: last ? last.hash : 'GENESIS' };
   head = saved || found;
-  // The process may have stopped between writing an entry and the anchor.
-  if (saved && last && last.seq === saved.seq + 1 && last.prev === saved.hash) Object.assign(head, { seq: last.seq, hash: last.hash });
+  // The process may have stopped between writing an entry and the anchor, or the disk was so full
+  // that only the entries found room.
+  const from = saved ? saved.seq + 1 : 0;
+  const more = saved && found.seq >= from ? continuing(saved.seq, saved.hash) : null;
+  if (more && more.length) Object.assign(head, { seq: found.seq, hash: found.hash });
   // Entries are missing: go on after the anchor, so the gap stays visible for ever.
   else if (saved && found.seq !== saved.seq) console.error('[aerish-console] The newest audit entries are missing. Check the audit trail.');
   try { month = fs.statSync(AUDIT_LOG).mtime.toISOString().slice(0, 7); } catch (_) { month = ''; }
   // Normal once, after an update from a version without the control record. Any later
   // entry like this means that somebody removed the record.
   if (!saved && last) write({ actor: 'system', action: 'audit.anchor_new', result: 'ok', ip: null, target: null, detail: 'the control record was missing and starts again here' });
+  // Somebody without the signing key could have added them while the Console did not run.
+  if (more && more.length > 1) write({ actor: 'system', action: 'audit.anchor_behind', result: 'ok', ip: null, target: null, detail: 'the control record could not be saved for entries ' + from + ' to ' + found.seq });
+}
+// A line whose end is missing was being written when the disk was full or the power went. The
+// next entry would go on in the same line, and both would be lost.
+function cutHalfLine() {
+  let text; try { text = fs.readFileSync(AUDIT_LOG); } catch (_) { return; }
+  const end = text.lastIndexOf(10) + 1;
+  if (end < text.length && !parse(text.toString('utf8', end))) fs.truncateSync(AUDIT_LOG, end);
 }
 function saveAnchor() { head.mac = sign(head); writeJson(ANCHOR, head, { secret: true }); }
 
@@ -94,8 +122,14 @@ function removeOld() {
 
 // On disk before the anchor is: after a power cut the anchor must never be ahead.
 function append(line) {
-  const fd = fs.openSync(AUDIT_LOG, 'a', 0o600);
-  try { fs.writeSync(fd, line); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+  const fd = fs.openSync(AUDIT_LOG, 'a', 0o600); const before = fs.fstatSync(fd).size; const data = Buffer.from(line);
+  try {
+    if (fs.writeSync(fd, data) !== data.length) throw new Error('no space left for the whole entry');
+    fs.fsyncSync(fd);
+  } catch (e) {
+    try { fs.ftruncateSync(fd, before); } catch (_) { /* start() cuts it */ }
+    throw e;
+  } finally { fs.closeSync(fd); }
 }
 
 const listeners = [];

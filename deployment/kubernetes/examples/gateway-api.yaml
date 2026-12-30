@@ -1,7 +1,8 @@
 # The same application as in ingress.yaml, with the Gateway API. The cluster needs its
 # definitions (CRDs) once:
 #   kubectl apply --server-side -f https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.6.3/standard-install.yaml
-# The Helm chart makes the GatewayClass. Without Helm, or when the definitions came later:
+# The Helm chart makes the GatewayClass; when the definitions came later, the next "helm upgrade"
+# does. Leave it out then. Without Helm:
 apiVersion: gateway.networking.k8s.io/v1
 kind: GatewayClass
 metadata:

@@ -257,6 +257,7 @@ func TestReadingARemovedKindDoesNotHang(t *testing.T) {
 	o.Scheme = newScheme()
 	mapper := apimeta.NewDefaultRESTMapper(nil)
 	mapper.Add(core.SchemeGroupVersion.WithKind("Secret"), apimeta.RESTScopeNamespace)
+	//lint:ignore SA1019 the new GroupVersion has another type, which a mapper does not take
 	mapper.Add(gwapi.SchemeGroupVersion.WithKind(kindHTTP), apimeta.RESTScopeNamespace)
 	o.Mapper = mapper
 	c, err := cache.New(&rest.Config{Host: api.URL}, o)

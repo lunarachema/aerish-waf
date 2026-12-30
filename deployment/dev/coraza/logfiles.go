@@ -33,7 +33,12 @@ type logFiles struct {
 	now           func() time.Time
 	open          map[string]*logFile // by kind
 	cleanedDay    string
+	heldUntil     time.Time // nothing is deleted by age before; zero = no reason to wait
 }
+
+// clockHold is how long a new date has to stay after the clock has skipped days. For a moment it
+// may be wrong, and what was deleted then does not come back.
+const clockHold = time.Hour
 
 // logFile is the file a kind is currently written to.
 type logFile struct {
@@ -228,10 +233,29 @@ func (l *logFiles) list() ([]storedLog, error) {
 	return out, nil
 }
 
+// cleanupDue: once a day, and when the wait after a jump of the clock is over.
+func (l *logFiles) cleanupDue(now time.Time) bool {
+	return l.cleanedDay != now.Format(logDayLayout) || !l.heldUntil.IsZero() && !now.Before(l.heldUntil)
+}
+
+// hold notes a jump of the clock and says whether files may not be deleted by age yet.
+func (l *logFiles) hold(now time.Time) bool {
+	before, today := l.cleanedDay, now.Format(logDayLayout)
+	switch {
+	case before != "" && today > before && before < now.AddDate(0, 0, -1).Format(logDayLayout):
+		l.heldUntil = now.Add(clockHold)
+		log.Printf("[aerish-security] the date went from %s to %s at once; old logs are deleted in an hour if that is right", before, today)
+	case today < before || !now.Before(l.heldUntil):
+		l.heldUntil = time.Time{}
+	}
+	l.cleanedDay = today
+	return !l.heldUntil.IsZero()
+}
+
 // cleanup deletes files past the retention time, then the oldest ones above the total size.
 func (l *logFiles) cleanup() {
 	now := l.now().UTC()
-	l.cleanedDay = now.Format(logDayLayout)
+	hold := l.hold(now)
 	firstKept := now.AddDate(0, 0, -(l.retentionDays - 1)).Format(logDayLayout)
 	stored, err := l.list()
 	if err != nil {
@@ -240,7 +264,7 @@ func (l *logFiles) cleanup() {
 	var kept []storedLog
 	for _, s := range stored {
 		_, dateErr := time.Parse(logDayLayout, s.day)
-		if dateErr == nil && s.day < firstKept {
+		if dateErr == nil && s.day < firstKept && !hold {
 			_ = os.Remove(filepath.Join(l.dir, s.name))
 			continue
 		}

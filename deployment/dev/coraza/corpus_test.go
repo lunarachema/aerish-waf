@@ -22,9 +22,9 @@ var corpusLimits = map[string]struct {
 	honestRefused int // at most
 	attacksMissed int // at most
 }{
-	"basic":    {0, 23},
-	"standard": {3, 1},
-	"strict":   {10, 1},
+	"basic":    {0, 22},
+	"standard": {3, 0},
+	"strict":   {8, 0},
 }
 
 type corpusRequest struct{ line, method, path, kind, data string }

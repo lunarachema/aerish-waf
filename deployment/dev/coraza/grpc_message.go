@@ -41,6 +41,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
+	"github.com/corazawaf/coraza/v3"
 	"github.com/corazawaf/coraza/v3/types"
 )
 
@@ -56,27 +57,32 @@ const (
 )
 
 // readCall checks what is there before the first message and puts a guard before the rest.
+// It is a part of the turn in which the headers are checked.
 func (in *inspection) readCall(tx types.Transaction) {
 	first := newFieldBatch()
 	metadataFields(first, in.r.Header)
 	if strings.Count(in.r.URL.RawQuery, "&") >= queryArguments {
 		first.problem(problemArguments)
 	}
-	inTurn(first.size, func() { checkFields(tx, first) })
+	in.checkFields(tx, first)
 	if tx.Interruption() != nil || in.r.Body == nil || in.r.Body == http.NoBody {
 		return
 	}
-	in.r.Body = &grpcGuard{
-		src: in.r.Body, codec: codecOf(in.r.Header), known: newFieldBatch().known,
-		check: func(b *fieldBatch) error {
-			err := in.checkLaterPart(b)
-			var attack attackInBody
-			if q := reqFrom(in.r.Context()); q != nil && errors.As(err, &attack) {
+	g := &grpcGuard{src: in.r.Body, codec: codecOf(in.r.Header), known: fieldBatchFor(in.waf).known, waf: in.waf, room: chargeFor(in.r), check: in.checkLaterPart}
+	g.codec.room = chargeFor(in.r)
+	g.broken = func(err error) {
+		var attack attackInBody
+		var busy *busyError
+		if q := reqFrom(in.r.Context()); q != nil {
+			switch {
+			case errors.As(err, &attack):
 				q.breakCall(attack.status)
+			case errors.As(err, &busy):
+				q.breakCall(http.StatusServiceUnavailable)
 			}
-			return err
-		},
+		}
 	}
+	in.r.Body = g
 }
 
 // metadataFields: metadata whose name ends in "-bin" is base64, which the rules for headers
@@ -103,7 +109,11 @@ type grpcGuard struct {
 	src   io.ReadCloser
 	codec grpcCodec
 	known *knownFields
+	waf   coraza.WAF    // for known
+	room  *memoryCharge // for the message that is held back, see bodymemory.go
 	check func(*fieldBatch) error
+	// broken hears why the call has to be broken off.
+	broken func(error)
 
 	mu    sync.Mutex // the proxy may still read while the call ends
 	buf   bytes.Buffer
@@ -148,10 +158,19 @@ func (g *grpcGuard) Read(p []byte) (n int, err error) {
 
 // next reads one message and checks it. Afterwards ready, free or err is set.
 func (g *grpcGuard) next() {
-	if g.buf.Cap() > valueWindow {
-		g.buf = bytes.Buffer{} // a stream may be quiet for hours after one large message
+	// A stream may be quiet for hours, and nobody ends it for that. So it keeps little, and
+	// nothing when many do.
+	plenty := g.room.plenty()
+	if g.buf.Cap() > valueWindow || !plenty {
+		g.buf = bytes.Buffer{}
+	}
+	if len(g.known.seen) > grpcRemembered || !plenty {
+		g.known = fieldBatchFor(g.waf).known
 	}
 	g.buf.Reset()
+	if !g.has(g.buf.Cap()) {
+		return
+	}
 	if _, err := io.CopyN(&g.buf, g.src, grpcHead); err != nil {
 		g.brokenOff(err)
 		return
@@ -172,23 +191,65 @@ func (g *grpcGuard) next() {
 		}
 		return
 	}
-	if _, err := io.CopyN(&g.buf, g.src, size); err != nil {
+	// What is taken apart of it takes about as much again.
+	full := false
+	err := copyMessage(&g.buf, g.src, size, func(n int) error { full = !g.has(2 * n); return g.err })
+	switch {
+	case full:
+		return
+	case err != nil:
 		g.brokenOff(err)
 		return
 	}
-	g.codec.fields(b, packed == 1, g.buf.Bytes()[grpcHead:])
+	err = g.codec.fields(b, packed == 1, g.buf.Bytes()[grpcHead:])
+	if err != nil {
+		g.refuse(err)
+		return
+	}
 	g.passes(b)
+	_ = g.codec.room.set(0)
+}
+
+// copyMessage reads a message in pieces, and says after each how much memory it takes.
+func copyMessage(to *bytes.Buffer, from io.Reader, size int64, takes func(int) error) error {
+	for left := size; left > 0; {
+		n, err := io.CopyN(to, from, min(left, valueWindow))
+		if err == nil {
+			err = takes(to.Cap())
+		}
+		if left -= n; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// has says how much the guard keeps, and whether there is room for it.
+func (g *grpcGuard) has(n int) bool {
+	if err := g.room.set(n + 40*len(g.known.seen)); err != nil {
+		g.refuse(err)
+		return false
+	}
+	return true
+}
+
+func (g *grpcGuard) refuse(err error) {
+	g.err = err
+	if g.broken != nil {
+		g.broken(err)
+	}
 }
 
 // passes checks a batch and releases what is in buf.
 func (g *grpcGuard) passes(b *fieldBatch) bool {
 	if !b.empty() {
 		if err := g.check(b); err != nil {
-			g.err = err
+			g.refuse(err)
 			return false
 		}
 	}
 	g.ready = g.buf.Bytes()
+	g.room.checked()
 	return true
 }
 
@@ -201,16 +262,13 @@ func (g *grpcGuard) brokenOff(err error) {
 			return
 		}
 	}
-	g.err = err
+	g.refuse(err)
 }
 
 // batch remembers what was seen in the stream, but the first values of every message get
 // the same attention.
 func (g *grpcGuard) batch() *fieldBatch {
 	g.known.alone, g.known.suspicious = 0, 0
-	if len(g.known.seen) > grpcRemembered {
-		clear(g.known.seen)
-	}
 	return &fieldBatch{known: g.known}
 }
 
@@ -220,6 +278,7 @@ func (g *grpcGuard) batch() *fieldBatch {
 type grpcScanner struct {
 	in    *bufio.Reader
 	codec grpcCodec
+	room  *memoryCharge // for the message that is taken apart
 	file  bool
 	// said: the visitor calls it gRPC in a way that is no call for us: "application/grpc+",
 	// the type twice, grpc-web. Then the same as in a call has to be readable.
@@ -227,7 +286,8 @@ type grpcScanner struct {
 }
 
 func newGRPCScanner(in *bufio.Reader, r *http.Request) *grpcScanner {
-	s := &grpcScanner{in: in, codec: codecOf(r.Header)}
+	s := &grpcScanner{in: in, codec: codecOf(r.Header), room: chargeFor(r)}
+	s.codec.room = chargeFor(r)
 	for _, t := range r.Header["Content-Type"] {
 		t = strings.ToLower(strings.TrimSpace(t))
 		// The text form is base64, which has no frames.
@@ -264,10 +324,19 @@ func (s *grpcScanner) next(b *fieldBatch) (int, error) {
 			packed, size := head[0] == 1, binary.BigEndian.Uint32(head[1:])
 			_, _ = s.in.Discard(grpcHead)
 			var message bytes.Buffer
-			if _, err := io.CopyN(&message, s.in, int64(size)); err != nil {
+			err := copyMessage(&message, s.in, int64(size), func(n int) error {
+				if no := s.room.set(2 * n); no != nil {
+					return &unreadError{no}
+				}
+				return nil
+			})
+			if err != nil {
 				return 0, err // no message, so nobody will read it as one
 			}
-			s.codec.fields(b, packed, message.Bytes())
+			if err := s.codec.fields(b, packed, message.Bytes()); err != nil {
+				return 0, err
+			}
+			_, _ = s.room.set(0), s.codec.room.set(0)
 			return s.in.Buffered(), nil
 		}
 	}
@@ -282,8 +351,9 @@ func (s *grpcScanner) next(b *fieldBatch) (int, error) {
 
 // grpcCodec is how the messages of a call are written.
 type grpcCodec struct {
-	compression string // of messages that are marked as compressed
-	json        bool   // the caller says that they are JSON
+	compression string        // of messages that are marked as compressed
+	json        bool          // the caller says that they are JSON
+	room        *memoryCharge // for what is unpacked; nil = not counted
 }
 
 func codecOf(h http.Header) grpcCodec {
@@ -300,17 +370,21 @@ func codecOf(h http.Header) grpcCodec {
 
 func (c grpcCodec) unpacks() bool { return c.compression == "gzip" || c.compression == "deflate" }
 
-// fields puts what is in a message into the batch.
-func (c grpcCodec) fields(b *fieldBatch, packed bool, message []byte) {
+// fields puts what is in a message into the batch. An error means that it was not read,
+// because there is no memory for it.
+func (c grpcCodec) fields(b *fieldBatch, packed bool, message []byte) error {
 	if packed {
 		var problem string
-		if message, problem = c.unpack(message); problem != "" {
+		var err error
+		if message, problem, err = c.unpack(message); err != nil {
+			return err
+		} else if problem != "" {
 			b.problem(problem)
-			return
+			return nil
 		}
 	}
 	if len(message) == 0 {
-		return
+		return nil
 	}
 	start := bytes.TrimLeft(message, " \t\r\n")
 	isJSON := len(start) > 0 && (start[0] == '{' || start[0] == '[') && json.Valid(message)
@@ -320,29 +394,37 @@ func (c grpcCodec) fields(b *fieldBatch, packed bool, message []byte) {
 	if !isJSON { // also when the caller says so: many servers read protobuf whatever it is called
 		newProtoScan(b, len(message)).whole(message)
 	}
+	return nil
 }
 
-func (c grpcCodec) unpack(message []byte) (plain []byte, problem string) {
+func (c grpcCodec) unpack(message []byte) (plain []byte, problem string, busy error) {
 	var z io.Reader
 	var err error
+	counted := &countedReader{charge: c.room}
 	switch c.compression {
 	case "gzip":
 		z, err = gzip.NewReader(bytes.NewReader(message))
 	case "deflate":
 		z, err = zlib.NewReader(bytes.NewReader(message))
 	default:
-		return nil, problemGRPCPacked
+		return nil, problemGRPCPacked, nil
 	}
 	if err == nil {
+		if c.room != nil {
+			counted.in = z
+			z = counted
+		}
 		plain, err = io.ReadAll(io.LimitReader(z, mostHeld+1))
 	}
 	switch {
+	case counted.refused != nil:
+		return nil, "", &unreadError{counted.refused}
 	case len(plain) > mostHeld:
-		return nil, problemGRPCSize
+		return nil, problemGRPCSize, nil
 	case err != nil:
-		return nil, problemGRPCShape
+		return nil, problemGRPCShape, nil
 	}
-	return plain, ""
+	return plain, "", nil
 }
 
 func jsonFields(b *fieldBatch, message []byte) {
@@ -412,7 +494,7 @@ func (s *protoScan) value(name string, v []byte, depth int) {
 			s.text(name, v)
 			return
 		}
-		for _, piece := range textPieces(v) {
+		for _, piece := range textPieces(v, textPiece) {
 			if looksLikeInjection(piece) {
 				s.b.add(name, name, piece)
 			}
@@ -482,13 +564,14 @@ func hasTextRun(v []byte, n int) bool {
 	return false
 }
 
-func textPieces(v []byte) (out []string) {
+// textPieces are the texts in v with at least so many characters.
+func textPieces(v []byte, least int) (out []string) {
 	start := 0
 	for i := 0; i <= len(v); i++ {
 		if i < len(v) && isASCIIText(v[i]) {
 			continue
 		}
-		if i-start >= textPiece {
+		if i-start >= least {
 			out = append(out, string(v[start:i]))
 		}
 		start = i + 1

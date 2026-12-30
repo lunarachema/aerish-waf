@@ -30,7 +30,8 @@ const OURS = 'label=com.docker.compose.project=aerish';
 let folder = 'aerish-waf'; let admin; let password; let once; let site; let tunnel; let settings; let root; let mark = 0;
 
 const here = () => `cd "$HOME/${folder}/deployment/server"`;
-const aerish = (args, opts) => sh(here() + ' && ./aerish ' + args, { seconds: 400, ...opts });
+// The texts below are looked for in Indonesian. The first installation writes the language down.
+const aerish = (args, opts) => sh(here() + ' && AERISH_LANG=id ./aerish ' + args, { seconds: 400, ...opts });
 const seen = async () => JSON.parse(await value('curl -s http://127.0.0.1:3000/__seen'));
 // Port 80 and, once the site has its certificate (root), port 443 too.
 const guarded = async () => (await status(SITE, '/')) === 200 && (await status(SITE, ATTACK)) === 403 && (!root || await visit(SITE, '/', { secure: true, ca: root }).then((v) => v.status === 200 && v.trusted));
@@ -404,6 +405,17 @@ const PARTS = {
     if ((await sites()).some((s) => s.domain === 'kedai.example')) check('the application in a container is still reached', await until(async () => (await visit('kedai.example', '/')).text.includes('Hostname:')));
     same('./aerish disable ipv6', (await aerish('disable ipv6')).code, 0);
     check('IPv4 still works', await until(guarded)); await enter();
+  },
+
+  async metrics() {
+    const numbers = (host) => value(`curl -s -m 5 http://${host}:18081/metrics | grep -c '^aerish_build_info'`); const open = () => value('ss -Hltn "sport = :18081" | awk \'{ print $4 }\' | sort -u');
+    same('the port for the numbers is closed at first', await open(), '');
+    const r = await aerish('enable metrics'); need('./aerish enable metrics', r.code === 0, r.out.slice(-600)); await enter();
+    same('it listens on this server only', await open(), '127.0.0.1:18081'); same('Prometheus on this server can read it', await numbers('127.0.0.1'), '1');
+    same('the address of the server in its network does not answer', await numbers("$(hostname -I | awk '{ print $1 }')"), '0');
+    check('the site is protected', await until(guarded)); same('./aerish status is content', (await aerish('status')).code, 0);
+    same('./aerish restart keeps it', (await aerish('restart', { quiet: true })).code + ' ' + await open(), '0 127.0.0.1:18081');
+    same('./aerish disable metrics', (await aerish('disable metrics')).code, 0); same('the port is closed', await open(), ''); check('the site is protected', await until(guarded)); await enter();
   },
 
   // ufw, the firewall of Ubuntu. Docker opens 80 and 443 past it, but a container that calls an

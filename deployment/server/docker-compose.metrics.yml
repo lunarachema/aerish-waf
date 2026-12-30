@@ -1,0 +1,7 @@
+# The numbers of the engine for a Prometheus on this server. Added by ./aerish when
+# AERISH_METRICS=true in .env (./aerish enable metrics). The address is written here and is no
+# setting: the port asks for no password and shows the names of all sites and how they are.
+services:
+  waf:
+    ports:
+      - "127.0.0.1:${METRICS_PORT:-18081}:18081"

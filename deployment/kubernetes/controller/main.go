@@ -36,12 +36,18 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/source"
 )
 
+// version is set at build time (-ldflags "-X main.version=1.4.0") or with AERISH_VERSION.
+var version = "local"
+
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "--version" {
-		fmt.Println("aerish-ingress-controller", env("AERISH_VERSION", "local"))
+		fmt.Println("aerish-ingress-controller", env("AERISH_VERSION", version))
 		return
 	}
 	ctrl.SetLogger(zap.New(zap.UseDevMode(false)))
+	if told := tellGoTheMemoryLimit("/sys/fs/cgroup"); told > 0 {
+		ctrl.Log.Info("memory limit of the container found", "goUsesAtMostMB", told>>20)
+	}
 	if err := run(ctrl.SetupSignalHandler()); err != nil {
 		ctrl.Log.Error(err, "the controller stops")
 		os.Exit(1)

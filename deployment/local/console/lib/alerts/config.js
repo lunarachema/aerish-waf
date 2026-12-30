@@ -13,10 +13,13 @@
 const crypto = require('crypto');
 const path = require('path');
 const { URL } = require('url');
+const { refusal } = require('../cloud-addresses');
 const { STORE } = require('../config');
 const { fail } = require('../fail');
 const { HttpError } = require('../http');
 const { jsonStore } = require('../json-store');
+const { sameServer } = require('../net');
+const { pemBlocks } = require('../pem');
 const { EVENTS, EVENT_KEYS } = require('./events');
 
 const ALERT_STORE = process.env.ALERT_STORE || path.join(path.dirname(STORE), 'alert-config.json');
@@ -33,6 +36,7 @@ const text = (def = '', max = 256) => ({ def, read: (v) => {
   if (s.length > max) bad('This text is too long.');
   return /[\0-\x1f\x7f]/.test(s) ? bad('Remove line breaks and control characters.') : s;
 } });
+const server = (def) => ({ def, read: (v) => { const s = text().read(v); return refusal(s) ? bad('This address belongs to this server or to its cloud provider and cannot be used here.') : s; } });
 const int = (def, min, max) => ({ def, read: (v) => {
   const n = typeof v === 'number' ? v : Number(String(v).trim() || NaN);
   return Number.isInteger(n) && n >= min && n <= max ? n : bad('Enter a whole number from {min} to {max}.', { min, max });
@@ -46,6 +50,7 @@ function httpUrl(v) {
   let u;
   try { u = new URL(String(v).trim()); } catch (_) { return bad('Enter a complete web address that starts with https://.'); }
   if (u.protocol !== 'https:' && u.protocol !== 'http:') bad('Enter a complete web address that starts with https://.');
+  if (refusal(u.hostname)) bad('This address belongs to this server or to its cloud provider and cannot be used here.');
   if (u.username || u.password) bad('Do not put a user name or password in the web address. Use a header instead.');
   return u.toString();
 }
@@ -66,8 +71,8 @@ const mailboxes = (def = []) => ({ def, read: (v) => {
 const caPem = () => ({ def: '', read: (v) => {
   const s = String(v || '').trim();
   if (!s) return '';
-  const blocks = s.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g);
-  try { if (!blocks || s.length > 256 * 1024) throw new Error(); blocks.forEach((b) => new crypto.X509Certificate(b)); } catch (_) { bad('This is not a certificate in PEM format.'); }
+  const blocks = s.length > 256 * 1024 ? [] : pemBlocks(s);
+  try { if (!blocks.length) throw new Error(); blocks.forEach((b) => new crypto.X509Certificate(b)); } catch (_) { bad('This is not a certificate in PEM format.'); }
   return blocks.join('\n') + '\n';
 } });
 const clock = (def) => ({ def, read: (v) => (/^([01]\d|2[0-3]):[0-5]\d$/.test(String(v)) ? String(v) : bad('Enter a time such as 22:00.')) });
@@ -101,7 +106,7 @@ function shape() {
     },
     channels: {
       smtp: {
-        enabled: bool(envBool('SMTP_ENABLED', false)), host: text(env('SMTP_HOST')), port: int(Number(env('SMTP_PORT')) || 587, 1, 65535),
+        enabled: bool(envBool('SMTP_ENABLED', false)), host: server(env('SMTP_HOST')), port: int(Number(env('SMTP_PORT')) || 587, 1, 65535),
         secure: choice(['tls', 'none'].includes(env('SMTP_SECURE').toLowerCase()) ? env('SMTP_SECURE').toLowerCase() : 'starttls', ['starttls', 'tls', 'none']),
         tls_verify: bool(true), ca_pem: caPem(), user: text(env('SMTP_USER')), pass: secret(process.env.SMTP_PASS || ''),
         from: mailbox(env('SMTP_FROM') || env('SMTP_USER')), to: mailboxes(env('SMTP_TO').split(/[\s,;]+/).filter(Boolean)),
@@ -197,7 +202,7 @@ function protectSecrets(cur, next, input) {
   }
   const names = Object.keys(next.webhook.headers).filter((n) => cur.webhook.headers[n] === next.webhook.headers[n]);
   const typed = isObject(input.webhook) && isObject(input.webhook.headers) ? input.webhook.headers : {};
-  if (cur.webhook.url && hostOf(cur.webhook.url) !== hostOf(next.webhook.url) && names.some((n) => !typed[n])) {
+  if (cur.webhook.url && !sameServer(cur.webhook.url, next.webhook.url) && names.some((n) => !typed[n])) {
     throw new HttpError(400, 'The webhook address changed. Enter the header values again.', { field: 'channels.webhook.headers' });
   }
 }

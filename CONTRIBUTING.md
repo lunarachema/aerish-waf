@@ -24,11 +24,15 @@ Cara menguji perubahan:
 | Mesin WAF (Go) | `deployment/dev/coraza` | `go vet ./... && go test ./...` |
 | Console (Node.js, tanpa paket npm) | `deployment/local/console` | `node --test` |
 | Grafik lalu lintas | `deployment/local/dashboard` | `node --test` |
-| Aturan | `deployment/local/waf` | `tests/engine/run.sh` dari folder utama |
+| Aturan | `deployment/local/waf` | `tests/engine/run.sh` dan `tests/crs/run.sh` dari folder utama |
+| Controller Kubernetes (Go) | `deployment/kubernetes/controller` | `go vet ./... && go test ./...` |
+| Chart dan manifes | `deployment/kubernetes` | `deployment/kubernetes/test/chart.sh`, `deployment/kubernetes/build-manifest.sh --check` |
+| Pembuatan rilis | `tools` | `tools/release-test.sh` |
 
 1. Buat branch, ubah satu hal saja.
 2. Tambahkan tes. Aturan baru perlu satu serangan yang harus diblokir dan satu permintaan mirip yang harus lolos.
-3. Jalankan tes bagian yang diubah, dan `tests/engine/run.sh` kalau menyentuh mesin atau aturan.
+   Permintaan aplikasi seperti WordPress masuk ke `deployment/dev/coraza/testdata/apps`, dengan nama dan alamat karangan.
+3. Jalankan tes bagian yang diubah, dan `tests/engine/run.sh` serta `tests/crs/run.sh` kalau menyentuh mesin atau aturan.
 4. Jelaskan di pull request apa yang berubah bagi pengguna.
 
 Console sengaja tidak memakai paket npm. Komponen Go baru perlu alasan yang kuat dan baris di

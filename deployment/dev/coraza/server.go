@@ -22,6 +22,29 @@ import (
 // browsers use up to 100, and a visitor who needs more opens another connection.
 const streamsPerConn = 128
 
+// The rules look at every cookie and every header one by one, so large headers are the
+// cheapest way to keep a processor busy. Browsers send a few kilobytes; signed-in visitors
+// of large platforms up to about 30.
+const (
+	defaultHeaderSize  = 64 << 10
+	smallestHeaderSize = 8 << 10
+	largestHeaderSize  = 1 << 20
+)
+
+// maxHeaderSize is how large the request line and headers may be together. A larger request
+// gets 431 from net/http, before anything looks at it.
+func maxHeaderSize() int {
+	text := env("CLIENT_MAX_HEADER_SIZE", "")
+	if text == "" {
+		return defaultHeaderSize
+	}
+	if n, ok := parseBodySize(text); ok && n >= smallestHeaderSize && n <= largestHeaderSize {
+		return int(n)
+	}
+	log.Printf("[aerish-coraza] CLIENT_MAX_HEADER_SIZE is %q, not a size between 8k and 1m. 64k is used.", text)
+	return defaultHeaderSize
+}
+
 // dataServer is a server for visitors. The time limits for bodies and answers are in
 // deadlines.go, because those of net/http count from the start of a request.
 func (e *engine) dataServer(addr string) *http.Server {
@@ -30,12 +53,14 @@ func (e *engine) dataServer(addr string) *http.Server {
 		Handler:           e.publicHandler(),
 		ReadHeaderTimeout: e.timeouts.header,
 		IdleTimeout:       e.timeouts.keep,
+		MaxHeaderBytes:    maxHeaderSize(),
 		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
 			if o, ok := c.(*openingConn); ok {
 				c = o.Conn
 			}
 			return withConn(ctx, c)
 		},
+		ConnState: e.conns.changed,
 		HTTP2: &http.HTTP2Config{
 			MaxConcurrentStreams: streamsPerConn,
 			// A gRPC call may be silent for hours. A visitor who is gone does not answer this
@@ -73,11 +98,18 @@ func (e *engine) cleartextHTTP2() bool {
 
 // plainListener is for the port without TLS.
 func (e *engine) plainListener(ln net.Listener) net.Listener {
-	ln = proxyProtoListener(ln, e.trusted.peers)
+	ln = e.proxyListener(ln)
 	if e.cleartextHTTP2() {
 		ln = &openingListener{ln, e.timeouts.header}
 	}
 	return ln
+}
+
+// proxyListener reads the PROXY protocol of trusted peers.
+func (e *engine) proxyListener(ln net.Listener) net.Listener {
+	l := proxyProtoListener(ln, e.trusted.peers, e.capacity.unfolds).(*proxyListener)
+	l.heard = e.conns.announced
+	return l
 }
 
 // openingListener limits the wait for the first bytes of a connection. To find out whether
@@ -164,7 +196,7 @@ func (e *engine) serve() {
 
 	plainLn, secureLn := mustListen(plain.Addr), mustListen(secure.Addr)
 	// The PROXY protocol header comes before the TLS ClientHello.
-	secureLn = tls.NewListener(proxyProtoListener(secureLn, e.trusted.peers), secure.TLSConfig)
+	secureLn = tls.NewListener(e.proxyListener(secureLn), secure.TLSConfig)
 
 	run := func(name string, listen func() error, fatal bool) {
 		if err := listen(); err != nil && !errors.Is(err, http.ErrServerClosed) {

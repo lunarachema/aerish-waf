@@ -15,7 +15,7 @@ async function handleSupportApi(req, res, pathname, method, ctx) {
   const packed = zlib.gzipSync(await supportFile({ maskNames }));
   auditLog(req, 'support.export', { actor: ctx.user, detail: maskNames ? 'host names replaced' : 'with host names' });
   res.writeHead(200, {
-    'Content-Type': 'application/gzip', 'Content-Length': packed.length, 'Cache-Control': 'no-store',
+    'Content-Type': 'application/gzip', 'Content-Length': packed.length, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
     'Content-Disposition': 'attachment; filename="aerish-support-' + new Date().toISOString().slice(0, 16).replace(/[-:]/g, '') + '.json.gz"',
   });
   return res.end(packed);

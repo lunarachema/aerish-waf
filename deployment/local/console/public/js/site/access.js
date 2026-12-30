@@ -6,13 +6,19 @@ import { countryName, pathText } from './fields.js';
 
 const card = (title, text, ...body) => h('section.card', h('div.card-head', titled('h2', title, text)), h('div.card-body', body));
 export const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
-export const methodBoxes = (values, disabled, list = METHODS) => h('div.row', { style: 'flex-wrap:wrap' }, list.map((m) => h('label.check', h('input', { type: 'checkbox', value: m, checked: (values || []).includes(m), disabled }), h('span', m))));
+// A method that is set and not in the list, for example through the API, gets a box as well.
+// Without one the next tick somewhere else would take it away unseen.
+export const methodBoxes = (values, disabled, list = METHODS) => h('div.row', { style: 'flex-wrap:wrap' }, [...new Set([...list, ...(values || [])])].map((m) => h('label.check', h('input', { type: 'checkbox', value: m, checked: (values || []).includes(m), disabled }), h('span', m))));
 export const readMethods = (box) => [...box.querySelectorAll('input:checked')].map((x) => x.value);
 export const MATCH = () => [['prefix', t('This address and below')], ['exact', t('Only this address')], ['regex', t('Pattern (regular expression)')]];
 export function checkPath(control, match) {
   const v = control.value.trim();
   if (!v) throw new FormProblem(control, t('Enter a page address, for example /admin'));
-  if (match === 'regex') { try { RegExp(v); } catch (_) { throw new FormProblem(control, t('This pattern is not valid.')); } return v; }
+  if (match === 'regex') {
+    try { RegExp(v); } catch (_) { throw new FormProblem(control, t('This pattern is not valid.')); }
+    if (/^\^?\w/.test(v) && !v.includes('|')) throw new FormProblem(control, t('Every path begins with /, so this expression would never be found. Put the / in front, for example /admin.'));
+    return v;
+  }
   if (!v.startsWith('/')) throw new FormProblem(control, t('A page address starts with /'));
   return v;
 }

@@ -64,7 +64,9 @@ function where(f) {
   const params = { from: f.from, to: f.to };
   const add = (sql, name, value) => { and.push(sql); if (name) params[name] = value; };
   if (f.action) add('action = {action:String}', 'action', f.action); else add("action IN ('blocked', 'detected')");
-  if (f.threat) add('threat IN {threats:Array(String)}', 'threats', list(rawNames(f.threat)));
+  const attack = "rule_id != '" + ERROR_PAGE + "'"; // an error page is stored with another kind, see threats.js
+  if (f.attacks) add(attack);
+  if (f.threat) add('(threat IN {threats:Array(String)} AND ' + attack + (f.threat.includes('app_error') ? " OR rule_id = '" + ERROR_PAGE + "'" : '') + ')', 'threats', list(rawNames(f.threat)));
   if (f.rule) add('rule_id = {rule:String}', 'rule', f.rule);
   if (f.method) add('method = {method:String}', 'method', f.method);
   if (f.country) add('client_country = {country:String}', 'country', f.country);
@@ -85,7 +87,7 @@ function rowToEvent(r, siteOf) {
   const ts = Number(r.ts); const rule = String(r.rule_id || '');
   const id = 'ch-' + ts + '-' + Buffer.from(String(r.request_id)).toString('base64url');
   const raw = { severity: r.severity, status_code: r.status_code, waf_node: r.waf_node, country: r.client_country || undefined, matched_vars: /^\d+$/.test(rule) ? rule : '' };
-  return toEvent(id, { raw, ts, action: r.action, host: String(r.host).toLowerCase(), threat: threatKey(r.threat), rule, ip: r.client_ip, path: r.path, method: r.method, request_id: r.request_id, repeat: 1 }, siteOf);
+  return toEvent(id, { raw, ts, action: r.action, host: String(r.host).toLowerCase(), threat: threatKey(r.threat, rule), rule, ip: r.client_ip, path: r.path, method: r.method, request_id: r.request_id, repeat: 1 }, siteOf);
 }
 
 function decodeCursor(text) {
@@ -134,7 +136,7 @@ async function totals(f, { signal } = {}) {
     t.total += n;
     if (!t.hours.has(hour)) t.hours.set(hour, { blocked: 0, detected: 0 });
     if (r.action === 'blocked' || r.action === 'detected') { t[r.action] += n; t.hours.get(hour)[r.action] += n; }
-    plus(t.threats, threatKey(r.threat), n); plus(t.sites, groupName(r.host), n); if (r.rule_id) plus(t.rules, r.rule_id, n);
+    plus(t.threats, threatKey(r.threat, r.rule_id), n); plus(t.sites, groupName(r.host), n); if (r.rule_id) plus(t.rules, r.rule_id, n);
   }
   for (const r of ips) { plus(t.ips, r.client_ip, Number(r.n)); if (r.country && !isPrivate(r.client_ip)) plus(t.countries, r.country, Number(r.n)); }
   return t;

@@ -1,9 +1,11 @@
 # Third-party components
 
 What Aerish WAF ships that others wrote. Send this file with every delivery, together with the
-licence texts of the components (each is in the source of the component at the version below).
-Check it whenever `go.mod` or a `Dockerfile` changes. The CI also makes a complete list
-(`sbom.spdx.json`, job `scan:trivy`).
+licence texts of the components. The images hold them in `/licenses`: those of the Go modules always,
+those of Node.js, `lego` and the packages of the base image when the build gets them
+(`--build-context notices=FOLDER`, see the head of each `Dockerfile`), as the finished images do.
+Check this file whenever `go.mod` or a `Dockerfile` changes. A complete list of what is inside
+comes with every release.
 
 ## WAF engine (`deployment/dev/coraza`)
 
@@ -11,6 +13,7 @@ Check it whenever `go.mod` or a `Dockerfile` changes. The CI also makes a comple
 | --- | --- | --- |
 | OWASP Coraza | 3.9.0, parts of it copied into `rxcoraza.go` | Apache-2.0 |
 | OWASP CRS | 4.25.3 LTS, unchanged, with its licence in `deployment/dev/coraza/crs/rules` | Apache-2.0 |
+| CrowdSec Hub, the rules `vpatch-CVE-2026-114938`, `-132825`, `-109618` and `-109619`, changed, in `deployment/local/waf/aerish-vpatch.conf` | as of December 2026 | MIT, text in that file |
 | libinjection-go | 0.3.7 | BSD-3-Clause |
 | go-redis | 9.7.3 | BSD-2-Clause |
 | aho-corasick, go-rendezvous, xxhash, gjson, match, pretty, jsonschema, go-i18n, go-json, go-yaml | see `go.mod` | MIT |
@@ -52,13 +55,6 @@ has its own licence agreement.
 ## WhatsApp bridge
 
 Not part of this repository, so `./aerish enable whatsapp` does not work here.
-
-## Used only by the older nginx profile (`deployment/local`, `deployment/prod/core` without Coraza)
-
-`owasp/modsecurity-crs` (Apache-2.0), HAProxy (GPL-2.0, unchanged, own container),
-`tecnativa/docker-socket-proxy` (Apache-2.0), Redis 7.4 (RSALv2 or SSPLv1, not a free licence:
-fine for own use, do not offer it as a service).
-HAProxy and Redis are also part of the several-node profile with Coraza.
 
 ## Names
 

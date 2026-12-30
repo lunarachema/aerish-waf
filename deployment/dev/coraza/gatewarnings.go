@@ -30,6 +30,11 @@ func gateWarnings(s site) []gateWarning {
 	compileExceptions(s, report)
 	compileDLP(s.Dlp, resolvedSiteEngine(s, ""), report)
 	compileUploadCheck(s.UploadCheck, resolvedSiteEngine(s, ""), report)
+	compileMaintenance(s.Maintenance, report)
+	compileCache(s, newAnswerCache(responseCacheBytes()), report)
+	compileWebSocket(s.WebSocket, resolvedSiteEngine(s, ""), report)
+	s.Sticky.check(func(message string) { report("sticky.mode", message) })
 	routeWarnings(s.Routes, report)
+	wordWarnings(s, report)
 	return out
 }

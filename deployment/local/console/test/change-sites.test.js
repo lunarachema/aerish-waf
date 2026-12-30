@@ -36,7 +36,7 @@ test('an accepted change is saved, certified, recorded and in sync', async () =>
   assert.equal(r.value, 'x'); assert.deepEqual([r.engine.checked, r.engine.in_sync], [true, true]);
   assert.deepEqual(store.loadStore().map((s) => [s.domain, s.status]), [['a.test', 'protected']]);
   assert.match(certOf('a.test'), /BEGIN CERTIFICATE/);
-  assert.equal(store.listRevisions(r.changed[0]).length, 1);
+  assert.equal(require('../lib/revisions').listRevisions(r.changed[0]).length, 1);
   assert.ok(engine.calls.filter((c) => c.path === '/validate').every((c) => /^[0-9a-f]{48}$/.test(c.key)));
 });
 

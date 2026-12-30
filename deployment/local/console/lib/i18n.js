@@ -19,8 +19,8 @@ const path = require('path');
 
 const DIR = path.join(__dirname, '..', 'i18n');
 const LANGS = ['id', 'en'];
-const DEFAULT_LANG = LANGS.includes(String(process.env.CONSOLE_LANG || '').toLowerCase())
-  ? String(process.env.CONSOLE_LANG).toLowerCase() : 'id';
+const CHOSEN = String(process.env.CONSOLE_LANG || '').trim().toLowerCase();
+const DEFAULT_LANG = LANGS.includes(CHOSEN) ? CHOSEN : 'id';
 
 function loadLang(lang) {
   const out = Object.create(null);

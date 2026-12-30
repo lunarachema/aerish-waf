@@ -35,8 +35,10 @@ function changePassword() {
   f.current.focus();
 }
 const password = () => card(t('Password'), t('A sentence of several words is strong and easy to remember.'), null, h('div.card-body', h('button.btn', { type: 'button', onclick: changePassword }, icon('lock'), t('Change password'))));
+let must = null; // what has to be done before anything else opens
 async function load() {
   const [m, s, a] = await Promise.all([api('/api/mfa/status'), api('/api/account/sessions'), api('/api/account')]);
+  if (must && !a.must) dispatchEvent(new Event('aerish-may-ask')); must = a.must;
   const left = m.recovery_codes_remaining; const cur = s.current_jti; const list = s.sessions || [];
   const end = async (x) => { try { await api('/api/account/sessions/' + encodeURIComponent(x.jti), { method: 'DELETE' }); toast(t('Signed out.')); load(); } catch (e) { toast(e.message, { danger: true }); } };
   const others = h('button.btn', { type: 'button', onclick: () => busy(others, async () => { if (!await confirmDialog({ title: t('Sign out all other devices?'), confirm: t('Sign out') })) return; try { await api('/api/account/sessions/revoke-others', { method: 'POST' }); toast(t('All other devices were signed out.')); load(); } catch (e) { toast(e.message, { danger: true }); } }) }, t('Sign out all others'));

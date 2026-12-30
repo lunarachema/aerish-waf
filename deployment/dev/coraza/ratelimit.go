@@ -16,6 +16,7 @@ import (
 	"hash/maphash"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -37,6 +38,106 @@ type sharedRateStore interface {
 	Allow(namespace, key string, rate, capacity float64) (bool, error)
 	// AllowWindow counts at most limit requests in any period (approximately).
 	AllowWindow(namespace, key string, limit int, period time.Duration) (bool, error)
+}
+
+// batchRateStore answers for all counters of a request at once.
+type batchRateStore interface {
+	takeAll(counts []rateCount, site int) ([]bool, error)
+	noteFallback()
+}
+
+// rateCount is one counter that a request uses: a token bucket, or with a period at most
+// limit requests in that time.
+type rateCount struct {
+	namespace, key string
+	rate, capacity float64
+	limit          int
+	period         time.Duration
+	local          *counterTable
+	localKey       string
+}
+
+func (c *rateCount) takeLocally() bool {
+	if c.period > 0 {
+		return c.local.takeInWindow(c.localKey, c.limit, c.period, time.Now())
+	}
+	return c.local.takeToken(c.localKey, c.rate, c.capacity, time.Now())
+}
+
+func (c *rateCount) take(shared sharedRateStore) bool {
+	if shared != nil {
+		allowed, err := false, error(nil)
+		if c.period > 0 {
+			allowed, err = shared.AllowWindow(c.namespace, c.key, c.limit, c.period)
+		} else {
+			allowed, err = shared.Allow(c.namespace, c.key, c.rate, c.capacity)
+		}
+		if err == nil {
+			return allowed
+		}
+	}
+	return c.takeLocally()
+}
+
+// takeCounts uses one place of every counter and reports which of them had one. The first
+// ones, as many as site says, are the limit of the whole site: when it refuses, the request
+// ends there and does not count for the pages. shared may be nil.
+func takeCounts(shared sharedRateStore, counts []rateCount, site int) []bool {
+	if len(counts) == 0 {
+		return nil
+	}
+	if all, ok := shared.(batchRateStore); ok {
+		if allowed, err := all.takeAll(counts, site); err == nil {
+			return allowed
+		}
+		all.noteFallback()
+		shared = nil
+	}
+	allowed, open := make([]bool, len(counts)), true
+	for i := range counts {
+		if i >= site && !open {
+			allowed[i] = true
+			continue
+		}
+		allowed[i] = counts[i].take(shared)
+		open = open && (allowed[i] || i >= site)
+	}
+	return allowed
+}
+
+// checkLimits asks both kinds of limits. observed is what a rule in monitor mode would have
+// refused.
+func (sh *siteHandler) checkLimits(r *http.Request, ip net.IP) (refused, observed *refusal) {
+	l, rules := sh.rateLimit, sh.rateRules
+	matching := rules.matching(r)
+	if l == nil && len(matching) == 0 {
+		return nil, nil
+	}
+	if l != nil && rules.needBody(matching, r) {
+		// Reading a body takes as long as the visitor likes. The limit of the site comes first.
+		if no := l.check(r, ip); no != nil {
+			return no, nil
+		}
+		l = nil
+	}
+	counts := l.counts(r, ip)
+	site := len(counts)
+	var ends []int // of the counters of each rule
+	for _, cr := range matching {
+		counts = append(counts, rules.counts(cr, r, ip)...)
+		ends = append(ends, len(counts))
+	}
+	var shared sharedRateStore
+	if rules != nil {
+		shared = rules.shared
+	} else {
+		shared = l.shared
+	}
+	allowed := takeCounts(shared, counts, site)
+	if slices.Contains(allowed[:site], false) {
+		return l.refusal(), nil
+	}
+	return refusedBy(matching, ends, allowed, site)
 }
 
 // ---- What is counted --------------------------------------------------------------
@@ -192,28 +293,33 @@ func (l *limiter) check(r *http.Request, ip net.IP) *refusal {
 	if l == nil {
 		return nil
 	}
-	keys, chosen := l.key.of(r, ip)
-	allowed := true
-	for _, key := range keys {
-		allowed = l.take(key, 1) && allowed
+	counts := l.counts(r, ip)
+	if slices.Contains(takeCounts(l.shared, counts, len(counts)), false) {
+		return l.refusal()
 	}
-	if chosen {
-		allowed = l.take("all:"+addressKey(ip), addressShare) && allowed
-	}
-	if allowed {
-		return nil
-	}
+	return nil
+}
+
+func (l *limiter) refusal() *refusal {
 	return &refusal{status: http.StatusTooManyRequests, threat: "rate_limit", reason: "more requests than allowed", retryAfter: 1}
 }
 
-func (l *limiter) take(key string, share float64) bool {
-	rate, capacity := l.rate*share, l.capacity*share
-	if l.shared != nil {
-		if allowed, err := l.shared.Allow(l.namespace, key, rate, capacity); err == nil {
-			return allowed
-		}
+func (l *limiter) counts(r *http.Request, ip net.IP) []rateCount {
+	if l == nil {
+		return nil
 	}
-	return l.local.takeToken(key, rate, capacity, time.Now())
+	keys, chosen := l.key.of(r, ip)
+	counts := make([]rateCount, 0, len(keys)+1)
+	add := func(key string, share float64) {
+		counts = append(counts, rateCount{namespace: l.namespace, key: key, rate: l.rate * share, capacity: l.capacity * share, local: l.local, localKey: key})
+	}
+	for _, key := range keys {
+		add(key, 1)
+	}
+	if chosen {
+		add("all:"+addressKey(ip), addressShare)
+	}
+	return counts
 }
 
 // ---- Counters in memory ------------------------------------------------------------
