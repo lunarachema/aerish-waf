@@ -253,7 +253,7 @@ footer p{margin-right:auto;max-width:62ch}
 
 <section class="band"><div class="in proof">
   <div><h2>Serangan berhenti, pengunjung lewat</h2>
-    <div class="big"><p><b>39 dari 39</b>serangan diblokir</p><p><b>16 dari 16</b>permintaan wajar diloloskan</p></div>
+    <div class="big"><p><b>40 dari 40</b>serangan diblokir</p><p><b>16 dari 16</b>permintaan wajar diloloskan</p></div>
     <p class="pakai">Kami memakainya sendiri. Aerish WAF menjaga lima alamat situs publik kami dalam mode Blokir.</p></div>
   <div><ul class="req">
     <li><b>Mencuri isi database</b><code>/products?id=1 UNION SELECT username,password…</code><span class="tag no">Diblokir</span></li>
@@ -263,7 +263,8 @@ footer p{margin-right:auto;max-width:62ch}
     <li><b>Komentar yang menyebut kata SQL</b><code>The workers union was strong…</code><span class="tag yes">Lewat</span></li>
     <li><b>Halaman yang namanya mirip</b><code>/environment</code><span class="tag yes">Lewat</span></li>
   </ul>
-  <p class="note" style="margin-top:18px">Uji kami sendiri di pemasangan Docker, 25 Desember 2026, tingkat Standar, mode Blokir. Kata sandi yang isinya persis potongan serangan, seperti <code>' OR 1=1--</code>, ikut ditolak. Skrip ujinya ikut di repo supaya Anda bisa mengulanginya. Hasil ini bukan jaminan untuk semua serangan.</p></div>
+  <p class="note" style="margin-top:18px">Uji kami sendiri langsung ke mesinnya, 30 Desember 2026, tingkat Standar, mode Blokir. Kata sandi yang isinya persis potongan serangan, seperti <code>' OR 1=1--</code>, ikut ditolak. Skrip ujinya ikut di repo supaya Anda bisa mengulanginya. Hasil ini bukan jaminan untuk semua serangan.</p>
+  <p class="note" style="margin-top:12px"><a href="https://github.com/lunarachema/aerish-waf/blob/main/docs/bukti.md">Semua hasil uji</a></p></div>
 </div></section>
 
 <section class="band soft" id="cara"><div class="in">
@@ -294,12 +295,14 @@ footer p{margin-right:auto;max-width:62ch}
       <li><b>Percobaan masuk dan OTP</b> dibatasi. Penyerang berulang diblokir sementara.</li>
       <li><b>Bot</b> disaring dengan pemeriksaan browser.</li>
       <li><b>Negara, VPN, Tor, dan IP</b> diatur per situs, untuk IPv4 dan IPv6.</li>
-      <li><b>Berkas yang menyamar</b> sebagai foto atau PDF dicatat atau ditolak.</li></ul></div>
+      <li><b>Berkas yang menyamar</b> sebagai foto atau PDF dicatat atau ditolak.</li>
+      <li><b>Setelan siap pakai</b> untuk WordPress, Nextcloud, Laravel, dan Next.js.</li></ul></div>
     <div><h3>Mudah dirawat</h3><ul>
-      <li><b>HTTPS otomatis</b> dari Let's Encrypt, atau pakai sertifikat Anda.</li>
+      <li><b>HTTPS otomatis</b> dari Let's Encrypt, juga untuk <code>*.contoh.id</code>, atau pakai sertifikat Anda.</li>
       <li><b>Pembaruan yang bisa mundur.</b> Kalau versi baru gagal, versi lama dipasang kembali.</li>
       <li><b>Bisa di belakang Cloudflare.</b> Alamat asli pengunjung tetap terbaca.</li>
-      <li><b>Catatan serangan</b> dihapus otomatis setelah 90 hari. Isi formulir dan cookie tidak pernah disimpan.</li></ul></div>
+      <li><b>Catatan serangan</b> dihapus otomatis setelah 90 hari. Isi formulir dan cookie tidak pernah disimpan.</li>
+      <li><b>Cadangan harian</b> yang terenkripsi ke penyimpanan S3.</li></ul></div>
     <div><h3>Siap untuk tim</h3><ul>
       <li><b>Tiga peran</b>, verifikasi 2 langkah, dan persetujuan orang kedua.</li>
       <li><b>OIDC dan LDAP</b> untuk masuk dengan akun kantor.</li>
@@ -307,17 +310,19 @@ footer p{margin-right:auto;max-width:62ch}
       <li><b>Jejak audit</b>, log ke SIEM, dan metrik Prometheus.</li></ul></div>
     <div><h3>Untuk API dan Kubernetes</h3><ul>
       <li><b>Berkas OpenAPI</b> dipakai untuk memeriksa alamat, metode, parameter, dan isi JSON.</li>
-      <li><b>Beberapa server tujuan</b> untuk satu situs.</li>
-      <li><b>Ingress controller</b> dengan Gateway API, gRPC, dan canary. Image-nya masih Anda bangun sendiri.</li></ul></div>
+      <li><b>Token JWT, GraphQL, dan WebSocket</b> ikut diperiksa.</li>
+      <li><b>Beberapa server tujuan</b> untuk satu situs, dengan pemeriksaan kesehatan dan halaman pemeliharaan.</li>
+      <li><b>Ingress controller</b> dengan Gateway API, gRPC, dan canary.</li></ul></div>
   </div>
+  <p style="margin-top:18px"><a href="https://github.com/lunarachema/aerish-waf/blob/main/docs/fitur.md">Semua fitur dan letaknya</a></p>
 </div></section>
 
 <section class="band inst" id="pasang"><div class="in">
   <h2>Tiga perintah untuk memasang</h2>
-  <p>Pasang di satu server, tambahkan satu situs, lalu arahkan DNS-nya. Situs itu mulai di mode Pantau.</p>
+  <p>Jalankan sebagai root (sudo -i) di satu server, tambahkan satu situs, lalu arahkan DNS-nya. Situs itu mulai di mode Pantau.</p>
   <div class="two">
-    <div class="code"><pre id="cmd" tabindex="0">git clone https://github.com/lunarachema/aerish-waf.git
-cd aerish-waf/deployment/server
+    <div class="code"><pre id="cmd" tabindex="0">git clone https://github.com/lunarachema/aerish-waf.git /opt/aerish-waf
+cd /opt/aerish-waf/deployment/server
 ./aerish install</pre><button class="copy" id="copy" type="button">Salin</button><pre class="out">Memeriksa server
   [ok]    Docker dan Docker Compose tersedia
   [ok]    Port yang diperlukan kosong
@@ -334,7 +339,7 @@ Aerish WAF berjalan.
   </div>
   <dl class="need" id="siapkan">
     <div><dt>Server</dt><dd>Linux 64-bit, RAM 2 GB, disk kosong 10 GB</dd></div>
-    <div><dt>Program</dt><dd>Docker dengan Compose v2</dd></div>
+    <div><dt>Program</dt><dd>Docker dengan Compose v2 dan Buildx</dd></div>
     <div><dt>Port</dt><dd>80 dan 443 kosong dan terbuka</dd></div>
     <div><dt>Domain</dt><dd>Akses untuk mengubah DNS</dd></div>
   </dl>
@@ -343,38 +348,38 @@ Aerish WAF berjalan.
 
 <section class="band soft" id="banding"><div class="in">
   <h2>Dibanding WAF gratis lain</h2>
-  <p>Yang dibandingkan adalah versi gratisnya, menurut situs, dokumentasi, dan repo resmi per 24 Desember 2026. Kami pembuat Aerish WAF, jadi periksa lagi hal yang penting bagi Anda.</p>
+  <p>Yang dibandingkan adalah versi gratisnya, menurut situs, dokumentasi, dan repo resmi per 30 Desember 2026. Kami pembuat Aerish WAF, jadi periksa lagi hal yang penting bagi Anda.</p>
   <div class="pick" id="pick" role="group" aria-label="Bandingkan Aerish WAF dengan" hidden></div>
   <div class="scroll" id="tabel" tabindex="0" role="region" aria-label="Tabel perbandingan"><table>
 <thead><tr><th scope="col"><span class="vh">Hal</span></th><th scope="col">Aerish WAF</th><th scope="col">SafeLine Personal</th><th scope="col">BunkerWeb</th><th scope="col">open-appsec Community</th><th scope="col">CrowdSec</th></tr></thead>
 <tbody>
 <tr class="grp"><th scope="rowgroup">Proyek</th><td></td><td></td><td></td><td></td><td></td></tr>
 <tr><th scope="row">Lisensi</th><td>AGPL-3.0</td><td>GPL-3.0. Kode mesin deteksinya tidak ditemukan di repo</td><td>AGPL-3.0, fitur PRO terpisah</td><td>Apache-2.0</td><td>MIT</td></tr>
-<tr><th scope="row">Bintang GitHub</th><td><span class="p">Baru dibuka</span></td><td>23.712</td><td>11.442</td><td>1.782</td><td>16.305</td></tr>
-<tr class="k"><th scope="row">Rilis terakhir</th><td><span class="p">Kode 0.1.0-rc.1</span></td><td>9.4.7, 23 Nov 2026</td><td>1.6.20, 10 Des 2026</td><td>1.1.38, 7 Des 2026</td><td>1.8.3, 7 Des 2026</td></tr>
-<tr><th scope="row">Edisi berbayar</th><td>Belum ada, semua masih gratis</td><td>Lite 10 dolar, Pro 100 dolar per bulan</td><td>PRO, menurut jumlah layanan</td><td>Check Point WAF</td><td>Console Premium, per mesin</td></tr>
+<tr><th scope="row">Bintang GitHub</th><td><span class="p">Baru dibuka</span></td><td>23.758</td><td>11.556</td><td>1.788</td><td>16.412</td></tr>
+<tr class="k"><th scope="row">Rilis terakhir</th><td><span class="p">Kode 0.1.0-rc.2, versi percobaan</span></td><td>9.4.7, 23 Nov 2026. Beta 9.5.0, 28 Des 2026</td><td>1.6.20, 10 Des 2026</td><td>1.1.38, 7 Des 2026</td><td>1.8.3, 7 Des 2026</td></tr>
+<tr><th scope="row">Edisi berbayar</th><td>Belum ada, semua masih gratis</td><td>Lite 10 dolar, Pro 100 dolar per bulan</td><td>PRO, mulai 49 euro per bulan</td><td>Check Point WAF</td><td>Console Premium</td></tr>
 <tr class="grp"><th scope="rowgroup">Perlindungan</th><td></td><td></td><td></td><td></td><td></td></tr>
 <tr><th scope="row">Cara mendeteksi</th><td>OWASP CRS, libinjection, aturan sendiri</td><td>Analisis semantik</td><td>ModSecurity dan OWASP CRS</td><td>Machine learning, dua model</td><td>Aturan sendiri, OWASP CRS bisa ditambahkan</td></tr>
-<tr class="k"><th scope="row">Memantau dulu tanpa memblokir</th><td><span class="y">Ya, bawaan untuk situs baru</span></td><td><span class="u">Tidak ditemukan</span></td><td><span class="y">Ya</span></td><td><span class="y">Ya</span></td><td><span class="y">Ya</span></td></tr>
+<tr class="k"><th scope="row">Memantau dulu tanpa memblokir</th><td><span class="y">Ya, bawaan untuk situs baru</span></td><td><span class="y">Ya, mode Audit</span></td><td><span class="y">Ya</span></td><td><span class="y">Ya</span></td><td><span class="y">Ya</span></td></tr>
 <tr><th scope="row">Batas permintaan</th><td><span class="y">Ya</span></td><td><span class="y">Ya</span></td><td><span class="y">Ya</span></td><td><span class="p">Satu aturan</span></td><td><span class="y">Ya</span></td></tr>
-<tr><th scope="row">Pemeriksaan browser atau bot</th><td><span class="y">Ya</span></td><td><span class="p">Ada, edisinya tidak disebut</span></td><td><span class="y">Ya</span></td><td><span class="p">Berbayar</span></td><td><span class="y">Ya</span></td></tr>
-<tr class="k"><th scope="row">Blokir negara</th><td><span class="y">Ya, IPv4 dan IPv6</span></td><td><span class="p">Berbayar (Lite)</span></td><td><span class="y">Ya</span></td><td><span class="p">Lewat aturan pengecualian di panel SaaS</span></td><td><span class="y">Ya, lewat aturan yang ditulis sendiri</span></td></tr>
+<tr><th scope="row">Pemeriksaan browser atau bot</th><td><span class="y">Ya</span></td><td><span class="y">Ya</span></td><td><span class="y">Ya</span></td><td><span class="p">Berbayar</span></td><td><span class="y">Ya</span></td></tr>
+<tr class="k"><th scope="row">Blokir negara</th><td><span class="y">Ya, IPv4 dan IPv6</span></td><td><span class="p">Berbayar (Lite)</span></td><td><span class="y">Ya</span></td><td><span class="p">Lewat aturan pengecualian</span></td><td><span class="y">Ya, lewat aturan yang ditulis sendiri</span></td></tr>
 <tr class="k"><th scope="row">Pembatasan dengan OpenAPI</th><td><span class="y">Ya, sampai parameter dan isi JSON</span></td><td><span class="u">Tidak ditemukan</span></td><td><span class="p">Berbayar (PRO)</span></td><td><span class="p">Berbayar</span></td><td><span class="y">Ya, sampai parameter dan isi</span></td></tr>
 <tr class="k"><th scope="row">Data pribadi di jawaban situs</th><td><span class="y">NIK, kartu, telepon, email</span></td><td><span class="u">Tidak ditemukan</span></td><td><span class="u">Tidak ditemukan</span></td><td><span class="p">Pola regex buatan sendiri</span></td><td><span class="u">Tidak ditemukan</span></td></tr>
 <tr class="grp"><th scope="rowgroup">Pemasangan</th><td></td><td></td><td></td><td></td><td></td></tr>
 <tr><th scope="row">Bentuk</th><td>Reverse proxy</td><td>Reverse proxy</td><td>Reverse proxy</td><td>Tambahan untuk NGINX, Envoy, Kong, dan lainnya</td><td>Mesin terpisah dan penghubung di web server</td></tr>
 <tr class="k"><th scope="row">Kebutuhan server</th><td>RAM 2 GB, disk 10 GB</td><td>1 CPU, RAM 1 GB, disk 5 GB</td><td>Disarankan minimal 2 vCPU, RAM 8 GB</td><td><span class="u">Tidak ditemukan</span></td><td>1 CPU, RAM bebas 100 MB, disk 1 GB, di luar web server</td></tr>
 <tr class="k"><th scope="row">Batas jumlah situs</th><td><span class="y">Tidak ada</span></td><td><span class="p">10 aplikasi</span></td><td><span class="u">Tidak ditemukan</span></td><td><span class="u">Tidak ditemukan</span></td><td><span class="u">Tidak ditemukan</span></td></tr>
-<tr><th scope="row">Server ARM64</th><td><span class="y">Ya, sudah diuji</span></td><td><span class="p">Perlu lisensi Pro</span></td><td><span class="y">Ya</span></td><td><span class="p">Tidak ditemukan. Image terbarunya hanya amd64</span></td><td><span class="y">Ya</span></td></tr>
+<tr><th scope="row">Server ARM64</th><td><span class="y">Ya, sudah diuji</span></td><td><span class="p">Perlu lisensi Pro</span></td><td><span class="y">Ya</span></td><td><span class="p">Image terbarunya hanya amd64</span></td><td><span class="y">Ya</span></td></tr>
 <tr class="k"><th scope="row">Server x86_64</th><td><span class="y">Ya, sudah diuji</span></td><td><span class="y">Ya</span></td><td><span class="y">Ya</span></td><td><span class="y">Ya</span></td><td><span class="y">Ya</span></td></tr>
-<tr><th scope="row">Kubernetes</th><td><span class="p">Ya, image dibangun sendiri</span></td><td><span class="y">Plugin untuk Ingress-NGINX</span></td><td><span class="y">Ya</span></td><td><span class="y">Ya</span></td><td><span class="y">Ya</span></td></tr>
+<tr><th scope="row">Kubernetes</th><td><span class="y">Ya, juga Gateway API</span></td><td><span class="y">Plugin untuk Ingress-NGINX</span></td><td><span class="y">Ya, juga Gateway API</span></td><td><span class="y">Ya</span></td><td><span class="y">Ya</span></td></tr>
 <tr class="k"><th scope="row">Beberapa server tujuan</th><td><span class="y">Ya</span></td><td><span class="p">Berbayar (Pro)</span></td><td><span class="p">Berbayar (PRO)</span></td><td>Diatur di web server</td><td>Diatur di web server</td></tr>
 <tr class="grp"><th scope="rowgroup">Panel dan tim</th><td></td><td></td><td></td><td></td><td></td></tr>
 <tr><th scope="row">Panel web</th><td><span class="y">Di server sendiri</span></td><td><span class="y">Di server sendiri</span></td><td><span class="y">Di server sendiri</span></td><td>Layanan SaaS, atau berkas konfigurasi</td><td>Layanan CrowdSec, gratis 500 peringatan per bulan</td></tr>
-<tr class="k"><th scope="row">Bahasa panel</th><td><span class="y">Indonesia dan Inggris</span></td><td><span class="u">Tidak ditemukan</span></td><td>17 bahasa, belum ada Indonesia</td><td><span class="u">Tidak ditemukan</span></td><td><span class="u">Tidak ditemukan</span></td></tr>
+<tr class="k"><th scope="row">Bahasa panel</th><td><span class="y">Indonesia dan Inggris</span></td><td><span class="u">Tidak ditemukan</span></td><td><span class="y">20 bahasa, termasuk Indonesia</span></td><td><span class="u">Tidak ditemukan</span></td><td><span class="u">Tidak ditemukan</span></td></tr>
 <tr><th scope="row">Verifikasi 2 langkah</th><td><span class="y">Ya</span></td><td><span class="y">Ya</span></td><td><span class="y">Ya</span></td><td><span class="p">Berbayar</span></td><td><span class="u">Tidak ditemukan</span></td></tr>
-<tr class="k"><th scope="row">Masuk dengan OIDC atau LDAP</th><td><span class="y">Ya</span></td><td><span class="u">Tidak ditemukan</span></td><td><span class="p">Berbayar (PRO)</span></td><td><span class="u">Tidak ditemukan</span></td><td><span class="u">Tidak ditemukan</span></td></tr>
-<tr><th scope="row">Metrik Prometheus</th><td><span class="y">Ya</span></td><td><span class="u">Tidak ditemukan</span></td><td><span class="p">Berbayar (PRO)</span></td><td><span class="p">Beta, perlu panel SaaS</span></td><td><span class="y">Ya</span></td></tr>
+<tr class="k"><th scope="row">Masuk ke panel dengan OIDC atau LDAP</th><td><span class="y">Ya</span></td><td><span class="p">Berbayar (Business, masih beta)</span></td><td><span class="u">Tidak ditemukan</span></td><td><span class="u">Tidak ditemukan</span></td><td><span class="u">Tidak ditemukan</span></td></tr>
+<tr><th scope="row">Metrik Prometheus</th><td><span class="y">Ya</span></td><td><span class="u">Tidak ditemukan</span></td><td><span class="p">Berbayar (PRO)</span></td><td><span class="p">Masih beta</span></td><td><span class="y">Ya</span></td></tr>
 </tbody></table></div>
   <button class="semua" id="semua" type="button" aria-expanded="false" aria-controls="tabel" hidden></button>
   <p class="note legend"><span class="y">ada di versi gratis.</span> &nbsp; <span class="p">ada dengan batasan, atau berbayar.</span> &nbsp; <span class="u">Tidak ditemukan</span>: tidak ada di halaman resmi yang kami baca, belum tentu tidak ada di produknya.</p>
@@ -389,8 +394,8 @@ Aerish WAF berjalan.
     <div><dt>Cloudflare atau layanan sejenis</dt><dd>Anda perlu menahan DDoS besar. Tidak satu pun WAF di tabel ini bisa menggantikannya. Aerish WAF bisa dipasang di belakangnya.</dd></div>
   </dl>
   </details>
-  <details><summary>Sumber, dicek 24 Desember 2026</summary><ul><li>SafeLine: <a href="https://waf.chaitin.com/price">harga dan edisi</a>, <a href="https://docs.waf.chaitin.com/en/GetStarted/Deploy">pemasangan</a>, <a href="https://docs.waf.chaitin.com/en/faq/home">tanya jawab</a>, <a href="https://github.com/chaitin/SafeLine">repo dan lisensi</a></li><li>BunkerWeb: <a href="https://docs.bunkerweb.io/1.6.20/features/">fitur, termasuk tanda PRO</a>, <a href="https://docs.bunkerweb.io/1.6.20/quickstart-guide/">kebutuhan server</a>, <a href="https://docs.bunkerweb.io/1.6.20/integrations/">pemasangan</a>, <a href="https://docs.bunkerweb.io/1.6.20/web-ui/">panel</a>, <a href="https://github.com/bunkerity/bunkerweb">repo dan lisensi</a></li><li>open-appsec: <a href="https://docs.openappsec.io/what-is-open-appsec">ringkasan edisi</a>, <a href="https://docs.openappsec.io/additional-security-engines/rate-limit">batas permintaan</a>, <a href="https://docs.openappsec.io/additional-security-engines/anti-bot">anti-bot</a>, <a href="https://docs.openappsec.io/additional-security-engines/api-schema-enforcement">OpenAPI</a>, <a href="https://docs.openappsec.io/additional-security-engines/data-loss-prevention-dlp-rules">data pribadi</a>, <a href="https://docs.openappsec.io/release-notes">catatan rilis</a>, <a href="https://docs.openappsec.io/setup-instructions/setup-multi-factor-authentication">verifikasi 2 langkah</a>, <a href="https://docs.openappsec.io/prometheus">Prometheus</a>, <a href="https://github.com/openappsec/openappsec">repo dan lisensi</a></li><li>CrowdSec: <a href="https://docs.crowdsec.net/docs/appsec/intro/">WAF</a>, <a href="https://docs.crowdsec.net/docs/appsec/crs/intro/">OWASP CRS</a>, <a href="https://docs.crowdsec.net/docs/appsec/bot_detection/intro/">pemeriksaan bot</a>, <a href="https://docs.crowdsec.net/docs/appsec/rate_limiting/">batas permintaan</a>, <a href="https://docs.crowdsec.net/docs/appsec/api_validation/">OpenAPI</a>, <a href="https://docs.crowdsec.net/docs/appsec/rules_examples/">blokir negara</a>, <a href="https://docs.crowdsec.net/docs/observability/prometheus/">Prometheus</a>, <a href="https://docs.crowdsec.net/u/getting_started/intro">kebutuhan server</a>, <a href="https://docs.crowdsec.net/u/console/premium_upgrade/features_overview/">batas Console gratis</a>, <a href="https://github.com/crowdsecurity/crowdsec">repo dan lisensi</a></li></ul></details>
-  <p style="margin-top:14px"><a href="https://github.com/lunarachema/aerish-waf/blob/main/docs/perbandingan.md">Perbandingan yang sama di repo</a></p>
+  <details><summary>Sumber, dicek 30 Desember 2026</summary><ul><li>SafeLine: <a href="https://cyberserval.tech/landing/safeline">harga dan edisi</a>, <a href="https://docs.waf.chaitin.com/en/GetStarted/Deploy">pemasangan</a>, <a href="https://docs.waf.chaitin.com/en/faq/home">tanya jawab</a>, <a href="https://github.com/chaitin/SafeLine/releases">catatan rilis</a>, <a href="https://github.com/chaitin/SafeLine">repo dan lisensi</a></li><li>BunkerWeb: <a href="https://docs.bunkerweb.io/1.6.20/features/">fitur, termasuk tanda PRO</a>, <a href="https://docs.bunkerweb.io/1.6.20/quickstart-guide/">kebutuhan server</a>, <a href="https://docs.bunkerweb.io/1.6.20/integrations/">pemasangan</a>, <a href="https://docs.bunkerweb.io/1.6.20/web-ui/">panel</a>, <a href="https://github.com/bunkerity/bunkerweb/tree/v1.6.20/src/ui/app/static/locales">bahasa panel</a>, <a href="https://panel.bunkerweb.io/store/bunkerweb-pro">harga PRO</a>, <a href="https://github.com/bunkerity/bunkerweb">repo dan lisensi</a></li><li>open-appsec: <a href="https://docs.openappsec.io/what-is-open-appsec">ringkasan edisi</a>, <a href="https://docs.openappsec.io/additional-security-engines/rate-limit">batas permintaan</a>, <a href="https://docs.openappsec.io/additional-security-engines/anti-bot">anti-bot</a>, <a href="https://docs.openappsec.io/additional-security-engines/api-schema-enforcement">OpenAPI</a>, <a href="https://docs.openappsec.io/additional-security-engines/data-loss-prevention-dlp-rules">data pribadi</a>, <a href="https://docs.openappsec.io/setup-instructions/setup-custom-rules-and-exceptions">aturan negara</a>, <a href="https://docs.openappsec.io/setup-instructions/setup-multi-factor-authentication">verifikasi 2 langkah</a>, <a href="https://docs.openappsec.io/prometheus">Prometheus</a>, <a href="https://github.com/openappsec/openappsec">repo dan lisensi</a></li><li>CrowdSec: <a href="https://docs.crowdsec.net/docs/appsec/intro/">WAF</a>, <a href="https://docs.crowdsec.net/docs/appsec/crs/intro/">OWASP CRS</a>, <a href="https://docs.crowdsec.net/docs/appsec/bot_detection/intro/">pemeriksaan bot</a>, <a href="https://docs.crowdsec.net/docs/appsec/rate_limiting/">batas permintaan</a>, <a href="https://docs.crowdsec.net/docs/appsec/api_validation/">OpenAPI</a>, <a href="https://docs.crowdsec.net/docs/appsec/rules_examples/">blokir negara</a>, <a href="https://docs.crowdsec.net/docs/observability/prometheus/">Prometheus</a>, <a href="https://docs.crowdsec.net/u/getting_started/intro">kebutuhan server</a>, <a href="https://docs.crowdsec.net/u/console/premium_upgrade/features_overview/">batas Console gratis</a>, <a href="https://github.com/crowdsecurity/crowdsec">repo dan lisensi</a></li></ul></details>
+  <p style="margin-top:14px"><a href="https://github.com/lunarachema/aerish-waf/blob/main/docs/perbandingan.md">Perbandingan lengkap, juga dengan ModSecurity, Coraza, Cloudflare, dan F5</a></p>
 </div></section>
 
 <section class="band" id="tanya"><div class="in tj">
@@ -398,10 +403,10 @@ Aerish WAF berjalan.
   <div class="faq">
     <details open><summary>Bagaimana kalau pelanggan saya ikut terblokir?</summary><p>Di mode Pantau tidak ada yang diblokir, jadi Anda bisa menemukan kekeliruan sebelum pelanggan mengalaminya. Setelah Blokir menyala, setiap penolakan punya nomor referensi. Cari nomor itu di Console, lalu tekan “Ini keliru”.</p></details>
     <details><summary>Kalau tidak cocok, bagaimana mencopotnya?</summary><p>Arahkan DNS kembali ke server aplikasi, lalu jalankan <code>./aerish uninstall</code>. Aplikasi Anda tidak pernah diubah, dan data WAF tetap tersimpan sampai Anda menghapusnya sendiri.</p></details>
-    <details><summary>Kalau server WAF mati, apakah situs saya ikut mati?</summary><p>Ya. Semua kunjungan lewat server itu, dan belum ada server cadangan otomatis. Untuk pemulihan cepat, arahkan DNS langsung ke aplikasi. Mulailah dari situs yang paling tidak kritis.</p></details>
+    <details><summary>Kalau server WAF mati, apakah situs saya ikut mati?</summary><p>Ya, kalau hanya ada satu server: semua kunjungan lewat server itu. Untuk pemulihan cepat, arahkan DNS langsung ke aplikasi. Kalau situs harus tetap terjangkau, jalankan beberapa pod WAF di Kubernetes: di uji kami situs tetap melayani saat satu node mati, dan 35 dari 10.231 permintaan gagal, semuanya dalam 21 detik pertama.</p></details>
     <details><summary>Sudah pakai Cloudflare. Masih perlu?</summary><p>Keduanya bisa dipakai bersama. Cloudflare menahan DDoS besar di luar, Aerish WAF memeriksa isi permintaan di server Anda. Alamat asli pengunjung tetap terbaca dengan satu pengaturan.</p></details>
-    <details><summary>Apakah data pengunjung keluar dari server saya?</summary><p>Tidak ada catatan kunjungan yang dikirim ke kami. WAF mengunduh daftar penyerang publik dan meminta sertifikat ke Let's Encrypt. Catatan baru dikirim ke luar kalau Anda sendiri menyalakan notifikasi atau penerusan log.</p></details>
-    <details><summary>Apakah situs jadi lebih lambat?</summary><p>Setiap permintaan diperiksa dulu, jadi pasti ada tambahan waktu. Kami belum menerbitkan angkanya karena baru diukur di komputer pengembang, bukan di server seperti milik Anda.</p></details>
+    <details><summary>Apakah data pengunjung keluar dari server saya?</summary><p>Tidak ada catatan kunjungan yang dikirim ke kami. WAF mengunduh daftar penyerang publik dan meminta sertifikat ke Let's Encrypt. Catatan baru dikirim ke luar kalau Anda sendiri menyalakan notifikasi, penerusan log, atau cadangan ke penyimpanan lain.</p></details>
+    <details><summary>Apakah situs jadi lebih lambat?</summary><p>Setiap permintaan diperiksa dulu, jadi pasti ada tambahan waktu. Besarnya tergantung prosesor dan isi permintaan. <a href="https://github.com/lunarachema/aerish-waf/blob/main/docs/bukti.md#kecepatan-dan-kapasitas">Hasil ukur kami dan cara mengukur di server Anda</a>.</p></details>
     <details><summary>Benar-benar gratis?</summary><p>Kodenya berlisensi AGPL-3.0, dan semua fiturnya gratis selama masa pengembangan. Kalau Anda mengubah kodenya lalu menyediakannya sebagai layanan, perubahan itu wajib dibuka.</p></details>
     <details><summary>Bisa dibantu memasang atau mengelolanya?</summary><p>Bisa. Tersedia dukungan dan layanan terkelola berbayar. <a href="https://github.com/lunarachema/aerish-waf/issues/new?template=layanan.yml">Tulis kebutuhan Anda di GitHub</a>, tanpa nama domain, alamat server, atau kontak pribadi, karena halamannya bisa dibaca semua orang.</p></details>
   </div>
@@ -411,11 +416,11 @@ Aerish WAF berjalan.
   <h2>Yang belum siap, supaya Anda tidak kaget</h2>
   <div class="two">
   <div><h3>Belum teruji penuh</h3><ul class="plain">
-    <li>Baru dibuka 25 Desember 2026, jadi belum ada pengalaman pemakai lain.</li>
+    <li>Baru dibuka 25 Desember 2026, jadi belum ada pengalaman pemakai lain. Selama halaman rilis masih kosong, program dan image dibangun dari kode sumber.</li>
     <li>Pemasangnya sudah diuji di server bersih: Ubuntu 22.04, 24.04, dan 26.04, Debian 12 dan 13, dan Rocky Linux 9 (x86_64), serta Ubuntu 24.04 (ARM64). Distribusi lain belum dicoba.</li>
-    <li>Kubernetes sudah diuji di k3s ARM64 dan di cluster kind x86_64 empat node. Cluster dari penyedia cloud belum dicoba, dan belum ada image siap pakai.</li>
+    <li>Kubernetes sudah diuji di k3s ARM64 dan di cluster kind x86_64 empat node. Cluster dari penyedia cloud belum dicoba.</li>
     <li>Kunjungan lewat IPv6 mati sampai dinyalakan, perlu Docker 27, dan baru diuji di jaringan tiruan.</li>
-    <li>Slack, Discord, dan Teams belum diuji dengan layanan aslinya. Telegram sudah.</li>
+    <li>Slack, Discord, Teams, Active Directory, penyimpanan S3, dan sertifikat lewat DNS belum diuji dengan layanan aslinya. Telegram dan OpenLDAP sudah.</li>
     <li>OWASP CRS memakai jalur LTS (4.25.3), bukan yang terbaru (4.32.0), karena perbaikan keamanannya lebih lama.</li>
   </ul></div>
   <div><h3>Di luar tugasnya</h3><ul class="plain">

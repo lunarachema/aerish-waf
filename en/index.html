@@ -254,7 +254,7 @@ footer p{margin-right:auto;max-width:62ch}
 
 <section class="band"><div class="in proof">
   <div><h2>Attacks stop, visitors get through</h2>
-    <div class="big"><p><b>39 of 39</b>attacks blocked</p><p><b>16 of 16</b>ordinary requests let through</p></div>
+    <div class="big"><p><b>40 of 40</b>attacks blocked</p><p><b>16 of 16</b>ordinary requests let through</p></div>
     <p class="pakai">We run it ourselves. Aerish WAF guards five of our own public site addresses in Block mode.</p></div>
   <div><ul class="req">
     <li><b>Stealing the database</b><code>/products?id=1 UNION SELECT username,password…</code><span class="tag no">Blocked</span></li>
@@ -264,7 +264,8 @@ footer p{margin-right:auto;max-width:62ch}
     <li><b>A comment that contains an SQL word</b><code>The workers union was strong…</code><span class="tag yes">Passed</span></li>
     <li><b>A page with a similar name</b><code>/environment</code><span class="tag yes">Passed</span></li>
   </ul>
-  <p class="note" style="margin-top:18px">Our own test on a Docker install, 25 December 2026, Standard level, Block mode. A password that is exactly an attack string, such as <code>' OR 1=1--</code>, is refused as well. The test script is in the repo, so you can repeat it. This is not a guarantee against every attack.</p></div>
+  <p class="note" style="margin-top:18px">Our own test, directly against the engine, 30 December 2026, Standard level, Block mode. A password that is exactly an attack string, such as <code>' OR 1=1--</code>, is refused as well. The test script is in the repo, so you can repeat it. This is not a guarantee against every attack.</p>
+  <p class="note" style="margin-top:12px"><a href="https://github.com/lunarachema/aerish-waf/blob/main/docs/en/proof.md">All test results</a></p></div>
 </div></section>
 
 <section class="band soft" id="cara"><div class="in">
@@ -295,12 +296,14 @@ footer p{margin-right:auto;max-width:62ch}
       <li><b>Sign-in and one-time code attempts</b> are limited. Repeat attackers are blocked for a while.</li>
       <li><b>Bots</b> are filtered with a browser check.</li>
       <li><b>Countries, VPN, Tor and IPs</b> are set per site, for IPv4 and IPv6.</li>
-      <li><b>Files disguised</b> as photos or PDFs are recorded or refused.</li></ul></div>
+      <li><b>Files disguised</b> as photos or PDFs are recorded or refused.</li>
+      <li><b>Ready settings</b> for WordPress, Nextcloud, Laravel and Next.js.</li></ul></div>
     <div><h3>Easy to maintain</h3><ul>
-      <li><b>Automatic HTTPS</b> from Let's Encrypt, or use your own certificate.</li>
+      <li><b>Automatic HTTPS</b> from Let's Encrypt, also for <code>*.example.com</code>, or use your own certificate.</li>
       <li><b>Upgrades that roll back.</b> If the new version fails, the old one is restored.</li>
       <li><b>Works behind Cloudflare.</b> The real address of the visitor stays visible.</li>
-      <li><b>Attack records</b> are deleted automatically after 90 days. Form contents and cookies are never stored.</li></ul></div>
+      <li><b>Attack records</b> are deleted automatically after 90 days. Form contents and cookies are never stored.</li>
+      <li><b>Daily backups</b>, encrypted, to S3 storage.</li></ul></div>
     <div><h3>Ready for a team</h3><ul>
       <li><b>Three roles</b>, 2-step sign-in and second-person approval.</li>
       <li><b>OIDC and LDAP</b> for signing in with a work account.</li>
@@ -308,20 +311,27 @@ footer p{margin-right:auto;max-width:62ch}
       <li><b>Audit trail</b>, log forwarding to a SIEM, and Prometheus metrics.</li></ul></div>
     <div><h3>For APIs and Kubernetes</h3><ul>
       <li><b>An OpenAPI file</b> is used to check paths, methods, parameters and JSON bodies.</li>
-      <li><b>Several origin servers</b> for one site.</li>
-      <li><b>Ingress controller</b> with Gateway API, gRPC and canary. You still build the images yourself.</li></ul></div>
+      <li><b>JWT tokens, GraphQL and WebSocket</b> are checked as well.</li>
+      <li><b>Several origin servers</b> for one site, with health checks and a maintenance page.</li>
+      <li><b>Ingress controller</b> with Gateway API, gRPC and canary.</li></ul></div>
   </div>
+  <p style="margin-top:18px"><a href="https://github.com/lunarachema/aerish-waf/blob/main/docs/en/features.md">All features and where they are</a></p>
 </div></section>
 
 <section class="band inst" id="pasang"><div class="in">
   <h2>Three commands to install</h2>
-  <p>Install on one server, add one site, then point its DNS at the server. That site starts in Monitor mode.</p>
+  <p>Run them as root (sudo -i) on one server, add one site, then point its DNS at the server. That site starts in Monitor mode.</p>
   <div class="two">
-    <div class="code"><pre id="cmd" tabindex="0">git clone https://github.com/lunarachema/aerish-waf.git
-cd aerish-waf/deployment/server
-./aerish install</pre><button class="copy" id="copy" type="button">Copy</button><pre class="out">The installer checks the server, builds the program (a few minutes the first time), then prints the Console address and a one-time password.
+    <div class="code"><pre id="cmd" tabindex="0">git clone https://github.com/lunarachema/aerish-waf.git /opt/aerish-waf
+cd /opt/aerish-waf/deployment/server
+./aerish install</pre><button class="copy" id="copy" type="button">Copy</button><pre class="out">Checking the server
+  [ok]    Docker and Docker Compose are there
+  [ok]    The ports that are needed are free
+Preparing the programs (the first time can take some minutes)
 
-Its messages are in Indonesian for now.</pre></div>
+Aerish WAF is running.
+  Console : http://127.0.0.1:4000
+  Sign in : user admin, one-time password …</pre></div>
     <ol class="steps">
       <li><h3>Add a site</h3><p>Enter the domain and the address of the application, then run the protection test from the site page.</p></li>
       <li><h3>Point the DNS</h3><p>No visitor is blocked yet. You only see what gets recorded.</p></li>
@@ -330,47 +340,47 @@ Its messages are in Indonesian for now.</pre></div>
   </div>
   <dl class="need" id="siapkan">
     <div><dt>Server</dt><dd>64-bit Linux, 2 GB of RAM, 10 GB of free disk</dd></div>
-    <div><dt>Software</dt><dd>Docker with Compose v2</dd></div>
+    <div><dt>Software</dt><dd>Docker with Compose v2 and Buildx</dd></div>
     <div><dt>Ports</dt><dd>80 and 443, free and open</dd></div>
     <div><dt>Domain</dt><dd>Access to change its DNS</dd></div>
   </dl>
-  <p class="kaki">The Console only listens on the server itself and is opened through SSH. It starts in Indonesian; press EN at the top to switch. Traffic charts need 3 GB of RAM. <a href="https://github.com/lunarachema/aerish-waf/blob/main/README.en.md">README in English</a> &nbsp; <a href="https://github.com/lunarachema/aerish-waf/blob/main/deployment/server/README.md">Full guide (in Indonesian)</a> &nbsp; <a href="https://github.com/lunarachema/aerish-waf/blob/main/docs/kebutuhan.md">First-day plan (in Indonesian)</a></p>
+  <p class="kaki">The Console only listens on the server itself and is opened through SSH. It starts in the language of the server; switch it at the top. Traffic charts need 3 GB of RAM. <a href="https://github.com/lunarachema/aerish-waf/blob/main/README.en.md">README in English</a> &nbsp; <a href="https://github.com/lunarachema/aerish-waf/blob/main/deployment/server/README.en.md">Full guide (in Indonesian)</a> &nbsp; <a href="https://github.com/lunarachema/aerish-waf/blob/main/docs/en/requirements.md">First-day plan (in Indonesian)</a></p>
 </div></section>
 
 <section class="band soft" id="banding"><div class="in">
   <h2>Compared with other free WAFs</h2>
-  <p>This compares the free editions, based on the official sites, documentation and repos on 24 December 2026. We make Aerish WAF, so double-check whatever matters to you.</p>
+  <p>This compares the free editions, based on the official sites, documentation and repos on 30 December 2026. We make Aerish WAF, so double-check whatever matters to you.</p>
   <div class="pick" id="pick" role="group" aria-label="Compare Aerish WAF with" hidden></div>
   <div class="scroll" id="tabel" tabindex="0" role="region" aria-label="Comparison table"><table>
 <thead><tr><th scope="col"><span class="vh">Topic</span></th><th scope="col">Aerish WAF</th><th scope="col">SafeLine Personal</th><th scope="col">BunkerWeb</th><th scope="col">open-appsec Community</th><th scope="col">CrowdSec</th></tr></thead>
 <tbody>
 <tr class="grp"><th scope="rowgroup">Project</th><td></td><td></td><td></td><td></td><td></td></tr>
 <tr><th scope="row">Licence</th><td>AGPL-3.0</td><td>GPL-3.0. We did not find the source of the detection engine in the repo</td><td>AGPL-3.0, PRO features are separate</td><td>Apache-2.0</td><td>MIT</td></tr>
-<tr><th scope="row">GitHub stars</th><td><span class="p">Just opened</span></td><td>23,712</td><td>11,442</td><td>1,782</td><td>16,305</td></tr>
-<tr class="k"><th scope="row">Latest release</th><td><span class="p">Code 0.1.0-rc.1</span></td><td>9.4.7, 23 Nov 2026</td><td>1.6.20, 10 Dec 2026</td><td>1.1.38, 7 Dec 2026</td><td>1.8.3, 7 Dec 2026</td></tr>
-<tr><th scope="row">Paid edition</th><td>None yet, everything is still free</td><td>Lite $10, Pro $100 a month</td><td>PRO, by number of services</td><td>Check Point WAF</td><td>Console Premium, per engine</td></tr>
+<tr><th scope="row">GitHub stars</th><td><span class="p">Just opened</span></td><td>23,758</td><td>11,556</td><td>1,788</td><td>16,412</td></tr>
+<tr class="k"><th scope="row">Latest release</th><td><span class="p">Code 0.1.0-rc.2, release candidate</span></td><td>9.4.7, 23 Nov 2026. Beta 9.5.0, 28 Dec 2026</td><td>1.6.20, 10 Dec 2026</td><td>1.1.38, 7 Dec 2026</td><td>1.8.3, 7 Dec 2026</td></tr>
+<tr><th scope="row">Paid edition</th><td>None yet, everything is still free</td><td>Lite $10, Pro $100 a month</td><td>PRO, from €49 a month</td><td>Check Point WAF</td><td>Console Premium</td></tr>
 <tr class="grp"><th scope="rowgroup">Protection</th><td></td><td></td><td></td><td></td><td></td></tr>
 <tr><th scope="row">How it detects</th><td>OWASP CRS, libinjection, our own rules</td><td>Semantic analysis</td><td>ModSecurity and OWASP CRS</td><td>Machine learning, two models</td><td>Its own rules, OWASP CRS can be added</td></tr>
-<tr class="k"><th scope="row">Monitor first without blocking</th><td><span class="y">Yes, the default for new sites</span></td><td><span class="u">Not found</span></td><td><span class="y">Yes</span></td><td><span class="y">Yes</span></td><td><span class="y">Yes</span></td></tr>
+<tr class="k"><th scope="row">Monitor first without blocking</th><td><span class="y">Yes, the default for new sites</span></td><td><span class="y">Yes, Audit mode</span></td><td><span class="y">Yes</span></td><td><span class="y">Yes</span></td><td><span class="y">Yes</span></td></tr>
 <tr><th scope="row">Rate limiting</th><td><span class="y">Yes</span></td><td><span class="y">Yes</span></td><td><span class="y">Yes</span></td><td><span class="p">One rule</span></td><td><span class="y">Yes</span></td></tr>
-<tr><th scope="row">Browser or bot check</th><td><span class="y">Yes</span></td><td><span class="p">Exists, edition not stated</span></td><td><span class="y">Yes</span></td><td><span class="p">Paid</span></td><td><span class="y">Yes</span></td></tr>
-<tr class="k"><th scope="row">Country blocking</th><td><span class="y">Yes, IPv4 and IPv6</span></td><td><span class="p">Paid (Lite)</span></td><td><span class="y">Yes</span></td><td><span class="p">With exception rules in the SaaS panel</span></td><td><span class="y">Yes, with rules you write yourself</span></td></tr>
+<tr><th scope="row">Browser or bot check</th><td><span class="y">Yes</span></td><td><span class="y">Yes</span></td><td><span class="y">Yes</span></td><td><span class="p">Paid</span></td><td><span class="y">Yes</span></td></tr>
+<tr class="k"><th scope="row">Country blocking</th><td><span class="y">Yes, IPv4 and IPv6</span></td><td><span class="p">Paid (Lite)</span></td><td><span class="y">Yes</span></td><td><span class="p">With exception rules</span></td><td><span class="y">Yes, with rules you write yourself</span></td></tr>
 <tr class="k"><th scope="row">OpenAPI enforcement</th><td><span class="y">Yes, down to parameters and JSON bodies</span></td><td><span class="u">Not found</span></td><td><span class="p">Paid (PRO)</span></td><td><span class="p">Paid</span></td><td><span class="y">Yes, down to parameters and bodies</span></td></tr>
 <tr class="k"><th scope="row">Personal data in responses</th><td><span class="y">Indonesian ID and phone numbers, cards, email</span></td><td><span class="u">Not found</span></td><td><span class="u">Not found</span></td><td><span class="p">Regex patterns you write</span></td><td><span class="u">Not found</span></td></tr>
 <tr class="grp"><th scope="rowgroup">Installation</th><td></td><td></td><td></td><td></td><td></td></tr>
 <tr><th scope="row">Type</th><td>Reverse proxy</td><td>Reverse proxy</td><td>Reverse proxy</td><td>Add-on for NGINX, Envoy, Kong and others</td><td>Separate engine plus a connector in the web server</td></tr>
 <tr class="k"><th scope="row">Server needs</th><td>2 GB RAM, 10 GB disk</td><td>1 CPU, 1 GB RAM, 5 GB disk</td><td>At least 2 vCPUs and 8 GB RAM recommended</td><td><span class="u">Not found</span></td><td>1 CPU, 100 MB free RAM, 1 GB disk, besides the web server</td></tr>
 <tr class="k"><th scope="row">Limit on sites</th><td><span class="y">None</span></td><td><span class="p">10 applications</span></td><td><span class="u">Not found</span></td><td><span class="u">Not found</span></td><td><span class="u">Not found</span></td></tr>
-<tr><th scope="row">ARM64 servers</th><td><span class="y">Yes, tested</span></td><td><span class="p">Needs a Pro licence</span></td><td><span class="y">Yes</span></td><td><span class="p">Not found. The latest image is amd64 only</span></td><td><span class="y">Yes</span></td></tr>
+<tr><th scope="row">ARM64 servers</th><td><span class="y">Yes, tested</span></td><td><span class="p">Needs a Pro licence</span></td><td><span class="y">Yes</span></td><td><span class="p">The latest image is amd64 only</span></td><td><span class="y">Yes</span></td></tr>
 <tr class="k"><th scope="row">x86_64 servers</th><td><span class="y">Yes, tested</span></td><td><span class="y">Yes</span></td><td><span class="y">Yes</span></td><td><span class="y">Yes</span></td><td><span class="y">Yes</span></td></tr>
-<tr><th scope="row">Kubernetes</th><td><span class="p">Yes, you build the images</span></td><td><span class="y">Plugin for Ingress-NGINX</span></td><td><span class="y">Yes</span></td><td><span class="y">Yes</span></td><td><span class="y">Yes</span></td></tr>
+<tr><th scope="row">Kubernetes</th><td><span class="y">Yes, also Gateway API</span></td><td><span class="y">Plugin for Ingress-NGINX</span></td><td><span class="y">Yes, also Gateway API</span></td><td><span class="y">Yes</span></td><td><span class="y">Yes</span></td></tr>
 <tr class="k"><th scope="row">Several origin servers</th><td><span class="y">Yes</span></td><td><span class="p">Paid (Pro)</span></td><td><span class="p">Paid (PRO)</span></td><td>Set in the web server</td><td>Set in the web server</td></tr>
 <tr class="grp"><th scope="rowgroup">Panel and team</th><td></td><td></td><td></td><td></td><td></td></tr>
 <tr><th scope="row">Web panel</th><td><span class="y">On your own server</span></td><td><span class="y">On your own server</span></td><td><span class="y">On your own server</span></td><td>SaaS, or configuration files</td><td>CrowdSec service, 500 alerts a month free</td></tr>
-<tr class="k"><th scope="row">Panel languages</th><td><span class="y">Indonesian and English</span></td><td><span class="u">Not found</span></td><td>17 languages, no Indonesian yet</td><td><span class="u">Not found</span></td><td><span class="u">Not found</span></td></tr>
+<tr class="k"><th scope="row">Panel languages</th><td><span class="y">Indonesian and English</span></td><td><span class="u">Not found</span></td><td><span class="y">20 languages, Indonesian among them</span></td><td><span class="u">Not found</span></td><td><span class="u">Not found</span></td></tr>
 <tr><th scope="row">2-step sign-in</th><td><span class="y">Yes</span></td><td><span class="y">Yes</span></td><td><span class="y">Yes</span></td><td><span class="p">Paid</span></td><td><span class="u">Not found</span></td></tr>
-<tr class="k"><th scope="row">Sign-in with OIDC or LDAP</th><td><span class="y">Yes</span></td><td><span class="u">Not found</span></td><td><span class="p">Paid (PRO)</span></td><td><span class="u">Not found</span></td><td><span class="u">Not found</span></td></tr>
-<tr><th scope="row">Prometheus metrics</th><td><span class="y">Yes</span></td><td><span class="u">Not found</span></td><td><span class="p">Paid (PRO)</span></td><td><span class="p">Beta, needs the SaaS panel</span></td><td><span class="y">Yes</span></td></tr>
+<tr class="k"><th scope="row">Panel sign-in with OIDC or LDAP</th><td><span class="y">Yes</span></td><td><span class="p">Paid (Business, still beta)</span></td><td><span class="u">Not found</span></td><td><span class="u">Not found</span></td><td><span class="u">Not found</span></td></tr>
+<tr><th scope="row">Prometheus metrics</th><td><span class="y">Yes</span></td><td><span class="u">Not found</span></td><td><span class="p">Paid (PRO)</span></td><td><span class="p">Still beta</span></td><td><span class="y">Yes</span></td></tr>
 </tbody></table></div>
   <button class="semua" id="semua" type="button" aria-expanded="false" aria-controls="tabel" hidden></button>
   <p class="note legend"><span class="y">in the free edition.</span> &nbsp; <span class="p">with limits, or paid.</span> &nbsp; <span class="u">Not found</span>: not on the official pages we read. The product may still have it.</p>
@@ -385,8 +395,8 @@ Its messages are in Indonesian for now.</pre></div>
     <div><dt>Cloudflare or a similar service</dt><dd>You need to withstand large DDoS attacks. No WAF in this table can replace it. Aerish WAF can run behind it.</dd></div>
   </dl>
   </details>
-  <details><summary>Sources, checked 24 December 2026</summary><ul><li>SafeLine: <a href="https://waf.chaitin.com/price">prices and editions</a>, <a href="https://docs.waf.chaitin.com/en/GetStarted/Deploy">installation</a>, <a href="https://docs.waf.chaitin.com/en/faq/home">FAQ</a>, <a href="https://github.com/chaitin/SafeLine">repo and licence</a></li><li>BunkerWeb: <a href="https://docs.bunkerweb.io/1.6.20/features/">features, including the PRO marks</a>, <a href="https://docs.bunkerweb.io/1.6.20/quickstart-guide/">server requirements</a>, <a href="https://docs.bunkerweb.io/1.6.20/integrations/">installation</a>, <a href="https://docs.bunkerweb.io/1.6.20/web-ui/">panel</a>, <a href="https://github.com/bunkerity/bunkerweb">repo and licence</a></li><li>open-appsec: <a href="https://docs.openappsec.io/what-is-open-appsec">overview of editions</a>, <a href="https://docs.openappsec.io/additional-security-engines/rate-limit">rate limiting</a>, <a href="https://docs.openappsec.io/additional-security-engines/anti-bot">anti-bot</a>, <a href="https://docs.openappsec.io/additional-security-engines/api-schema-enforcement">OpenAPI</a>, <a href="https://docs.openappsec.io/additional-security-engines/data-loss-prevention-dlp-rules">personal data</a>, <a href="https://docs.openappsec.io/release-notes">release notes</a>, <a href="https://docs.openappsec.io/setup-instructions/setup-multi-factor-authentication">2-step sign-in</a>, <a href="https://docs.openappsec.io/prometheus">Prometheus</a>, <a href="https://github.com/openappsec/openappsec">repo and licence</a></li><li>CrowdSec: <a href="https://docs.crowdsec.net/docs/appsec/intro/">WAF</a>, <a href="https://docs.crowdsec.net/docs/appsec/crs/intro/">OWASP CRS</a>, <a href="https://docs.crowdsec.net/docs/appsec/bot_detection/intro/">bot check</a>, <a href="https://docs.crowdsec.net/docs/appsec/rate_limiting/">rate limiting</a>, <a href="https://docs.crowdsec.net/docs/appsec/api_validation/">OpenAPI</a>, <a href="https://docs.crowdsec.net/docs/appsec/rules_examples/">country blocking</a>, <a href="https://docs.crowdsec.net/docs/observability/prometheus/">Prometheus</a>, <a href="https://docs.crowdsec.net/u/getting_started/intro">server requirements</a>, <a href="https://docs.crowdsec.net/u/console/premium_upgrade/features_overview/">limits of the free Console</a>, <a href="https://github.com/crowdsecurity/crowdsec">repo and licence</a></li></ul></details>
-  <p style="margin-top:14px"><a href="https://github.com/lunarachema/aerish-waf/blob/main/docs/perbandingan.md">The same comparison in the repo (in Indonesian)</a></p>
+  <details><summary>Sources, checked 30 December 2026</summary><ul><li>SafeLine: <a href="https://cyberserval.tech/landing/safeline">prices and editions</a>, <a href="https://docs.waf.chaitin.com/en/GetStarted/Deploy">installation</a>, <a href="https://docs.waf.chaitin.com/en/faq/home">FAQ</a>, <a href="https://github.com/chaitin/SafeLine/releases">release notes</a>, <a href="https://github.com/chaitin/SafeLine">repo and licence</a></li><li>BunkerWeb: <a href="https://docs.bunkerweb.io/1.6.20/features/">features, including the PRO marks</a>, <a href="https://docs.bunkerweb.io/1.6.20/quickstart-guide/">server requirements</a>, <a href="https://docs.bunkerweb.io/1.6.20/integrations/">installation</a>, <a href="https://docs.bunkerweb.io/1.6.20/web-ui/">panel</a>, <a href="https://github.com/bunkerity/bunkerweb/tree/v1.6.20/src/ui/app/static/locales">languages of the panel</a>, <a href="https://panel.bunkerweb.io/store/bunkerweb-pro">price of PRO</a>, <a href="https://github.com/bunkerity/bunkerweb">repo and licence</a></li><li>open-appsec: <a href="https://docs.openappsec.io/what-is-open-appsec">overview of editions</a>, <a href="https://docs.openappsec.io/additional-security-engines/rate-limit">rate limiting</a>, <a href="https://docs.openappsec.io/additional-security-engines/anti-bot">anti-bot</a>, <a href="https://docs.openappsec.io/additional-security-engines/api-schema-enforcement">OpenAPI</a>, <a href="https://docs.openappsec.io/additional-security-engines/data-loss-prevention-dlp-rules">personal data</a>, <a href="https://docs.openappsec.io/setup-instructions/setup-custom-rules-and-exceptions">country rules</a>, <a href="https://docs.openappsec.io/setup-instructions/setup-multi-factor-authentication">2-step sign-in</a>, <a href="https://docs.openappsec.io/prometheus">Prometheus</a>, <a href="https://github.com/openappsec/openappsec">repo and licence</a></li><li>CrowdSec: <a href="https://docs.crowdsec.net/docs/appsec/intro/">WAF</a>, <a href="https://docs.crowdsec.net/docs/appsec/crs/intro/">OWASP CRS</a>, <a href="https://docs.crowdsec.net/docs/appsec/bot_detection/intro/">bot check</a>, <a href="https://docs.crowdsec.net/docs/appsec/rate_limiting/">rate limiting</a>, <a href="https://docs.crowdsec.net/docs/appsec/api_validation/">OpenAPI</a>, <a href="https://docs.crowdsec.net/docs/appsec/rules_examples/">country blocking</a>, <a href="https://docs.crowdsec.net/docs/observability/prometheus/">Prometheus</a>, <a href="https://docs.crowdsec.net/u/getting_started/intro">server requirements</a>, <a href="https://docs.crowdsec.net/u/console/premium_upgrade/features_overview/">limits of the free Console</a>, <a href="https://github.com/crowdsecurity/crowdsec">repo and licence</a></li></ul></details>
+  <p style="margin-top:14px"><a href="https://github.com/lunarachema/aerish-waf/blob/main/docs/en/comparison.md">The whole comparison, also with ModSecurity, Coraza, Cloudflare and F5</a></p>
 </div></section>
 
 <section class="band" id="tanya"><div class="in tj">
@@ -394,10 +404,10 @@ Its messages are in Indonesian for now.</pre></div>
   <div class="faq">
     <details open><summary>What if my own customers get blocked?</summary><p>In Monitor mode nobody is blocked, so you can find mistakes before a customer runs into them. Once Block is on, every refusal has a reference number. Look it up in the Console, then press “This was a mistake”.</p></details>
     <details><summary>How do I remove it if it does not suit me?</summary><p>Point the DNS back to your application server, then run <code>./aerish uninstall</code>. Your application was never changed, and the WAF's data stays until you delete it yourself.</p></details>
-    <details><summary>If the WAF server goes down, does my site go down too?</summary><p>Yes. Every visit goes through that server, and there is no automatic standby yet. To recover quickly, point the DNS straight at your application. Start with your least critical site.</p></details>
+    <details><summary>If the WAF server goes down, does my site go down too?</summary><p>Yes, if there is only one server: every visit goes through it. To recover quickly, point the DNS straight at your application. If the site has to stay reachable, run several WAF pods in Kubernetes: in our test the site kept answering when a node died, and 35 of 10,231 requests failed, all within the first 21 seconds.</p></details>
     <details><summary>I already use Cloudflare. Do I still need this?</summary><p>You can use both. Cloudflare absorbs large DDoS attacks before they reach you, and Aerish WAF checks the contents of requests on your server. One setting keeps the real address of the visitor visible.</p></details>
-    <details><summary>Does visitor data leave my server?</summary><p>No visit records are sent to us. The WAF downloads public attacker lists and requests certificates from Let's Encrypt. Records only leave the server if you turn on alerts or log forwarding yourself.</p></details>
-    <details><summary>Will my site get slower?</summary><p>Every request is checked first, so some time is added. We have not published a number yet, because we have only measured it on a developer's computer, not on a server like yours.</p></details>
+    <details><summary>Does visitor data leave my server?</summary><p>No visit records are sent to us. The WAF downloads public attacker lists and requests certificates from Let's Encrypt. Records only leave the server if you turn on alerts, log forwarding or backups to other storage yourself.</p></details>
+    <details><summary>Will my site get slower?</summary><p>Every request is checked first, so some time is added. How much depends on the processor and on the request. <a href="https://github.com/lunarachema/aerish-waf/blob/main/docs/en/proof.md#speed-and-capacity">What we measured, and how to measure on your own server</a>.</p></details>
     <details><summary>Is it really free?</summary><p>The code is licensed under the AGPL-3.0, and every feature is free during development. If you change the code and offer it as a service, you must publish those changes.</p></details>
     <details><summary>Can you help me install or run it?</summary><p>Yes. Paid support and a managed service are available. <a href="https://github.com/lunarachema/aerish-waf/issues/new?template=layanan.yml">Describe what you need on GitHub</a>, without domain names, server addresses or personal contact details, because everyone can read that page.</p></details>
   </div>
@@ -407,13 +417,12 @@ Its messages are in Indonesian for now.</pre></div>
   <h2>What is not ready yet, so you know upfront</h2>
   <div class="two">
   <div><h3>Not fully tested yet</h3><ul class="plain">
-    <li>Opened on 25 December 2026, so there is no experience from other users yet.</li>
+    <li>Opened on 25 December 2026, so there is no experience from other users yet. While the release page is empty, programs and images are built from source.</li>
     <li>The installer has been tested on clean servers: Ubuntu 22.04, 24.04 and 26.04, Debian 12 and 13, Rocky Linux 9 (x86_64), and Ubuntu 24.04 (ARM64). Other distributions have not been tried.</li>
-    <li>Kubernetes has been tested on k3s ARM64 and on a four-node kind cluster on x86_64. Clusters of cloud providers have not been tried, and there are no ready-made images yet.</li>
+    <li>Kubernetes has been tested on k3s ARM64 and on a four-node kind cluster on x86_64. Clusters of cloud providers have not been tried.</li>
     <li>Visits over IPv6 are off until you turn them on, need Docker 27, and have only been tested on a simulated network.</li>
-    <li>Slack, Discord and Teams have not been tested with the real services yet. Telegram has.</li>
+    <li>Slack, Discord, Teams, Active Directory, S3 storage and certificates over DNS have not been tested with the real services yet. Telegram and OpenLDAP have.</li>
     <li>OWASP CRS follows the LTS line (4.25.3), not the newest (4.32.0), because it gets security fixes for longer.</li>
-    <li>The installer and most guides are in Indonesian. The Console and the pages your visitors see are in English too.</li>
   </ul></div>
   <div><h3>What it does not do</h3><ul class="plain">
     <li>Stop a large DDoS that fills the server's internet connection.</li>
