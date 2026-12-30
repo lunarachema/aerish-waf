@@ -65,8 +65,10 @@ func startNameServer(t *testing.T) (mode *atomic.Value, asked *atomic.Int64) {
 		}
 	}()
 	before := net.DefaultResolver
+	// With a resolver of its own: a question that is asked again after the test must not look at the one that changes.
+	dialer := &net.Dialer{Resolver: &net.Resolver{}}
 	net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return (&net.Dialer{}).DialContext(ctx, "udp", pc.LocalAddr().String())
+		return dialer.DialContext(ctx, "udp", pc.LocalAddr().String())
 	}}
 	t.Cleanup(func() { net.DefaultResolver = before; _ = pc.Close() })
 	return mode, asked

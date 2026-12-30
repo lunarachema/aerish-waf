@@ -272,17 +272,18 @@ func TestDLPRanges(t *testing.T) {
 
 // gopath18: event streams arrive event by event in every mode.
 func TestDLPEventStream(t *testing.T) {
-	next := make(chan bool)
+	// One for each site: the stream of the site before may not have ended yet.
+	next := map[string]chan bool{"monitor.test": make(chan bool), "redact.test": make(chan bool), "block.test": make(chan bool)}
 	o := testOrigin(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		for _, data := range []string{"satu", "081234567890", "tiga"} {
 			fmt.Fprintf(w, "data: %s\n\n", data)
 			_ = http.NewResponseController(w).Flush()
 			select {
-			case <-next:
+			case <-next[r.URL.Path[1:]]:
 			case <-r.Context().Done():
 				return
-			case <-time.After(3 * time.Second):
+			case <-time.After(patience):
 				return
 			}
 		}
@@ -291,7 +292,7 @@ func TestDLPEventStream(t *testing.T) {
 	for host, want := range map[string][]string{
 		"monitor.test": {"satu", "081234567890", "tiga"}, "redact.test": {"satu", "081*****7890", "tiga"}, "block.test": {"satu"},
 	} {
-		req, _ := http.NewRequest("GET", "http://"+lab.http+"/", nil)
+		req, _ := http.NewRequest("GET", "http://"+lab.http+"/"+host, nil)
 		req.Host = host
 		req.Header.Set("Accept", "text/event-stream")
 		req.Header.Set("User-Agent", "Mozilla/5.0")
@@ -307,7 +308,7 @@ func TestDLPEventStream(t *testing.T) {
 				break
 			}
 			_, _ = br.ReadString('\n')
-			next <- true
+			next[host] <- true
 		}
 		if rest, _ := io.ReadAll(br); len(rest) != 0 {
 			t.Errorf("%s: more came: %q", host, rest)

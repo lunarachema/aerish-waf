@@ -57,6 +57,7 @@ type bodyMemory struct {
 
 	mu      sync.Mutex
 	used    int64
+	highest int64            // the most that used was since somebody looked; only the tests do
 	sockets int64            // what the system keeps of bodies that nobody has read (watchSockets)
 	by      map[string]int64 // of the addresses
 	open    map[*memoryLease]bool
@@ -314,6 +315,7 @@ func (m *bodyMemory) refuse(l *memoryLease, why *busyError) error {
 func (m *bodyMemory) add(l *memoryLease, by int64) {
 	l.held += by
 	m.used += by
+	m.highest = max(m.highest, m.used)
 	if l.address != "" {
 		if m.by[l.address] += by; m.by[l.address] == 0 {
 			delete(m.by, l.address)

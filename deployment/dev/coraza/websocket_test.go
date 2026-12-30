@@ -514,7 +514,8 @@ func TestSocketMessagesInPieces(t *testing.T) {
 	for name, frames := range inPieces(1, attack) {
 		v := lab.open()
 		v.send(frames...)
-		if name == "a ping between" {
+		// The answer to the ping is on its way while the attack is refused, so it may come too late.
+		if b, _ := v.in.Peek(1); len(b) == 1 && b[0]&15 == 10 {
 			v.expect(10, "hey")
 		}
 		v.expectClose(1008)

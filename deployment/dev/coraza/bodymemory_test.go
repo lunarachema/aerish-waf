@@ -42,22 +42,14 @@ func (m *bodyMemory) waitNoMemory(t *testing.T, after string) {
 
 // watchMost returns the most that was counted since it was called.
 func (m *bodyMemory) watchMost() (most func() int64) {
-	var highest int64
-	stop, done := make(chan struct{}), make(chan struct{})
-	go func() {
-		defer close(done)
-		for {
-			select {
-			case <-stop:
-				return
-			case <-time.After(50 * time.Microsecond):
-				m.mu.Lock()
-				highest = max(highest, m.used)
-				m.mu.Unlock()
-			}
-		}
-	}()
-	return func() int64 { close(stop); <-done; return highest }
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.highest = m.used
+	return func() int64 {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return m.highest
+	}
 }
 
 func postHead(host, contentType string, length int, more string) string {
