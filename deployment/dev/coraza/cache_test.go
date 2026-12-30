@@ -1458,7 +1458,7 @@ func TestCacheWithTokens(t *testing.T) {
 	for _, mode := range []string{"block", "monitor"} {
 		l.reload(func(s *site) { s.ApiSecurity.JWT.Mode = mode })
 		for _, sub := range []string{"budi", "sari"} {
-			token := testSigners()["ed"].token(strings.Replace(goodClaims(), "10234", sub, 1))
+			token := testSigners()["ed"].token(strings.Replace(goodClaims(), `"10234"`, `"`+sub+`"`, 1))
 			if status, body, h := l.do("GET", "a.test", "/me", nil, "Cookie", "sesi="+token); status != 200 || body != `"`+token+`"` || h.Get(cacheHeader) != "" {
 				t.Errorf("%s: %s got %d %s %v", mode, sub, status, body, h)
 			}
