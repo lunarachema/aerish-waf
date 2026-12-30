@@ -213,11 +213,12 @@ pack() { # pack FOLDER NAME FILE: owned by root, and without the notes of macOS
 # A page may also lead to a part of the source that is not in the package, such as the chart. That is read on the web.
 links() { # links FOLDER: with an absolute path
   # shellcheck disable=SC2016  # $ of perl
+  # No {} in the program: find on Linux takes that for the place of the files.
   ROOT="$1" AT="${SOURCE_URL:-https://github.com/OWNER/REPO}" REF="v$VERSION" find "$1" -name '*.md' -exec perl -i -pe '
     s{(\]\(|(?:src|href)=")(?![a-z]+:|\#)([^)\s"\#]+)}{
       my ($head, $to) = ($1, $2); my $from = $ARGV =~ s|[^/]*$||r;
       if (-e "$from$to") { "$head$to" } else {
-        my $path = substr("$from$to", length("$ENV{ROOT}/")); 1 while $path =~ s{(?!\.\./)[^/]+/\.\./}{};
+        my $path = substr("$from$to", length("$ENV{ROOT}/")); 1 while $path =~ s,(?!\.\./)[^/]+/\.\./,,;
         -e $path or die "$ARGV links to $to, which is nowhere\n";
         "$head$ENV{AT}/" . (-d $path ? "tree" : "blob") . "/$ENV{REF}/$path" }
     }ge' {} +
