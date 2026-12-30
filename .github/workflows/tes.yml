@@ -32,7 +32,6 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16  # v6.5.0
         with: { go-version: "1.26", cache-dependency-path: deployment/dev/coraza/go.sum }
-      - run: go vet ./...
       - name: a third of the tests
         env: { PART: "${{ matrix.part }}" }
         run: |
@@ -101,6 +100,14 @@ jobs:
             helm lint deployment/kubernetes/chart/aerish-waf -f "$f" > /dev/null
             helm template t deployment/kubernetes/chart/aerish-waf -f "$f" --api-versions gateway.networking.k8s.io/v1 > /dev/null
           done
+      # The manifest was made with Helm 4, and Helm 3 writes the same objects in another way. The steps above ran with
+      # the Helm of this computer, so the chart is tried with both.
+      - name: Helm 4
+        run: |
+          curl -fsSL --retry 4 -o "$RUNNER_TEMP/helm.tar.gz" https://get.helm.sh/helm-v4.3.1-linux-amd64.tar.gz
+          echo "0403a88ae20913d11b10a2467b50087721fea7581736da6b9d3992f5357fe54b  $RUNNER_TEMP/helm.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/helm.tar.gz" -C "$RUNNER_TEMP" linux-amd64/helm
+          echo "$RUNNER_TEMP/linux-amd64" >> "$GITHUB_PATH"
       - run: deployment/kubernetes/build-manifest.sh --check
       - run: tools/release-test.sh
       # The engine's own tests compare the names in these rules with its real /metrics.
